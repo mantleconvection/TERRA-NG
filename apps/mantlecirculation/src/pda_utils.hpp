@@ -115,12 +115,13 @@ class PDAManager
         // read hydrostatic pressure profile from file
         // pressure stays dimensional, since only used for table-lookup
         hydrostatic_pressure_ = shell::interpolate_radial_profile_into_subdomains_from_csv(
-            pda_params.pressure_profile_csv_path,
-            prm_.physics_parameters.radial_profiles_radii_key,
-            pda_params.pressure_profile_value_key,
-            coords_radii,
-            ScalarType( 1 ) / prm_.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) );
+                                    pda_params.pressure_profile_csv_path,
+                                    prm_.physics_parameters.radial_profiles_radii_key,
+                                    pda_params.pressure_profile_value_key,
+                                    coords_radii,
+                                    ScalarType( 1 ) / prm_.mesh_parameters.mantle_thickness_m,
+                                    ScalarType( 1 ) )
+                                    .unwrap();
     }
 
     // Evaluate density from (p, T) via lookup table into the owned density field
