@@ -415,8 +415,7 @@ template < typename ScalarType >
 void load_temperature_checkpoint(
     linalg::VectorW1Vec< ScalarType, 3 >&       u_velocity,
     linalg::VectorW1Scalar< ScalarType >&       T,
-    int&                                        return_timestep,
-    ScalarType&                                 return_model_time,
+    ScalarType&                                 model_time,
     const grid::shell::DistributedDomain&       domain,
     const grid::Grid3DDataVec< ScalarType, 3 >& coords_shell,
     const grid::Grid2DDataScalar< ScalarType >& coords_radii,
@@ -486,11 +485,9 @@ void load_temperature_checkpoint(
         Kokkos::abort( success_temp.error().c_str() );
     }
 
-    // Read checkpoint model time and timestep. We read both, because
-    // prm.io_parameters.checkpoint_step might be either model_time or timestep.
+    // Read checkpoint model time
     if ( prm.io_parameters.continue_simulation )
-        io::read_xdmf_step_and_time(
-            checkpoint_dir, prm.io_parameters.checkpoint_step, return_timestep, return_model_time );
+        model_time = io::read_xdmf_model_time( prm.io_parameters.checkpoint_dir, prm.io_parameters.checkpoint_step );
 
     // Nondimensionalise checkpoint, if necessary
     if ( metadata.is_dimensional )
