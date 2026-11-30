@@ -874,9 +874,12 @@ Result<> run( const Parameters& prm )
             // Pass 3-D density and its precomputed time-derivative for PDA, radial density profile else.
             if ( pda_form )
             {
+                const int energy_steps = prm.energy_solver_parameters.energy_substeps;
+
                 // Update density from tables (pda) -- and compute time-derivative
                 pda->update_density_from_table( T );
-                pda->compute_density_time_derivative( timestep - timestep_initial, dt, dt_prev );
+                pda->compute_density_time_derivative(
+                    timestep - timestep_initial, dt * energy_steps, dt_prev * energy_steps );
 
                 stokes.solve_pda(
                     pda->density(),
@@ -902,7 +905,7 @@ Result<> run( const Parameters& prm )
         const double simulation_time_Ma = simulation_time * prm.physics_parameters.calc_time_Ma;
 
         // Update density history and store previous timestep length for pda
-        dt_prev = prm.energy_solver_parameters.energy_substeps * dt;
+        dt_prev = dt;
         if ( pda_form )
         {
             pda->shift_history();
