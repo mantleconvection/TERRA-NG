@@ -698,7 +698,10 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
 
     add_option_with_default(
         app, "--initial-plate-age-Ma", parameters.boundary_parameters.plate_parameters.initial_plate_age )
-        ->group( "Plate Parameters" );
+        ->group( "Plate Parameters" )
+        ->description( "Initial and final ages (in Ma) of the provided plate data to be assimilated. "
+		       "DO NOT CHANGE initial-plate-age when continuing from a checkpoint with the continue-simulation flag on, "
+		       "new starting plate age will be determined automatically." );
 
     add_option_with_default(
         app, "--final-plate-age-Ma", parameters.boundary_parameters.plate_parameters.final_plate_age )

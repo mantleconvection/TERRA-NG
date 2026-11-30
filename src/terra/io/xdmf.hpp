@@ -293,7 +293,7 @@ class XDMFOutput
     /// The write() calls will allocate temporary storage on the host if host and device memory are not shared.
     /// Currently, for data grids, some host-side temporary buffers are kept after this method returns (the sizes depend
     /// on the type of data added) to avoid frequent reallocation.
-    void write( int step, double time = 0.0, bool output_in_Ma = false )
+    void write( int step, double time = 0.0, int file_tag = -1 )
     {
         using util::XML;
 
@@ -307,13 +307,13 @@ class XDMFOutput
 
         // Construct file path and name.
         std::string out_str;
-        if ( output_in_Ma )
+        if ( file_tag < 0 )
         {
-            out_str = std::to_string( static_cast< int >( std::round( time ) ) );
+            out_str = std::to_string( step );
         }
         else
         {
-            out_str = std::to_string( step );
+            out_str = std::to_string( file_tag );
         }
         const auto step_file_path = directory_path_ + "/step_" + out_str + ".xmf";
 
@@ -461,7 +461,7 @@ class XDMFOutput
         auto grid   = XML( "Grid", { { "Name", "Grid" }, { "GridType", "Uniform" } } );
 
         grid.add_child( XML( "Step", { { "Value", std::to_string( step ) } } ) );
-        grid.add_child( XML( "ModelTime", { { "Value", std::to_string( time ) } } ) );
+        grid.add_child( XML( "Time", { { "Value", std::to_string( time ) } } ) );
 
         auto geometry =
             XML( "Geometry", { { "Type", "XYZ" } } )
@@ -1534,12 +1534,12 @@ template < typename GridDataType >
     return { util::Ok{} };
 }
 
-/// @brief Reads back the "Step" and "ModelTime" value written into a step's .xmf file.
+/// @brief Reads back the "Step" and "Time" value written into a step's .xmf file.
 ///
 /// @param checkpoint_dir directory containing the step_*.xmf files
 /// @param key the checkpoint file key (timestep or time)
 /// @param timestep the Step value
-/// @param model_time the ModelTime value
+/// @param model_time the Time value
 inline void read_xdmf_step_and_time( const std::string& checkpoint_dir, int key, int& timestep, double& model_time )
 {
     const auto path = checkpoint_dir + "/step_" + std::to_string( key ) + ".xmf";
@@ -1558,7 +1558,7 @@ inline void read_xdmf_step_and_time( const std::string& checkpoint_dir, int key,
 
     timestep = std::stoi( *step_str );
 
-    if ( const auto time_str = util::find_xml_attribute( content, "ModelTime", "Value" ) )
+    if ( const auto time_str = util::find_xml_attribute( content, "Time", "Value" ) )
         model_time = std::stod( *time_str ); // untouched if absent
 }
 
