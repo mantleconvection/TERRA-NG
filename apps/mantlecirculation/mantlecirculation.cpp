@@ -796,24 +796,30 @@ Result<> run( const Parameters& prm )
         bool end_simulation_after_solve = false;
         if ( plates )
         {
+            const int energy_steps = prm.energy_solver_parameters.energy_substeps;
+
             // plate_age should never go beyond the specified final_plate_age
             const ScalarType dt_to_final_age =
                 ( initial_plate_age - final_plate_age ) / prm.physics_parameters.calc_time_Ma - simulation_time;
 
+            // Total advance of the timestep is energy_substeps * dt.
             // Explicit last step to deal with floating-point rounding errors around zero
-            if ( dt >= dt_to_final_age )
+            if ( dt * energy_steps >= dt_to_final_age )
             {
-                dt = dt_to_final_age;
+                dt = dt_to_final_age / energy_steps;
 
-                logroot << "Last timestep changed to " << dt * prm.physics_parameters.calc_time_Ma
-                        << " Ma to hit final plate age." << std::endl;
+                logroot << "Last timestep changed to " << dt * energy_steps * prm.physics_parameters.calc_time_Ma
+                        << " Ma (" << energy_steps << " substeps of " << dt * prm.physics_parameters.calc_time_Ma
+                        << " Ma) to hit final plate age." << std::endl;
 
                 end_simulation_after_solve = true;
             }
 
-            ScalarType new_plate_age =
+            // Clamp so rounding can never push the age below final_plate_age
+            ScalarType new_plate_age = std::max< ScalarType >(
+                final_plate_age,
                 initial_plate_age - ( simulation_time + prm.energy_solver_parameters.energy_substeps * dt ) *
-                                        prm.physics_parameters.calc_time_Ma;
+                                        prm.physics_parameters.calc_time_Ma );
 
             // Update plates every timestep if interpolate_plates_in_time, else update every 1 Ma.
             bool plate_update = true;
