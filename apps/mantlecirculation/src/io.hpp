@@ -102,7 +102,7 @@ inline Result<> write_xdmf(
     std::optional< io::XDMFOutput< ScalarType > >& xdmf_output_pressure,
     int                                            timestep,
     ScalarType                                     simulated_time_Ma,
-    bool                                           output_per_Ma,
+    int                                            step_or_time_tag,
     bool                                           output_dimensional,
     const std::vector< ScalarXdmfField >&          scalar_fields,
     const std::vector< VectorXdmfField >&          vector_fields,
@@ -118,7 +118,7 @@ inline Result<> write_xdmf(
         for ( auto& f : vector_fields )
             scale( *f.data, f.scale_factor );
 
-        xdmf_output->write( timestep, simulated_time_Ma, output_per_Ma );
+        xdmf_output->write( timestep, simulated_time_Ma, step_or_time_tag );
 
         // ... and nondimensionalise again, if required
         for ( auto& f : scalar_fields )
@@ -133,7 +133,7 @@ inline Result<> write_xdmf(
         {
             scale( *pressure_field->data, pressure_field->scale_factor );
 
-            xdmf_output_pressure->write( timestep, simulated_time_Ma, output_per_Ma );
+            xdmf_output_pressure->write( timestep, simulated_time_Ma, step_or_time_tag );
 
             if ( pressure_field->restore )
                 scale( *pressure_field->data, ScalarType( 1 ) / pressure_field->scale_factor );
