@@ -7,6 +7,7 @@
 #include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/vector_w1.hpp"
 #include "util/interpolation.hpp"
+#include "util/result.hpp"
 #include "util/table.hpp"
 
 namespace terra::shell {
@@ -362,6 +363,14 @@ grid::Grid2DDataScalar< ProfileOutDataType > interpolate_radial_profile_into_sub
 /// This is just a convenient wrapper around \ref interpolate_radial_profile_into_subdomains() that also
 /// reads the CSV file.
 ///
+/// The file extension is not checked: any file whose content is valid comma-separated data (e.g. .csv, .txt, .dat)
+/// is accepted. The content is validated instead. It is an error if
+/// - the file cannot be opened or parsed (see \ref terra::util::read_table_from_csv()),
+/// - the file has no data rows,
+/// - the radii or value column is missing,
+/// - either column contains missing or non-numeric values,
+/// - any value is NaN or Inf.
+///
 /// @note This will clamp values outside the passed radial profile values to the first and last values in the vector
 ///       respectively.
 ///
@@ -372,34 +381,44 @@ grid::Grid2DDataScalar< ProfileOutDataType > interpolate_radial_profile_into_sub
 ///                     the output grid data will have the same extents
 /// @param radii_scale constant scaling factor for the radii read from file, defaults to 1
 /// @param values_scale constant scaling factor for the physical quantity read from file, default to 1
-/// @return Kokkos::View with the same dimensions of coords_radii, populated with interpolated values per subdomain
+/// @param fail_on_error if true (default), the program is aborted via Kokkos::abort() (which prints the error);
+///                      if false, the error is returned in the Result object instead
+/// @return Result object either containing a Kokkos::View with the same dimensions of coords_radii, populated with
+///         interpolated values per subdomain, or an error string (only possible if fail_on_error is false)
 template < std::floating_point GridDataType, std::floating_point ProfileOutDataType = double >
-grid::Grid2DDataScalar< ProfileOutDataType > interpolate_radial_profile_into_subdomains_from_csv(
-    const std::string&                            filename,
-    const std::string&                            key_radii,
-    const std::string&                            key_values,
-    const grid::Grid2DDataScalar< GridDataType >& coords_radii,
-    const ProfileOutDataType                      radii_scale  = 1.0,
-    const ProfileOutDataType                      values_scale = 1.0 )
+[[nodiscard]] util::Result< grid::Grid2DDataScalar< ProfileOutDataType > >
+    interpolate_radial_profile_into_subdomains_from_csv(
+        const std::string&                            filename,
+        const std::string&                            key_radii,
+        const std::string&                            key_values,
+        const grid::Grid2DDataScalar< GridDataType >& coords_radii,
+        const ProfileOutDataType                      radii_scale   = 1.0,
+        const ProfileOutDataType                      values_scale  = 1.0,
+        const bool                                    fail_on_error = true )
 {
-    const auto fail = [&]( const std::string& msg ) {
-        util::logroot << "Error reading radial profile from file '" << filename << "':\n" << msg << std::endl;
-        Kokkos::abort( ( "Error reading radial profile from file '" + filename + "': " + msg ).c_str() );
+    using ResultType = util::Result< grid::Grid2DDataScalar< ProfileOutDataType > >;
+
+    const auto fail = [&]( const std::string& msg ) -> ResultType {
+        const std::string full_msg = "Error reading radial profile from file '" + filename + "':\n" + msg;
+        if ( fail_on_error )
+        {
+            // Kokkos::abort() prints the message itself.
+            Kokkos::abort( full_msg.c_str() );
+        }
+        return ResultType( full_msg );
     };
 
-    // The file extension is not checked: any file whose content is valid comma-separated data
-    // (e.g. .csv, .txt, .dat) is accepted. The content checks below catch wrong formats (e.g. JSON).
     auto profile_table_result = util::read_table_from_csv( filename );
     if ( profile_table_result.is_err() )
     {
-        fail( profile_table_result.error() );
+        return fail( profile_table_result.error() );
     }
     const auto& profile_table = profile_table_result.unwrap();
 
     const auto num_rows = profile_table.rows().size();
     if ( num_rows == 0 )
     {
-        fail( "File contains no data rows (only a header line or empty)." );
+        return fail( "File contains no data rows (only a header line or empty)." );
     }
 
     for ( const auto& key : { key_radii, key_values } )
@@ -409,7 +428,7 @@ grid::Grid2DDataScalar< ProfileOutDataType > interpolate_radial_profile_into_sub
             std::string available;
             for ( const auto& c : profile_table.columns() )
                 available += "'" + c + "' ";
-            fail( "Required column '" + key + "' not found. Available columns: " + available );
+            return fail( "Required column '" + key + "' not found. Available columns: " + available );
         }
     }
 
@@ -418,13 +437,13 @@ grid::Grid2DDataScalar< ProfileOutDataType > interpolate_radial_profile_into_sub
 
     if ( profile_radii.size() != num_rows )
     {
-        fail(
+        return fail(
             "Column '" + key_radii + "' contains non-numeric or missing values (" +
             std::to_string( profile_radii.size() ) + " numeric of " + std::to_string( num_rows ) + " rows)." );
     }
     if ( profile_values.size() != num_rows )
     {
-        fail(
+        return fail(
             "Column '" + key_values + "' contains non-numeric or missing values (" +
             std::to_string( profile_values.size() ) + " numeric of " + std::to_string( num_rows ) + " rows)." );
     }
@@ -432,7 +451,7 @@ grid::Grid2DDataScalar< ProfileOutDataType > interpolate_radial_profile_into_sub
     {
         if ( !std::isfinite( profile_radii[i] ) || !std::isfinite( profile_values[i] ) )
         {
-            fail( "Non-finite value (NaN/Inf) in data row " + std::to_string( i + 1 ) + "." );
+            return fail( "Non-finite value (NaN/Inf) in data row " + std::to_string( i + 1 ) + "." );
         }
     }
 
@@ -442,8 +461,8 @@ grid::Grid2DDataScalar< ProfileOutDataType > interpolate_radial_profile_into_sub
     for ( auto& v : profile_values )
         v *= values_scale;
 
-    return interpolate_radial_profile_into_subdomains(
-        "radial_profile_" + key_values, coords_radii, profile_radii, profile_values );
+    return ResultType( interpolate_radial_profile_into_subdomains(
+        "radial_profile_" + key_values, coords_radii, profile_radii, profile_values ) );
 }
 
 /// @brief Interpolating a constant radial profile into a grid.

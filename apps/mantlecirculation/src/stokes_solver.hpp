@@ -259,7 +259,7 @@ class StokesContext
                     prm_.physics_parameters.viscosity_parameters.viscosity_profile_value_key,
                     coords_radii_[level],
                     ScalarType( 1 ) / prm_.mesh_parameters.mantle_thickness_m,
-                    ScalarType( 1 ) / prm_.physics_parameters.viscosity_parameters.reference_viscosity ) );
+                    ScalarType( 1 ) / prm_.physics_parameters.viscosity_parameters.reference_viscosity ).unwrap() );
             }
         }
 
