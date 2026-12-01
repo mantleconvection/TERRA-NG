@@ -123,7 +123,7 @@ void initialize_temperature_fields(
             init_temp.Tref_profile_value_key,
             coords_radii,
             ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / prm.boundary_parameters.delta_T_K );
+            ScalarType( 1 ) / prm.boundary_parameters.delta_T_K ).unwrap();
     }
 
     else if ( init_temp.profile == InitialTemperatureProfile::CONDUCTIVE )
@@ -300,7 +300,7 @@ void radial_profile_init(
             phys.density_profile_value_key,
             coords_radii,
             ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / phys.reference_density );
+            ScalarType( 1 ) / phys.reference_density ).unwrap();
     }
     else if ( phys.compressible )
     {
@@ -334,7 +334,7 @@ void radial_profile_init(
             phys.alpha_profile_value_key,
             coords_radii,
             ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / phys.thermal_expansivity );
+            ScalarType( 1 ) / phys.thermal_expansivity ).unwrap();
     }
     else // Fill with ones
     {
@@ -350,7 +350,7 @@ void radial_profile_init(
             phys.cp_profile_value_key,
             coords_radii,
             ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / phys.specific_heat_capacity );
+            ScalarType( 1 ) / phys.specific_heat_capacity ).unwrap();
     }
     else // Fill with ones
     {
