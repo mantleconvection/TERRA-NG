@@ -209,7 +209,8 @@ T min_radial_h( const std::vector< T >& shell_radii )
         throw std::runtime_error( " Need at least two shells to compute h. " );
     }
 
-    T min_dist = std::numeric_limits< T >::infinity();
+    // Use max() rather than infinity()
+    T min_dist = std::numeric_limits< T >::max();
     for ( size_t i = 1; i < shell_radii.size(); ++i )
     {
         T d = std::abs( shell_radii[i] - shell_radii[i - 1] );
