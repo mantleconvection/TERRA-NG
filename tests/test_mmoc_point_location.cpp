@@ -24,9 +24,8 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
-#include <string>
-
 #include <mpi.h>
+#include <string>
 
 #include "fe/wedge/sl/point_location.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
@@ -39,8 +38,7 @@ using ScalarType = double;
 using fe::wedge::sl::IndexBounds;
 using fe::wedge::sl::WedgeCell;
 
-namespace
-{
+namespace {
 
 ScalarType linear_field( const dense::Vec< ScalarType, 3 >& x )
 {
@@ -63,8 +61,8 @@ void check( const bool ok, const std::string& what )
 
 void test( const int level )
 {
-    const auto domain = grid::shell::DistributedDomain::create_uniform_single_subdomain_per_diamond(
-        level, level, 0.5, 1.0 );
+    const auto domain =
+        grid::shell::DistributedDomain::create_uniform_single_subdomain_per_diamond( level, level, 0.5, 1.0 );
 
     const auto coords_shell_d = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
     const auto coords_radii_d = grid::shell::subdomain_shell_radii< ScalarType >( domain );
@@ -87,8 +85,8 @@ void test( const int level )
               << "  nodes_rad=" << num_nodes_rad << std::endl;
 
     // A generous walk budget: from the corner seed we may have to cross the whole diamond.
-    const int max_steps = 8 * num_nodes_lat;
-    const ScalarType eps = 1e-12;
+    const int        max_steps = 8 * num_nodes_lat;
+    const ScalarType eps       = 1e-12;
 
     // Reference points strictly inside the reference wedge (xi, eta > 0, xi + eta < 1, |zeta| < 1).
     const ScalarType ref_points[][3] = {
@@ -123,34 +121,45 @@ void test( const int level )
                             const ScalarType eta  = ref_points[p][1];
                             const ScalarType zeta = ref_points[p][2];
 
-                            const auto X = fe::wedge::sl::wedge_forward_map(
-                                sd, cell, coords_shell, coords_radii, xi, eta, zeta );
+                            const auto X =
+                                fe::wedge::sl::wedge_forward_map( sd, cell, coords_shell, coords_radii, xi, eta, zeta );
 
                             // Seed the search far away from the true cell (opposite corner of the diamond).
                             const WedgeCell seed{ 0, 0, 0, 0 };
 
                             const auto res = fe::wedge::sl::locate_point(
-                                X, sd, seed, coords_shell, coords_radii, bounds, max_steps, eps,
-                                /*clamp_radially=*/false, ScalarType( 0 ), ScalarType( 1e30 ), all_valid_h );
+                                X,
+                                sd,
+                                seed,
+                                coords_shell,
+                                coords_radii,
+                                bounds,
+                                max_steps,
+                                eps,
+                                /*clamp_radially=*/false,
+                                ScalarType( 0 ),
+                                ScalarType( 1e30 ),
+                                all_valid_h );
 
                             if ( !res.found )
                             {
                                 ++num_escaped;
-                                check( false,
-                                       "not located: sd=" + std::to_string( sd ) + " cell=(" +
-                                           std::to_string( cx ) + "," + std::to_string( cy ) + "," +
-                                           std::to_string( cr ) + "," + std::to_string( w ) + ")" );
+                                check(
+                                    false,
+                                    "not located: sd=" + std::to_string( sd ) + " cell=(" + std::to_string( cx ) + "," +
+                                        std::to_string( cy ) + "," + std::to_string( cr ) + "," + std::to_string( w ) +
+                                        ")" );
                                 continue;
                             }
                             ++num_located;
 
-                            check( res.cell.x == cell.x && res.cell.y == cell.y && res.cell.r == cell.r &&
-                                       res.cell.w == cell.w,
-                                   "wrong cell: sd=" + std::to_string( sd ) + " expected (" +
-                                       std::to_string( cx ) + "," + std::to_string( cy ) + "," +
-                                       std::to_string( cr ) + "," + std::to_string( w ) + ") got (" +
-                                       std::to_string( res.cell.x ) + "," + std::to_string( res.cell.y ) + "," +
-                                       std::to_string( res.cell.r ) + "," + std::to_string( res.cell.w ) + ")" );
+                            check(
+                                res.cell.x == cell.x && res.cell.y == cell.y && res.cell.r == cell.r &&
+                                    res.cell.w == cell.w,
+                                "wrong cell: sd=" + std::to_string( sd ) + " expected (" + std::to_string( cx ) + "," +
+                                    std::to_string( cy ) + "," + std::to_string( cr ) + "," + std::to_string( w ) +
+                                    ") got (" + std::to_string( res.cell.x ) + "," + std::to_string( res.cell.y ) +
+                                    "," + std::to_string( res.cell.r ) + "," + std::to_string( res.cell.w ) + ")" );
 
                             // Round-trip the recovered reference coordinates back to a physical point.
                             const auto X_back = fe::wedge::sl::wedge_forward_map(
@@ -163,15 +172,14 @@ void test( const int level )
                             ScalarType interpolated = 0.0;
                             for ( int j = 0; j < 6; ++j )
                             {
-                                const int lateral = j % 3;
-                                const int radial  = j / 3;
+                                const int                   lateral = j % 3;
+                                const int                   radial  = j / 3;
                                 dense::Vec< ScalarType, 3 > node;
                                 for ( int d = 0; d < 3; ++d )
                                     node( d ) = coords_shell( sd, nx[lateral], ny[lateral], d );
                                 node = node * coords_radii( sd, res.cell.r + radial );
 
-                                interpolated += linear_field( node ) *
-                                                fe::wedge::shape_lat( j, res.xi, res.eta ) *
+                                interpolated += linear_field( node ) * fe::wedge::shape_lat( j, res.xi, res.eta ) *
                                                 fe::wedge::shape_rad( j, res.zeta );
                             }
                             max_linear_error =
@@ -195,22 +203,42 @@ void test( const int level )
     // ---- radial clamping ---------------------------------------------------------------------------------
     {
         const WedgeCell cell{ 3, 3, 0, 0 };
-        const auto      X_inner =
-            fe::wedge::sl::wedge_forward_map( 0, cell, coords_shell, coords_radii, 0.3, 0.3, -1.0 );
+        const auto X_inner = fe::wedge::sl::wedge_forward_map( 0, cell, coords_shell, coords_radii, 0.3, 0.3, -1.0 );
 
         const auto X_below = X_inner * ScalarType( 0.5 ); // well below r_min
 
         const auto res_no_clamp = fe::wedge::sl::locate_point(
-            X_below, 0, WedgeCell{ 0, 0, 0, 0 }, coords_shell, coords_radii, bounds, max_steps, eps, false,
-            coords_radii( 0, 0 ), coords_radii( 0, num_nodes_rad - 1 ), all_valid_h );
+            X_below,
+            0,
+            WedgeCell{ 0, 0, 0, 0 },
+            coords_shell,
+            coords_radii,
+            bounds,
+            max_steps,
+            eps,
+            false,
+            coords_radii( 0, 0 ),
+            coords_radii( 0, num_nodes_rad - 1 ),
+            all_valid_h );
         check( !res_no_clamp.found, "point below r_min should not be found without clamping" );
 
         const auto res_clamp = fe::wedge::sl::locate_point(
-            X_below, 0, WedgeCell{ 0, 0, 0, 0 }, coords_shell, coords_radii, bounds, max_steps, eps, true,
-            coords_radii( 0, 0 ), coords_radii( 0, num_nodes_rad - 1 ), all_valid_h );
+            X_below,
+            0,
+            WedgeCell{ 0, 0, 0, 0 },
+            coords_shell,
+            coords_radii,
+            bounds,
+            max_steps,
+            eps,
+            true,
+            coords_radii( 0, 0 ),
+            coords_radii( 0, num_nodes_rad - 1 ),
+            all_valid_h );
         check( res_clamp.found && res_clamp.clamped_radially, "point below r_min should clamp onto r_min" );
-        check( res_clamp.cell.r == 0 && std::abs( res_clamp.zeta + 1.0 ) < 1e-12,
-               "clamped point should sit on the innermost shell" );
+        check(
+            res_clamp.cell.r == 0 && std::abs( res_clamp.zeta + 1.0 ) < 1e-12,
+            "clamped point should sit on the innermost shell" );
     }
 
     // ---- subdomain boundary --------------------------------------------------------------------------------
@@ -243,16 +271,16 @@ void test( const int level )
         // one; for w = 1 it is ( (x+1,y+1), (x,y+1), (x+1,y) ), where eta = 0 traces the high-y edge and
         // xi = 0 the high-x one. zeta = -1 / +1 sit on the CMB / surface shell.
         const Probe probes[] = {
-            { "lateral x = 0",       WedgeCell{ 0, mid_cell, 0, 0 }, 0.0, 0.4, 0.0 },
-            { "lateral y = 0",       WedgeCell{ mid_cell, 0, 0, 0 }, 0.4, 0.0, 0.0 },
-            { "lateral x = N-1",     WedgeCell{ last_cell, mid_cell, 0, 1 }, 0.0, 0.4, 0.0 },
-            { "lateral y = N-1",     WedgeCell{ mid_cell, last_cell, 0, 1 }, 0.4, 0.0, 0.0 },
-            { "corner (0, 0)",       WedgeCell{ 0, 0, 0, 0 }, 0.0, 0.0, 0.0 },
-            { "corner (N-1, 0)",     WedgeCell{ last_cell, 0, 0, 1 }, 0.0, 1.0, 0.0 },
-            { "corner (0, N-1)",     WedgeCell{ 0, last_cell, 0, 0 }, 0.0, 1.0, 0.0 },
-            { "corner (N-1, N-1)",   WedgeCell{ last_cell, last_cell, 0, 1 }, 0.0, 0.0, 0.0 },
-            { "radial r_min",        WedgeCell{ mid_cell, mid_cell, 0, 0 }, 0.3, 0.3, -1.0 },
-            { "radial r_max",        WedgeCell{ mid_cell, mid_cell, last_rad, 0 }, 0.3, 0.3, 1.0 },
+            { "lateral x = 0", WedgeCell{ 0, mid_cell, 0, 0 }, 0.0, 0.4, 0.0 },
+            { "lateral y = 0", WedgeCell{ mid_cell, 0, 0, 0 }, 0.4, 0.0, 0.0 },
+            { "lateral x = N-1", WedgeCell{ last_cell, mid_cell, 0, 1 }, 0.0, 0.4, 0.0 },
+            { "lateral y = N-1", WedgeCell{ mid_cell, last_cell, 0, 1 }, 0.4, 0.0, 0.0 },
+            { "corner (0, 0)", WedgeCell{ 0, 0, 0, 0 }, 0.0, 0.0, 0.0 },
+            { "corner (N-1, 0)", WedgeCell{ last_cell, 0, 0, 1 }, 0.0, 1.0, 0.0 },
+            { "corner (0, N-1)", WedgeCell{ 0, last_cell, 0, 0 }, 0.0, 1.0, 0.0 },
+            { "corner (N-1, N-1)", WedgeCell{ last_cell, last_cell, 0, 1 }, 0.0, 0.0, 0.0 },
+            { "radial r_min", WedgeCell{ mid_cell, mid_cell, 0, 0 }, 0.3, 0.3, -1.0 },
+            { "radial r_max", WedgeCell{ mid_cell, mid_cell, last_rad, 0 }, 0.3, 0.3, 1.0 },
             { "edge x = 0 at r_min", WedgeCell{ 0, mid_cell, 0, 0 }, 0.0, 0.4, -1.0 },
         };
 
@@ -271,9 +299,18 @@ void test( const int level )
                     sd, probe.cell, coords_shell, coords_radii, probe.xi, probe.eta, probe.zeta );
 
                 const auto res = fe::wedge::sl::locate_point(
-                    X, sd, WedgeCell{ 0, 0, 0, 0 }, coords_shell, coords_radii, bounds, max_steps, eps,
-                    /*clamp_radially=*/on_radial_boundary, coords_radii( sd, 0 ),
-                    coords_radii( sd, num_nodes_rad - 1 ), all_valid_h );
+                    X,
+                    sd,
+                    WedgeCell{ 0, 0, 0, 0 },
+                    coords_shell,
+                    coords_radii,
+                    bounds,
+                    max_steps,
+                    eps,
+                    /*clamp_radially=*/on_radial_boundary,
+                    coords_radii( sd, 0 ),
+                    coords_radii( sd, num_nodes_rad - 1 ),
+                    all_valid_h );
 
                 const std::string what = std::string( probe.name ) + " (sd=" + std::to_string( sd ) + ")";
 
@@ -292,9 +329,10 @@ void test( const int level )
 
                 // Whichever of the two adjacent cells came back, the reference coordinates must be a valid
                 // point of it.
-                check( res.xi >= -tol && res.eta >= -tol && res.xi + res.eta <= 1.0 + tol &&
-                           std::abs( res.zeta ) <= 1.0 + tol,
-                       "boundary reference coordinates outside the reference wedge: " + what );
+                check(
+                    res.xi >= -tol && res.eta >= -tol && res.xi + res.eta <= 1.0 + tol &&
+                        std::abs( res.zeta ) <= 1.0 + tol,
+                    "boundary reference coordinates outside the reference wedge: " + what );
 
                 // The interpolation the transport scheme would perform there has to stay exact for a linear
                 // field, which is the property a wrongly located boundary cell would silently break.
@@ -303,8 +341,8 @@ void test( const int level )
                 ScalarType interpolated = 0.0;
                 for ( int j = 0; j < 6; ++j )
                 {
-                    const int lateral = j % 3;
-                    const int radial  = j / 3;
+                    const int                   lateral = j % 3;
+                    const int                   radial  = j / 3;
                     dense::Vec< ScalarType, 3 > node;
                     for ( int d = 0; d < 3; ++d )
                         node( d ) = coords_shell( sd, nx[lateral], ny[lateral], d );
@@ -313,19 +351,19 @@ void test( const int level )
                     interpolated += linear_field( node ) * fe::wedge::shape_lat( j, res.xi, res.eta ) *
                                     fe::wedge::shape_rad( j, res.zeta );
                 }
-                check( std::abs( interpolated - linear_field( X ) ) < tol,
-                       "Q1 linear reproduction on the boundary: " + what );
+                check(
+                    std::abs( interpolated - linear_field( X ) ) < tol,
+                    "Q1 linear reproduction on the boundary: " + what );
             }
         }
 
-        std::cout << "  max boundary err : " << max_boundary_error << "  ("
-                  << sizeof( probes ) / sizeof( probes[0] ) << " probes x " << num_subdomains
-                  << " subdomains)" << std::endl;
+        std::cout << "  max boundary err : " << max_boundary_error << "  (" << sizeof( probes ) / sizeof( probes[0] )
+                  << " probes x " << num_subdomains << " subdomains)" << std::endl;
 
         // Just outside the diamond. The walk has to run into the index-space bound and report an escape.
         const Probe outside[] = {
-            { "outside x < 0",   WedgeCell{ 0, mid_cell, 0, 0 }, -0.25, 0.4, 0.0 },
-            { "outside y < 0",   WedgeCell{ mid_cell, 0, 0, 0 }, 0.4, -0.25, 0.0 },
+            { "outside x < 0", WedgeCell{ 0, mid_cell, 0, 0 }, -0.25, 0.4, 0.0 },
+            { "outside y < 0", WedgeCell{ mid_cell, 0, 0, 0 }, 0.4, -0.25, 0.0 },
             { "outside x > N-1", WedgeCell{ last_cell, mid_cell, 0, 1 }, -0.25, 0.4, 0.0 },
             { "outside y > N-1", WedgeCell{ mid_cell, last_cell, 0, 1 }, 0.4, -0.25, 0.0 },
         };
@@ -338,8 +376,18 @@ void test( const int level )
                     sd, probe.cell, coords_shell, coords_radii, probe.xi, probe.eta, probe.zeta );
 
                 const auto res = fe::wedge::sl::locate_point(
-                    X, sd, WedgeCell{ 0, 0, 0, 0 }, coords_shell, coords_radii, bounds, max_steps, eps, false,
-                    coords_radii( sd, 0 ), coords_radii( sd, num_nodes_rad - 1 ), all_valid_h );
+                    X,
+                    sd,
+                    WedgeCell{ 0, 0, 0, 0 },
+                    coords_shell,
+                    coords_radii,
+                    bounds,
+                    max_steps,
+                    eps,
+                    false,
+                    coords_radii( sd, 0 ),
+                    coords_radii( sd, num_nodes_rad - 1 ),
+                    all_valid_h );
 
                 const std::string what = std::string( probe.name ) + " (sd=" + std::to_string( sd ) + ")";
                 check( !res.found, "point outside the subdomain was located: " + what );
@@ -379,39 +427,60 @@ void test( const int level )
                             const ScalarType eta  = ref_points[p][1];
                             const ScalarType zeta = ref_points[p][2];
 
-                            const auto X = fe::wedge::sl::wedge_forward_map(
-                                sd, cell, coords_shell, coords_radii, xi, eta, zeta );
+                            const auto X =
+                                fe::wedge::sl::wedge_forward_map( sd, cell, coords_shell, coords_radii, xi, eta, zeta );
 
                             // Continuous index coordinates the prediction should reproduce. The wedge map is
                             // affine in index space, so these follow from the reference coordinates directly.
                             const ScalarType u_true = ( w == 0 ) ? cx + xi : cx + 1.0 - xi;
                             const ScalarType v_true = ( w == 0 ) ? cy + eta : cy + 1.0 - eta;
 
-                            const auto pred = fe::wedge::sl::predict_lateral_cell(
-                                X, sd, coords_shell, box, bounds, eps );
+                            const auto pred =
+                                fe::wedge::sl::predict_lateral_cell( X, sd, coords_shell, box, bounds, eps );
                             check( !pred.outside_quad, "interior point predicted outside the corner quad" );
                             max_prediction_error = std::max(
                                 max_prediction_error,
                                 std::max( std::abs( pred.u - u_true ), std::abs( pred.v - v_true ) ) );
 
                             const auto direct = fe::wedge::sl::locate_point_direct(
-                                X, sd, coords_shell, coords_radii, box, bounds, direct_max_refinements,
-                                direct_max_walk_steps, eps, /*clamp_radially=*/false, ScalarType( 0 ),
-                                ScalarType( 1e30 ), all_valid_h );
+                                X,
+                                sd,
+                                coords_shell,
+                                coords_radii,
+                                box,
+                                bounds,
+                                direct_max_refinements,
+                                direct_max_walk_steps,
+                                eps,
+                                /*clamp_radially=*/false,
+                                ScalarType( 0 ),
+                                ScalarType( 1e30 ),
+                                all_valid_h );
 
                             const auto walked = fe::wedge::sl::locate_point(
-                                X, sd, WedgeCell{ 0, 0, 0, 0 }, coords_shell, coords_radii, bounds, max_steps,
-                                eps, false, ScalarType( 0 ), ScalarType( 1e30 ), all_valid_h );
+                                X,
+                                sd,
+                                WedgeCell{ 0, 0, 0, 0 },
+                                coords_shell,
+                                coords_radii,
+                                bounds,
+                                max_steps,
+                                eps,
+                                false,
+                                ScalarType( 0 ),
+                                ScalarType( 1e30 ),
+                                all_valid_h );
 
                             if ( direct.found != walked.found || direct.cell.x != walked.cell.x ||
                                  direct.cell.y != walked.cell.y || direct.cell.r != walked.cell.r ||
                                  direct.cell.w != walked.cell.w )
                             {
                                 ++num_disagreements;
-                                check( false,
-                                       "direct vs walked mismatch: sd=" + std::to_string( sd ) + " cell=(" +
-                                           std::to_string( cx ) + "," + std::to_string( cy ) + "," +
-                                           std::to_string( w ) + ")" );
+                                check(
+                                    false,
+                                    "direct vs walked mismatch: sd=" + std::to_string( sd ) + " cell=(" +
+                                        std::to_string( cx ) + "," + std::to_string( cy ) + "," + std::to_string( w ) +
+                                        ")" );
                                 continue;
                             }
 
@@ -420,8 +489,7 @@ void test( const int level )
                                 continue;
 
                             const auto X_back = fe::wedge::sl::wedge_forward_map(
-                                sd, direct.cell, coords_shell, coords_radii, direct.xi, direct.eta,
-                                direct.zeta );
+                                sd, direct.cell, coords_shell, coords_radii, direct.xi, direct.eta, direct.zeta );
                             max_direct_error = std::max( max_direct_error, ( X_back - X ).norm() );
                         }
                     }
@@ -430,8 +498,8 @@ void test( const int level )
         }
 
         std::cout << "  direct: max prediction err = " << max_prediction_error << " cells"
-                  << "   max |X_back - X| = " << max_direct_error
-                  << "   disagreements = " << num_disagreements << std::endl;
+                  << "   max |X_back - X| = " << max_direct_error << "   disagreements = " << num_disagreements
+                  << std::endl;
 
         check( max_direct_error < 1e-12, "direct location round-trip error too large" );
         check( num_disagreements == 0, "direct location disagrees with the walking location" );
@@ -441,12 +509,13 @@ void test( const int level )
             const int last_cell = num_nodes_lat - 2;
             const int mid_cell  = num_nodes_lat / 2;
 
-            const WedgeCell edge_cells[] = { WedgeCell{ 0, mid_cell, 0, 0 },
-                                             WedgeCell{ mid_cell, 0, 0, 0 },
-                                             WedgeCell{ last_cell, mid_cell, 0, 1 },
-                                             WedgeCell{ mid_cell, last_cell, 0, 1 },
-                                             WedgeCell{ 0, 0, 0, 0 },
-                                             WedgeCell{ last_cell, last_cell, 0, 1 } };
+            const WedgeCell edge_cells[] = {
+                WedgeCell{ 0, mid_cell, 0, 0 },
+                WedgeCell{ mid_cell, 0, 0, 0 },
+                WedgeCell{ last_cell, mid_cell, 0, 1 },
+                WedgeCell{ mid_cell, last_cell, 0, 1 },
+                WedgeCell{ 0, 0, 0, 0 },
+                WedgeCell{ last_cell, last_cell, 0, 1 } };
             const ScalarType edge_xi[]  = { 0.0, 0.4, 0.0, 0.4, 0.0, 0.0 };
             const ScalarType edge_eta[] = { 0.4, 0.0, 0.4, 0.0, 0.0, 0.0 };
 
@@ -455,13 +524,22 @@ void test( const int level )
                 for ( int sd = 0; sd < num_subdomains; ++sd )
                 {
                     const auto X = fe::wedge::sl::wedge_forward_map(
-                        sd, edge_cells[p], coords_shell, coords_radii, edge_xi[p], edge_eta[p],
-                        ScalarType( 0 ) );
+                        sd, edge_cells[p], coords_shell, coords_radii, edge_xi[p], edge_eta[p], ScalarType( 0 ) );
 
                     const auto direct = fe::wedge::sl::locate_point_direct(
-                        X, sd, coords_shell, coords_radii, box, bounds, direct_max_refinements,
-                        direct_max_walk_steps, eps, false, coords_radii( sd, 0 ),
-                        coords_radii( sd, num_nodes_rad - 1 ), all_valid_h );
+                        X,
+                        sd,
+                        coords_shell,
+                        coords_radii,
+                        box,
+                        bounds,
+                        direct_max_refinements,
+                        direct_max_walk_steps,
+                        eps,
+                        false,
+                        coords_radii( sd, 0 ),
+                        coords_radii( sd, num_nodes_rad - 1 ),
+                        all_valid_h );
 
                     check( direct.found, "direct location failed on a subdomain boundary point" );
                     if ( !direct.found )
@@ -479,18 +557,34 @@ void test( const int level )
         {
             const int  mid_cell = num_nodes_lat / 2;
             const auto X_out    = fe::wedge::sl::wedge_forward_map(
-                0, WedgeCell{ 0, mid_cell, 0, 0 }, coords_shell, coords_radii, ScalarType( -0.25 ),
-                ScalarType( 0.4 ), ScalarType( 0 ) );
+                0,
+                WedgeCell{ 0, mid_cell, 0, 0 },
+                coords_shell,
+                coords_radii,
+                ScalarType( -0.25 ),
+                ScalarType( 0.4 ),
+                ScalarType( 0 ) );
 
             const auto pred = fe::wedge::sl::predict_lateral_cell( X_out, 0, coords_shell, box, bounds, eps );
             check( pred.outside_quad, "point outside the diamond not flagged by the predictor" );
 
             const auto direct = fe::wedge::sl::locate_point_direct(
-                X_out, 0, coords_shell, coords_radii, box, bounds, direct_max_refinements,
-                direct_max_walk_steps, eps, false, coords_radii( 0, 0 ),
-                coords_radii( 0, num_nodes_rad - 1 ), all_valid_h );
-            check( !direct.found && direct.escaped_laterally,
-                   "direct location should report an escape outside the diamond" );
+                X_out,
+                0,
+                coords_shell,
+                coords_radii,
+                box,
+                bounds,
+                direct_max_refinements,
+                direct_max_walk_steps,
+                eps,
+                false,
+                coords_radii( 0, 0 ),
+                coords_radii( 0, num_nodes_rad - 1 ),
+                all_valid_h );
+            check(
+                !direct.found && direct.escaped_laterally,
+                "direct location should report an escape outside the diamond" );
         }
 
         // Device instantiation of the O(1) path.
@@ -509,8 +603,19 @@ void test( const int level )
                         sd, cell, cs, cr_, ScalarType( 0.25 ), ScalarType( 0.25 ), ScalarType( 0.0 ) );
 
                     const auto res = fe::wedge::sl::locate_point_direct(
-                        X, sd, cs, cr_, box, bounds, direct_max_refinements, direct_max_walk_steps,
-                        ScalarType( 1e-12 ), false, ScalarType( 0 ), ScalarType( 1e30 ), all_valid );
+                        X,
+                        sd,
+                        cs,
+                        cr_,
+                        box,
+                        bounds,
+                        direct_max_refinements,
+                        direct_max_walk_steps,
+                        ScalarType( 1e-12 ),
+                        false,
+                        ScalarType( 0 ),
+                        ScalarType( 1e30 ),
+                        all_valid );
 
                     if ( !res.found || res.cell.x != cx || res.cell.y != cy || res.cell.w != 0 )
                         acc += 1;
@@ -533,16 +638,26 @@ void test( const int level )
 
         Kokkos::parallel_reduce(
             "mmoc_locate_device_check",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 3 > >( { 0, 0, 0 },
-                                                        { num_subdomains, num_nodes_lat - 1, num_nodes_lat - 1 } ),
+            Kokkos::MDRangePolicy< Kokkos::Rank< 3 > >(
+                { 0, 0, 0 }, { num_subdomains, num_nodes_lat - 1, num_nodes_lat - 1 } ),
             KOKKOS_LAMBDA( const int sd, const int cx, const int cy, int& acc ) {
                 const WedgeCell cell{ cx, cy, 0, 0 };
                 const auto      X = fe::wedge::sl::wedge_forward_map(
                     sd, cell, cs, cr_, ScalarType( 0.25 ), ScalarType( 0.25 ), ScalarType( 0.0 ) );
 
                 const auto res = fe::wedge::sl::locate_point(
-                    X, sd, WedgeCell{ 0, 0, 0, 0 }, cs, cr_, bounds, max_steps, ScalarType( 1e-12 ), false,
-                    ScalarType( 0 ), ScalarType( 1e30 ), all_valid );
+                    X,
+                    sd,
+                    WedgeCell{ 0, 0, 0, 0 },
+                    cs,
+                    cr_,
+                    bounds,
+                    max_steps,
+                    ScalarType( 1e-12 ),
+                    false,
+                    ScalarType( 0 ),
+                    ScalarType( 1e30 ),
+                    all_valid );
 
                 if ( !res.found || res.cell.x != cx || res.cell.y != cy || res.cell.w != 0 )
                     acc += 1;
@@ -564,8 +679,8 @@ void test( const int level )
 /// walk it compares against is the expensive O(N) one.
 void test_direct_scaling( const int level )
 {
-    const auto domain = grid::shell::DistributedDomain::create_uniform_single_subdomain_per_diamond(
-        level, level, 0.5, 1.0 );
+    const auto domain =
+        grid::shell::DistributedDomain::create_uniform_single_subdomain_per_diamond( level, level, 0.5, 1.0 );
 
     const auto coords_shell_d = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
     const auto coords_radii_d = grid::shell::subdomain_shell_radii< ScalarType >( domain );
@@ -619,19 +734,38 @@ void test_direct_scaling( const int level )
                     const ScalarType u_true = ( w == 0 ) ? cx + xi : cx + 1.0 - xi;
                     const ScalarType v_true = ( w == 0 ) ? cy + eta : cy + 1.0 - eta;
 
-                    const auto pred =
-                        fe::wedge::sl::predict_lateral_cell( X, sd, coords_shell, box, bounds, eps );
-                    max_prediction_error =
-                        std::max( max_prediction_error,
-                                  std::max( std::abs( pred.u - u_true ), std::abs( pred.v - v_true ) ) );
+                    const auto pred      = fe::wedge::sl::predict_lateral_cell( X, sd, coords_shell, box, bounds, eps );
+                    max_prediction_error = std::max(
+                        max_prediction_error, std::max( std::abs( pred.u - u_true ), std::abs( pred.v - v_true ) ) );
 
                     const auto direct = fe::wedge::sl::locate_point_direct(
-                        X, sd, coords_shell, coords_radii, box, bounds, direct_max_refinements,
-                        direct_max_walk_steps, eps, false, ScalarType( 0 ), ScalarType( 1e30 ), all_valid_h );
+                        X,
+                        sd,
+                        coords_shell,
+                        coords_radii,
+                        box,
+                        bounds,
+                        direct_max_refinements,
+                        direct_max_walk_steps,
+                        eps,
+                        false,
+                        ScalarType( 0 ),
+                        ScalarType( 1e30 ),
+                        all_valid_h );
 
                     const auto walked = fe::wedge::sl::locate_point(
-                        X, sd, WedgeCell{ 0, 0, 0, 0 }, coords_shell, coords_radii, bounds, max_steps, eps,
-                        false, ScalarType( 0 ), ScalarType( 1e30 ), all_valid_h );
+                        X,
+                        sd,
+                        WedgeCell{ 0, 0, 0, 0 },
+                        coords_shell,
+                        coords_radii,
+                        bounds,
+                        max_steps,
+                        eps,
+                        false,
+                        ScalarType( 0 ),
+                        ScalarType( 1e30 ),
+                        all_valid_h );
 
                     ++num_sampled;
 
@@ -656,8 +790,9 @@ void test_direct_scaling( const int level )
               << "  prediction err=" << max_prediction_error << " cells"
               << "  |X_back - X|=" << max_direct_error << "  disagreements=" << num_disagreements << std::endl;
 
-    check( num_disagreements == 0,
-           "direct location needed more than the fixed budget at level " + std::to_string( level ) );
+    check(
+        num_disagreements == 0,
+        "direct location needed more than the fixed budget at level " + std::to_string( level ) );
     check( max_direct_error < 1e-12, "direct location round-trip error at level " + std::to_string( level ) );
 }
 

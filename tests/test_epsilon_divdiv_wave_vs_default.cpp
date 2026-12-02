@@ -43,12 +43,9 @@ struct VectorFieldInterpolator
     {
         const auto coords = grid::shell::coords( local_subdomain_id, x, y, r, grid_, radii_ );
 
-        data_( local_subdomain_id, x, y, r, 0 ) =
-            Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 1 ) =
-            Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 2 ) =
-            Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 0 ) = Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 1 ) = Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 2 ) = Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
     }
 };
 
@@ -74,8 +71,7 @@ struct ScalarCoeffInterpolator
         const auto rr     = radii_( local_subdomain_id, r );
 
         data_( local_subdomain_id, x, y, r ) =
-            1.0 + 0.1 * ( rr - 0.75 ) +
-            0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
+            1.0 + 0.1 * ( rr - 0.75 ) + 0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
     }
 };
 
@@ -114,10 +110,7 @@ void compare_wave_vs_default( int level, bool diagonal, int repeats = 5 )
 
     // Dirichlet/Dirichlet BCs select the FastDirichletNeumann path; the wave path
     // is a drop-in alternative for the same path.
-    BoundaryConditions bcs_dirichlet_dirichlet = {
-        { CMB, DIRICHLET },
-        { SURFACE, DIRICHLET }
-    };
+    BoundaryConditions bcs_dirichlet_dirichlet = { { CMB, DIRICHLET }, { SURFACE, DIRICHLET } };
 
     // Default DN operator (uses the thread-per-cell FastDirichletNeumann path).
     Op op_default(
@@ -149,7 +142,7 @@ void compare_wave_vs_default( int level, bool diagonal, int repeats = 5 )
 
     // Warmup
     linalg::apply( op_default, src, dst_default );
-    linalg::apply( op_wave,    src, dst_wave );
+    linalg::apply( op_wave, src, dst_wave );
     Kokkos::fence();
 
     // Timings
@@ -174,14 +167,15 @@ void compare_wave_vs_default( int level, bool diagonal, int repeats = 5 )
 
     const auto num_dofs = kernels::common::count_masked< long >( mask_data, grid::NodeOwnershipFlag::OWNED );
 
-    const auto l2_default      = std::sqrt( dot( dst_default, dst_default ) / num_dofs );
-    const auto l2_wave         = std::sqrt( dot( dst_wave, dst_wave ) / num_dofs );
-    const auto l2_err          = std::sqrt( dot( err_wave_vs_default, err_wave_vs_default ) / num_dofs );
-    const auto inf_err         = linalg::norm_inf( err_wave_vs_default );
+    const auto l2_default = std::sqrt( dot( dst_default, dst_default ) / num_dofs );
+    const auto l2_wave    = std::sqrt( dot( dst_wave, dst_wave ) / num_dofs );
+    const auto l2_err     = std::sqrt( dot( err_wave_vs_default, err_wave_vs_default ) / num_dofs );
+    const auto inf_err    = linalg::norm_inf( err_wave_vs_default );
 
     std::cout << "  repeats           = " << repeats << std::endl;
-    std::cout << "  default           = " << t_default << " s  (" << ( t_default / repeats ) << " s/apply)" << std::endl;
-    std::cout << "  wave              = " << t_wave    << " s  (" << ( t_wave    / repeats ) << " s/apply)" << std::endl;
+    std::cout << "  default           = " << t_default << " s  (" << ( t_default / repeats ) << " s/apply)"
+              << std::endl;
+    std::cout << "  wave              = " << t_wave << " s  (" << ( t_wave / repeats ) << " s/apply)" << std::endl;
     if ( t_wave > 0.0 )
     {
         std::cout << "  default/wave      = " << ( t_default / t_wave ) << "x" << std::endl;

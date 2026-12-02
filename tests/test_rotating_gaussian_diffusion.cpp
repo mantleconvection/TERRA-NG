@@ -61,11 +61,10 @@ using linalg::VectorW1Vec;
 
 using ScalarType = double;
 
-namespace
-{
-constexpr ScalarType r0     = 0.75;   // orbit radius, mid-shell
-constexpr ScalarType sigma0 = 0.05;   // initial standard deviation
-constexpr ScalarType kappa  = 2e-4;   // diffusivity; see the header note on the boundary clearance
+namespace {
+constexpr ScalarType r0     = 0.75; // orbit radius, mid-shell
+constexpr ScalarType sigma0 = 0.05; // initial standard deviation
+constexpr ScalarType kappa  = 2e-4; // diffusivity; see the header note on the boundary clearance
 constexpr ScalarType t_end  = 2.0 * M_PI;
 
 int g_failures = 0;
@@ -90,7 +89,7 @@ struct VelocityInterpolator
     KOKKOS_INLINE_FUNCTION
     void operator()( const int id, const int x, const int y, const int r ) const
     {
-        const auto c    = grid::shell::coords( id, x, y, r, grid_, radii_ );
+        const auto c            = grid::shell::coords( id, x, y, r, grid_, radii_ );
         data_( id, x, y, r, 0 ) = -c( 1 );
         data_( id, x, y, r, 1 ) = c( 0 );
         data_( id, x, y, r, 2 ) = ScalarType( 0 );
@@ -123,18 +122,21 @@ struct ExactInterpolator
     }
 };
 
-ScalarType l2_relative_error( const Grid4DDataScalar< ScalarType >&              a,
-                              const Grid4DDataScalar< ScalarType >&              b,
-                              const Grid4DDataScalar< grid::NodeOwnershipFlag >& mask,
-                              MPI_Comm                                           comm )
+ScalarType l2_relative_error(
+    const Grid4DDataScalar< ScalarType >&              a,
+    const Grid4DDataScalar< ScalarType >&              b,
+    const Grid4DDataScalar< grid::NodeOwnershipFlag >& mask,
+    MPI_Comm                                           comm )
 {
     ScalarType num = 0, den = 0;
     Kokkos::parallel_reduce(
         "l2",
         Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
             { 0, 0, 0, 0 },
-            { static_cast< int >( a.extent( 0 ) ), static_cast< int >( a.extent( 1 ) ),
-              static_cast< int >( a.extent( 2 ) ), static_cast< int >( a.extent( 3 ) ) } ),
+            { static_cast< int >( a.extent( 0 ) ),
+              static_cast< int >( a.extent( 1 ) ),
+              static_cast< int >( a.extent( 2 ) ),
+              static_cast< int >( a.extent( 3 ) ) } ),
         KOKKOS_LAMBDA( int s, int x, int y, int r, ScalarType& n, ScalarType& d ) {
             if ( !util::has_flag( mask( s, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
                 return;
@@ -142,7 +144,8 @@ ScalarType l2_relative_error( const Grid4DDataScalar< ScalarType >&             
             n += e * e;
             d += b( s, x, y, r ) * b( s, x, y, r );
         },
-        num, den );
+        num,
+        den );
     Kokkos::fence();
     MPI_Allreduce( MPI_IN_PLACE, &num, 1, MPI_DOUBLE, MPI_SUM, comm );
     MPI_Allreduce( MPI_IN_PLACE, &den, 1, MPI_DOUBLE, MPI_SUM, comm );
@@ -158,8 +161,10 @@ void apply_homogeneous_dirichlet( VectorW1Scalar< ScalarType >& T, const Boundar
         "dirichlet",
         Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
             { 0, 0, 0, 0 },
-            { static_cast< int >( d.extent( 0 ) ), static_cast< int >( d.extent( 1 ) ),
-              static_cast< int >( d.extent( 2 ) ), static_cast< int >( d.extent( 3 ) ) } ),
+            { static_cast< int >( d.extent( 0 ) ),
+              static_cast< int >( d.extent( 1 ) ),
+              static_cast< int >( d.extent( 2 ) ),
+              static_cast< int >( d.extent( 3 ) ) } ),
         KOKKOS_LAMBDA( int s, int x, int y, int r ) {
             if ( util::has_flag( boundary_mask( s, x, y, r ), grid::shell::ShellBoundaryFlag::BOUNDARY ) )
                 d( s, x, y, r ) = ScalarType( 0 );
@@ -174,7 +179,7 @@ struct Result
     ScalarType peak    = 0;
     int        steps   = 0;
     double     seconds = 0;
-    long long  iters   = 0;   ///< FGMRES iterations summed over all timesteps
+    long long  iters   = 0; ///< FGMRES iterations summed over all timesteps
 };
 
 /// The linear solves are unpreconditioned FGMRES at a deliberately light tolerance: the point of the test is
@@ -225,8 +230,8 @@ Result run_ev( const int level, const ScalarType dt_factor, const std::string& t
 
     auto       mask_data          = grid::setup_node_ownership_mask_data( domain );
     auto       boundary_mask_data = grid::shell::setup_boundary_mask_data( domain );
-    const auto coords_shell = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
-    const auto coords_radii = grid::shell::subdomain_shell_radii< ScalarType >( domain );
+    const auto coords_shell       = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
+    const auto coords_radii       = grid::shell::subdomain_shell_radii< ScalarType >( domain );
 
     VectorW1Vec< ScalarType >    u( "u", domain, mask_data );
     VectorW1Scalar< ScalarType > T( "T", domain, mask_data );
@@ -239,19 +244,23 @@ Result run_ev( const int level, const ScalarType dt_factor, const std::string& t
     VectorW1Scalar< ScalarType > eta_zero( "eta_zero", domain, mask_data );
     linalg::assign( eta_zero, ScalarType( 0 ) );
 
-    const auto num_sub = static_cast< long long >( domain.subdomains().size() );
-    const auto nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
-    const auto nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
+    const auto                     num_sub = static_cast< long long >( domain.subdomains().size() );
+    const auto                     nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
+    const auto                     nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
     Grid5DDataScalar< ScalarType > nu_h_wedge(
         "nu_h_wedge", num_sub, nx_c, nx_c, nr_c, fe::wedge::num_wedges_per_hex_cell );
     Grid5DDataScalar< ScalarType > kappa_wedge(
         "kappa_wedge", num_sub, nx_c, nx_c, nr_c, fe::wedge::num_wedges_per_hex_cell );
     kernels::common::set_constant( kappa_wedge, kappa );
 
-    Kokkos::parallel_for( "velocity_init", local_domain_md_range_policy_nodes( domain ),
-                          VelocityInterpolator{ coords_shell, coords_radii, u.grid_data() } );
-    Kokkos::parallel_for( "T_init", local_domain_md_range_policy_nodes( domain ),
-                          ExactInterpolator{ coords_shell, coords_radii, T.grid_data(), ScalarType( 0 ) } );
+    Kokkos::parallel_for(
+        "velocity_init",
+        local_domain_md_range_policy_nodes( domain ),
+        VelocityInterpolator{ coords_shell, coords_radii, u.grid_data() } );
+    Kokkos::parallel_for(
+        "T_init",
+        local_domain_md_range_policy_nodes( domain ),
+        ExactInterpolator{ coords_shell, coords_radii, T.grid_data(), ScalarType( 0 ) } );
     Kokkos::fence();
     Kokkos::deep_copy( T_prev.grid_data(), T.grid_data() );
 
@@ -277,7 +286,7 @@ Result run_ev( const int level, const ScalarType dt_factor, const std::string& t
         linalg::apply( M, ones, M_lumped );
     }
 
-    const auto opts = solver_options();
+    const auto                                  opts = solver_options();
     std::vector< VectorW1Scalar< ScalarType > > tmps;
     tmps.reserve( 2 * opts.restart + 4 );
     for ( int i = 0; i < 2 * opts.restart + 4; ++i )
@@ -288,8 +297,7 @@ Result run_ev( const int level, const ScalarType dt_factor, const std::string& t
 
     const fe::wedge::operators::shell::EntropyViscosityParameters< ScalarType > ev_params{};
 
-    util::logroot << "  [EV " << tag << "] level=" << level << " dt=" << dt << " steps=" << n_timesteps
-                  << std::endl;
+    util::logroot << "  [EV " << tag << "] level=" << level << " dt=" << dt << " steps=" << n_timesteps << std::endl;
 
     io::XDMFOutput xdmf( "./output/gauss_ev_" + tag, domain, coords_shell, coords_radii );
     xdmf.add( T.grid_data() );
@@ -308,8 +316,7 @@ Result run_ev( const int level, const ScalarType dt_factor, const std::string& t
             Kokkos::parallel_for(
                 "lap_T_lumped",
                 Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 },
-                    { lap_v.extent( 0 ), lap_v.extent( 1 ), lap_v.extent( 2 ), lap_v.extent( 3 ) } ),
+                    { 0, 0, 0, 0 }, { lap_v.extent( 0 ), lap_v.extent( 1 ), lap_v.extent( 2 ), lap_v.extent( 3 ) } ),
                 KOKKOS_LAMBDA( int s, int x, int y, int r ) {
                     if ( util::has_flag( bm( s, x, y, r ), grid::shell::ShellBoundaryFlag::BOUNDARY ) )
                     {
@@ -325,8 +332,21 @@ Result run_ev( const int level, const ScalarType dt_factor, const std::string& t
         const auto stats = fe::wedge::operators::shell::compute_entropy_stats(
             T, mask_data, domain, coords_shell, coords_radii, ev_params );
         fe::wedge::operators::shell::compute_nu_h< double, EVCoeffConfigT >(
-            nu_h_wedge, T, T_prev, eta_zero, u, lap_T.grid_data(), domain, coords_shell, coords_radii, dt, stats,
-            ev_params, ZeroCallback{ 0.0 }, ZeroCallback{ 0.0 }, ZeroCallback{ 0.0 } );
+            nu_h_wedge,
+            T,
+            T_prev,
+            eta_zero,
+            u,
+            lap_T.grid_data(),
+            domain,
+            coords_shell,
+            coords_radii,
+            dt,
+            stats,
+            ev_params,
+            ZeroCallback{ 0.0 },
+            ZeroCallback{ 0.0 },
+            ZeroCallback{ 0.0 } );
 
         linalg::apply( A_evdiff, T, rhs_ev );
         linalg::apply( M, T, f );
@@ -344,7 +364,8 @@ Result run_ev( const int level, const ScalarType dt_factor, const std::string& t
     const double t1 = MPI_Wtime();
 
     Kokkos::parallel_for(
-        "T_exact_end", local_domain_md_range_policy_nodes( domain ),
+        "T_exact_end",
+        local_domain_md_range_policy_nodes( domain ),
         ExactInterpolator{ coords_shell, coords_radii, T_exact.grid_data(), ScalarType( n_timesteps ) * dt } );
     Kokkos::fence();
     xdmf.write( n_timesteps );
@@ -371,8 +392,8 @@ Result run_mmoc( const int level, const ScalarType dt_factor, const int width, c
 
     auto       mask_data          = grid::setup_node_ownership_mask_data( domain );
     auto       boundary_mask_data = grid::shell::setup_boundary_mask_data( domain );
-    const auto coords_shell = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
-    const auto coords_radii = grid::shell::subdomain_shell_radii< ScalarType >( domain );
+    const auto coords_shell       = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
+    const auto coords_radii       = grid::shell::subdomain_shell_radii< ScalarType >( domain );
 
     VectorW1Vec< ScalarType >    u( "u", domain, mask_data );
     VectorW1Vec< ScalarType >    u_zero( "u_zero", domain, mask_data );
@@ -380,31 +401,41 @@ Result run_mmoc( const int level, const ScalarType dt_factor, const int width, c
     VectorW1Scalar< ScalarType > T_exact( "T_exact", domain, mask_data );
     VectorW1Scalar< ScalarType > f( "f", domain, mask_data );
 
-    Kokkos::parallel_for( "velocity_init", local_domain_md_range_policy_nodes( domain ),
-                          VelocityInterpolator{ coords_shell, coords_radii, u.grid_data() } );
+    Kokkos::parallel_for(
+        "velocity_init",
+        local_domain_md_range_policy_nodes( domain ),
+        VelocityInterpolator{ coords_shell, coords_radii, u.grid_data() } );
     linalg::assign( u_zero, ScalarType( 0 ) );
-    Kokkos::parallel_for( "T_init", local_domain_md_range_policy_nodes( domain ),
-                          ExactInterpolator{ coords_shell, coords_radii, T.grid_data(), ScalarType( 0 ) } );
+    Kokkos::parallel_for(
+        "T_init",
+        local_domain_md_range_policy_nodes( domain ),
+        ExactInterpolator{ coords_shell, coords_radii, T.grid_data(), ScalarType( 0 ) } );
     Kokkos::fence();
 
     const ScalarType h           = grid::shell::min_radial_h( domain.domain_info().radii() );
     const ScalarType dt          = dt_factor * h;
     const int        n_timesteps = static_cast< int >( std::ceil( t_end / dt ) );
-    const int        substeps    = fe::wedge::operators::shell::MMOCTransport< ScalarType >::substeps_for_accuracy(
-        dt_factor );
+    const int substeps = fe::wedge::operators::shell::MMOCTransport< ScalarType >::substeps_for_accuracy( dt_factor );
 
     fe::wedge::operators::shell::MMOCTransport< ScalarType > transport(
         domain, mask_data, fe::wedge::operators::shell::TimeSteppingScheme::RK4, width );
 
     using AD = fe::wedge::operators::shell::UnsteadyAdvectionDiffusionSUPGKerngen< ScalarType >;
-    AD A_diff( domain, coords_shell, coords_radii, boundary_mask_data, u_zero, kappa, dt,
-               /*treat_boundary=*/true );
+    AD A_diff(
+        domain,
+        coords_shell,
+        coords_radii,
+        boundary_mask_data,
+        u_zero,
+        kappa,
+        dt,
+        /*treat_boundary=*/true );
     A_diff.set_supg_enabled( false );
 
     using Mass = fe::wedge::operators::shell::Mass< ScalarType >;
     Mass M( domain, coords_shell, coords_radii, false );
 
-    const auto opts = solver_options();
+    const auto                                  opts = solver_options();
     std::vector< VectorW1Scalar< ScalarType > > tmps;
     tmps.reserve( 2 * opts.restart + 4 );
     for ( int i = 0; i < 2 * opts.restart + 4; ++i )
@@ -441,7 +472,8 @@ Result run_mmoc( const int level, const ScalarType dt_factor, const int width, c
     const double t1 = MPI_Wtime();
 
     Kokkos::parallel_for(
-        "T_exact_end", local_domain_md_range_policy_nodes( domain ),
+        "T_exact_end",
+        local_domain_md_range_policy_nodes( domain ),
         ExactInterpolator{ coords_shell, coords_radii, T_exact.grid_data(), ScalarType( n_timesteps ) * dt } );
     Kokkos::fence();
     xdmf.write( n_timesteps );
@@ -470,8 +502,7 @@ int main( int argc, char** argv )
         const ScalarType s_end = sigma0 * sigma0 + ScalarType( 2 ) * kappa * t_end;
         util::logroot << "Rotating Gaussian with diffusion, level " << level << ": kappa=" << kappa
                       << " sigma0=" << sigma0 << " sigma_end=" << std::sqrt( s_end )
-                      << " exact peak at t_end=" << std::pow( sigma0 * sigma0 / s_end, ScalarType( 1.5 ) )
-                      << std::endl;
+                      << " exact peak at t_end=" << std::pow( sigma0 * sigma0 / s_end, ScalarType( 1.5 ) ) << std::endl;
     }
 
     // Every scheme on the same mesh, the same timestep and the same solver tolerance, so what is left is the
@@ -482,23 +513,22 @@ int main( int argc, char** argv )
     const Result ev      = run_ev( level, 0.5, "EV" );
 
     util::logroot << std::scientific << std::setprecision( 4 );
-    util::logroot << "\n  scheme            steps      L2 rel err       peak       seconds   FGMRES its  its/step" << std::endl;
-    util::logroot << "  MMOC  Q1        " << std::setw( 7 ) << q1.steps << "  " << q1.l2 << "  " << q1.peak
-                  << "  " << q1.seconds << std::setw( 10 ) << q1.iters << std::setprecision( 2 ) << std::fixed
-                  << "   " << double( q1.iters ) / q1.steps << std::scientific << std::setprecision( 4 )
+    util::logroot << "\n  scheme            steps      L2 rel err       peak       seconds   FGMRES its  its/step"
                   << std::endl;
-    util::logroot << "  MMOC  cubic     " << std::setw( 7 ) << cubic.steps << "  " << cubic.l2 << "  "
-                  << cubic.peak << "  " << cubic.seconds << std::setw( 10 ) << cubic.iters
-                  << std::setprecision( 2 ) << std::fixed << "   " << double( cubic.iters ) / cubic.steps
-                  << std::scientific << std::setprecision( 4 ) << std::endl;
+    util::logroot << "  MMOC  Q1        " << std::setw( 7 ) << q1.steps << "  " << q1.l2 << "  " << q1.peak << "  "
+                  << q1.seconds << std::setw( 10 ) << q1.iters << std::setprecision( 2 ) << std::fixed << "   "
+                  << double( q1.iters ) / q1.steps << std::scientific << std::setprecision( 4 ) << std::endl;
+    util::logroot << "  MMOC  cubic     " << std::setw( 7 ) << cubic.steps << "  " << cubic.l2 << "  " << cubic.peak
+                  << "  " << cubic.seconds << std::setw( 10 ) << cubic.iters << std::setprecision( 2 ) << std::fixed
+                  << "   " << double( cubic.iters ) / cubic.steps << std::scientific << std::setprecision( 4 )
+                  << std::endl;
     util::logroot << "  MMOC  quintic   " << std::setw( 7 ) << quintic.steps << "  " << quintic.l2 << "  "
                   << quintic.peak << "  " << quintic.seconds << std::setw( 10 ) << quintic.iters
                   << std::setprecision( 2 ) << std::fixed << "   " << double( quintic.iters ) / quintic.steps
                   << std::scientific << std::setprecision( 4 ) << std::endl;
-    util::logroot << "  EV              " << std::setw( 7 ) << ev.steps << "  " << ev.l2 << "  " << ev.peak
-                  << "  " << ev.seconds << std::setw( 10 ) << ev.iters << std::setprecision( 2 ) << std::fixed
-                  << "   " << double( ev.iters ) / ev.steps << std::scientific << std::setprecision( 4 )
-                  << std::endl;
+    util::logroot << "  EV              " << std::setw( 7 ) << ev.steps << "  " << ev.l2 << "  " << ev.peak << "  "
+                  << ev.seconds << std::setw( 10 ) << ev.iters << std::setprecision( 2 ) << std::fixed << "   "
+                  << double( ev.iters ) / ev.steps << std::scientific << std::setprecision( 4 ) << std::endl;
 
     check( std::isfinite( quintic.l2 ) && quintic.l2 < ScalarType( 1 ), "MMOC lost the bump" );
     check( quintic.l2 < cubic.l2, "the quintic reconstruction is not better than the cubic" );
@@ -507,8 +537,7 @@ int main( int argc, char** argv )
 
     int failures = g_failures;
     MPI_Allreduce( MPI_IN_PLACE, &failures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD );
-    util::logroot << "\ntest_rotating_gaussian_diffusion: " << ( failures == 0 ? "PASSED" : "FAILED" )
-                  << std::endl;
+    util::logroot << "\ntest_rotating_gaussian_diffusion: " << ( failures == 0 ? "PASSED" : "FAILED" ) << std::endl;
 
     return failures == 0 ? 0 : 1;
 }

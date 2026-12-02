@@ -1,3 +1,10 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <vector>
+
 #include "../src/terra/communication/shell/communication.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv_kerngen.hpp"
@@ -6,15 +13,8 @@
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
 #include "terra/kokkos/kokkos_wrapper.hpp"
-#include "util/init.hpp"
 #include "tilted_normals.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <cstdlib>
-#include <cstring>
-#include <iostream>
-#include <vector>
+#include "util/init.hpp"
 
 using namespace terra;
 
@@ -51,14 +51,11 @@ struct VectorFieldInterpolator
     {
         const auto coords = grid::shell::coords( local_subdomain_id, x, y, r, grid_, radii_ );
         const auto rr     = radii_( local_subdomain_id, r );
-        (void)rr;
+        (void) rr;
 
-        data_( local_subdomain_id, x, y, r, 0 ) =
-            Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 1 ) =
-            Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 2 ) =
-            Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 0 ) = Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 1 ) = Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 2 ) = Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
     }
 };
 
@@ -84,8 +81,7 @@ struct ScalarCoeffInterpolator
         const auto rr     = radii_( local_subdomain_id, r );
 
         data_( local_subdomain_id, x, y, r ) =
-            1.0 + 0.1 * ( rr - 0.75 ) +
-            0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
+            1.0 + 0.1 * ( rr - 0.75 ) + 0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
     }
 };
 
@@ -134,15 +130,9 @@ void compare_epsilon_divdiv_path_comparison( int level, bool diagonal, int repea
     assign( gca_elements, 0 );
     Kokkos::fence();
 
-    BoundaryConditions bcs_freeslip_dirichlet = {
-        { CMB, FREESLIP },
-        { SURFACE, DIRICHLET }
-    };
+    BoundaryConditions bcs_freeslip_dirichlet = { { CMB, FREESLIP }, { SURFACE, DIRICHLET } };
 
-    BoundaryConditions bcs_dirichlet_dirichlet = {
-        { CMB, DIRICHLET },
-        { SURFACE, DIRICHLET }
-    };
+    BoundaryConditions bcs_dirichlet_dirichlet = { { CMB, DIRICHLET }, { SURFACE, DIRICHLET } };
 
     // 1) Fast freeslip operator (expected fast path)
     Op op_fast_fs(
@@ -252,24 +242,28 @@ void compare_epsilon_divdiv_path_comparison( int level, bool diagonal, int repea
 
     const auto num_dofs = kernels::common::count_masked< long >( mask_data, grid::NodeOwnershipFlag::OWNED );
 
-    const auto l2_fast_vs_slow      = std::sqrt( dot( err_fast_vs_slow, err_fast_vs_slow ) / num_dofs );
-    const auto inf_fast_vs_slow     = linalg::norm_inf( err_fast_vs_slow );
+    const auto l2_fast_vs_slow  = std::sqrt( dot( err_fast_vs_slow, err_fast_vs_slow ) / num_dofs );
+    const auto inf_fast_vs_slow = linalg::norm_inf( err_fast_vs_slow );
 
-    const auto l2_dd_fast_vs_slow   = std::sqrt( dot( err_dd_fast_vs_slow, err_dd_fast_vs_slow ) / num_dofs );
-    const auto inf_dd_fast_vs_slow  = linalg::norm_inf( err_dd_fast_vs_slow );
+    const auto l2_dd_fast_vs_slow  = std::sqrt( dot( err_dd_fast_vs_slow, err_dd_fast_vs_slow ) / num_dofs );
+    const auto inf_dd_fast_vs_slow = linalg::norm_inf( err_dd_fast_vs_slow );
 
-    const auto l2_fast_vs_dd        = std::sqrt( dot( err_fast_vs_dd, err_fast_vs_dd ) / num_dofs );
-    const auto inf_fast_vs_dd       = linalg::norm_inf( err_fast_vs_dd );
+    const auto l2_fast_vs_dd  = std::sqrt( dot( err_fast_vs_dd, err_fast_vs_dd ) / num_dofs );
+    const auto inf_fast_vs_dd = linalg::norm_inf( err_fast_vs_dd );
 
-    const auto l2_slow_vs_dd        = std::sqrt( dot( err_slow_vs_dd, err_slow_vs_dd ) / num_dofs );
-    const auto inf_slow_vs_dd       = linalg::norm_inf( err_slow_vs_dd );
+    const auto l2_slow_vs_dd  = std::sqrt( dot( err_slow_vs_dd, err_slow_vs_dd ) / num_dofs );
+    const auto inf_slow_vs_dd = linalg::norm_inf( err_slow_vs_dd );
 
     std::cout << "  repeats           = " << repeats << std::endl;
 
-    std::cout << "  fast(freeslip)    = " << t_fast_fs << " s  (" << ( t_fast_fs / repeats ) << " s/apply)" << std::endl;
-    std::cout << "  slow(freeslip)    = " << t_slow_fs << " s  (" << ( t_slow_fs / repeats ) << " s/apply)" << std::endl;
-    std::cout << "  fast(dirichlet)   = " << t_dd_fast << " s  (" << ( t_dd_fast / repeats ) << " s/apply)" << std::endl;
-    std::cout << "  slow(dirichlet)   = " << t_dd_slow << " s  (" << ( t_dd_slow / repeats ) << " s/apply)" << std::endl;
+    std::cout << "  fast(freeslip)    = " << t_fast_fs << " s  (" << ( t_fast_fs / repeats ) << " s/apply)"
+              << std::endl;
+    std::cout << "  slow(freeslip)    = " << t_slow_fs << " s  (" << ( t_slow_fs / repeats ) << " s/apply)"
+              << std::endl;
+    std::cout << "  fast(dirichlet)   = " << t_dd_fast << " s  (" << ( t_dd_fast / repeats ) << " s/apply)"
+              << std::endl;
+    std::cout << "  slow(dirichlet)   = " << t_dd_slow << " s  (" << ( t_dd_slow / repeats ) << " s/apply)"
+              << std::endl;
 
     if ( t_fast_fs > 0.0 )
     {
@@ -282,16 +276,12 @@ void compare_epsilon_divdiv_path_comparison( int level, bool diagonal, int repea
     }
 
     // Main correctness checks (same BCs, different execution paths)
-    std::cout << "  [fast_fs vs slow_fs] L2 = " << l2_fast_vs_slow
-              << ", inf = " << inf_fast_vs_slow << std::endl;
-    std::cout << "  [fast_dd vs slow_dd] L2 = " << l2_dd_fast_vs_slow
-              << ", inf = " << inf_dd_fast_vs_slow << std::endl;
+    std::cout << "  [fast_fs vs slow_fs] L2 = " << l2_fast_vs_slow << ", inf = " << inf_fast_vs_slow << std::endl;
+    std::cout << "  [fast_dd vs slow_dd] L2 = " << l2_dd_fast_vs_slow << ", inf = " << inf_dd_fast_vs_slow << std::endl;
 
     // Cross-BC comparisons (informational)
-    std::cout << "  [fast_fs vs dd_fast] L2 = " << l2_fast_vs_dd
-              << ", inf = " << inf_fast_vs_dd << std::endl;
-    std::cout << "  [slow_fs vs dd_fast] L2 = " << l2_slow_vs_dd
-              << ", inf = " << inf_slow_vs_dd << std::endl;
+    std::cout << "  [fast_fs vs dd_fast] L2 = " << l2_fast_vs_dd << ", inf = " << inf_fast_vs_dd << std::endl;
+    std::cout << "  [slow_fs vs dd_fast] L2 = " << l2_slow_vs_dd << ", inf = " << inf_slow_vs_dd << std::endl;
 }
 
 // User-set free-slip normals: timing of the fast and slow paths with custom normals and of the fast

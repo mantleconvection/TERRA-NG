@@ -57,8 +57,8 @@ ScalarType max_entry( const Grid4DDataScalar< ScalarType >& x )
     ScalarType max_val = std::numeric_limits< ScalarType >::lowest();
     Kokkos::parallel_reduce(
         "max_entry",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
         KOKKOS_LAMBDA( int id, int i, int j, int k, ScalarType& lmax ) {
             lmax = Kokkos::max( lmax, x( id, i, j, k ) );
         },
@@ -81,16 +81,19 @@ struct VelocityInterpolator
         const Grid2DDataScalar< ScalarType >& radii,
         const Grid4DDataVec< ScalarType, 3 >& data,
         ScalarType                            omega )
-    : grid_( grid ), radii_( radii ), data_( data ), omega_( omega )
+    : grid_( grid )
+    , radii_( radii )
+    , data_( data )
+    , omega_( omega )
     {}
 
     KOKKOS_INLINE_FUNCTION
     void operator()( const int id, const int x, const int y, const int r ) const
     {
         const dense::Vec< ScalarType, 3 > c = grid::shell::coords( id, x, y, r, grid_, radii_ );
-        data_( id, x, y, r, 0 ) = -c( 1 ) * omega_;
-        data_( id, x, y, r, 1 ) =  c( 0 ) * omega_;
-        data_( id, x, y, r, 2 ) =  0.0;
+        data_( id, x, y, r, 0 )             = -c( 1 ) * omega_;
+        data_( id, x, y, r, 1 )             = c( 0 ) * omega_;
+        data_( id, x, y, r, 2 )             = 0.0;
     }
 };
 
@@ -110,37 +113,50 @@ struct SolutionAndRHSInterpolator
         const Grid2DDataScalar< ScalarType >&                     radii,
         const Grid4DDataScalar< ScalarType >&                     data,
         const Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
-        ScalarType t, ScalarType kappa, ScalarType omega,
-        ScalarType x0, ScalarType y0, ScalarType z0, ScalarType sigma0,
-        bool only_boundary )
-    : grid_( grid ), radii_( radii ), data_( data ), boundary_mask_( boundary_mask )
-    , t_( t ), kappa_( kappa ), omega_( omega )
-    , x0_( x0 ), y0_( y0 ), z0_( z0 ), sigma0_( sigma0 )
+        ScalarType                                                t,
+        ScalarType                                                kappa,
+        ScalarType                                                omega,
+        ScalarType                                                x0,
+        ScalarType                                                y0,
+        ScalarType                                                z0,
+        ScalarType                                                sigma0,
+        bool                                                      only_boundary )
+    : grid_( grid )
+    , radii_( radii )
+    , data_( data )
+    , boundary_mask_( boundary_mask )
+    , t_( t )
+    , kappa_( kappa )
+    , omega_( omega )
+    , x0_( x0 )
+    , y0_( y0 )
+    , z0_( z0 )
+    , sigma0_( sigma0 )
     , only_boundary_( only_boundary )
     {}
 
     KOKKOS_INLINE_FUNCTION
     void operator()( const int id, const int x_idx, const int y_idx, const int r_idx ) const
     {
-        if ( only_boundary_ && !util::has_flag(
-                 boundary_mask_( id, x_idx, y_idx, r_idx ), grid::shell::ShellBoundaryFlag::BOUNDARY ) )
+        if ( only_boundary_ &&
+             !util::has_flag( boundary_mask_( id, x_idx, y_idx, r_idx ), grid::shell::ShellBoundaryFlag::BOUNDARY ) )
             return;
 
-        const dense::Vec< ScalarType, 3 > c = grid::shell::coords( id, x_idx, y_idx, r_idx, grid_, radii_ );
-        const ScalarType ct   = Kokkos::cos( omega_ * t_ );
-        const ScalarType st   = Kokkos::sin( omega_ * t_ );
-        const ScalarType xc   = x0_ * ct - y0_ * st;
-        const ScalarType yc   = x0_ * st + y0_ * ct;
-        const ScalarType zc   = z0_;
-        const ScalarType sig2 = sigma0_ * sigma0_ + ScalarType( 2 ) * kappa_ * t_;
-        const ScalarType sig  = Kokkos::sqrt( sig2 );
-        const ScalarType r0   = sigma0_ / sig;
-        const ScalarType amp  = r0 * r0 * r0;
-        const ScalarType dx   = c( 0 ) - xc;
-        const ScalarType dy   = c( 1 ) - yc;
-        const ScalarType dz   = c( 2 ) - zc;
-        const ScalarType r2   = dx * dx + dy * dy + dz * dz;
-        data_( id, x_idx, y_idx, r_idx ) = amp * Kokkos::exp( -r2 / ( ScalarType( 2 ) * sig2 ) );
+        const dense::Vec< ScalarType, 3 > c    = grid::shell::coords( id, x_idx, y_idx, r_idx, grid_, radii_ );
+        const ScalarType                  ct   = Kokkos::cos( omega_ * t_ );
+        const ScalarType                  st   = Kokkos::sin( omega_ * t_ );
+        const ScalarType                  xc   = x0_ * ct - y0_ * st;
+        const ScalarType                  yc   = x0_ * st + y0_ * ct;
+        const ScalarType                  zc   = z0_;
+        const ScalarType                  sig2 = sigma0_ * sigma0_ + ScalarType( 2 ) * kappa_ * t_;
+        const ScalarType                  sig  = Kokkos::sqrt( sig2 );
+        const ScalarType                  r0   = sigma0_ / sig;
+        const ScalarType                  amp  = r0 * r0 * r0;
+        const ScalarType                  dx   = c( 0 ) - xc;
+        const ScalarType                  dy   = c( 1 ) - yc;
+        const ScalarType                  dz   = c( 2 ) - zc;
+        const ScalarType                  r2   = dx * dx + dy * dy + dz * dz;
+        data_( id, x_idx, y_idx, r_idx )       = amp * Kokkos::exp( -r2 / ( ScalarType( 2 ) * sig2 ) );
     }
 };
 
@@ -149,12 +165,17 @@ struct KappaCallback
     Grid4DDataScalar< double > kappa_wedge_;
 
     KOKKOS_INLINE_FUNCTION double operator()(
-        const int local_subdomain_id, const int x_cell, const int y_cell, const int r_cell, const int wedge, const dense::Vec< double, 3 > qp
-    ) const
+        const int                     local_subdomain_id,
+        const int                     x_cell,
+        const int                     y_cell,
+        const int                     r_cell,
+        const int                     wedge,
+        const dense::Vec< double, 3 > qp ) const
     {
         dense::Vec< double, 6 > kappa[terra::fe::wedge::num_wedges_per_hex_cell];
-        
-        terra::fe::wedge::extract_local_wedge_scalar_coefficients( kappa, local_subdomain_id, x_cell, y_cell, r_cell, kappa_wedge_ );
+
+        terra::fe::wedge::extract_local_wedge_scalar_coefficients(
+            kappa, local_subdomain_id, x_cell, y_cell, r_cell, kappa_wedge_ );
 
         double kappa_eval = 0.0;
         for ( int j = 0; j < terra::fe::wedge::num_nodes_per_wedge; j++ )
@@ -171,10 +192,14 @@ struct NuCallback
     Grid5DDataScalar< double > nu_wedge_;
 
     KOKKOS_INLINE_FUNCTION double operator()(
-        const int local_subdomain_id, const int x_cell, const int y_cell, const int r_cell, const int wedge, const dense::Vec< double, 3 > qp
-    ) const
+        const int                     local_subdomain_id,
+        const int                     x_cell,
+        const int                     y_cell,
+        const int                     r_cell,
+        const int                     wedge,
+        const dense::Vec< double, 3 > qp ) const
     {
-        return nu_wedge_(local_subdomain_id, x_cell, y_cell, r_cell, wedge);
+        return nu_wedge_( local_subdomain_id, x_cell, y_cell, r_cell, wedge );
     }
 };
 
@@ -183,14 +208,18 @@ struct ZeroCallback
     double zero_;
 
     KOKKOS_INLINE_FUNCTION double operator()(
-        const int local_subdomain_id, const int x_cell, const int y_cell, const int r_cell, const int wedge, const dense::Vec< double, 3 > qp
-    ) const
+        const int                     local_subdomain_id,
+        const int                     x_cell,
+        const int                     y_cell,
+        const int                     r_cell,
+        const int                     wedge,
+        const dense::Vec< double, 3 > qp ) const
     {
         return zero_;
     }
 };
 
-struct CoeffConfigT 
+struct CoeffConfigT
 {
     using DiffusionCoeffT        = KappaCallback;
     using InternalHeatingCoeffT  = ZeroCallback;
@@ -211,7 +240,8 @@ int test( const int level, const ScalarType kappa )
     const auto domain = DistributedDomain::create_uniform(
         level,
         grid::shell::mapped_shell_radii( 0.5, 1.0, ( 1 << level ) + 1, grid::shell::make_tanh_boundary_cluster( 2.0 ) ),
-        0, 0 );
+        0,
+        0 );
 
     const auto h_min = grid::shell::min_radial_h( domain.domain_info().radii() );
 
@@ -230,14 +260,13 @@ int test( const int level, const ScalarType kappa )
     VectorW1Scalar< ScalarType > error( "error", domain, mask_data );
 
     // Per-wedge ν_h and κ_wedge for the new EV API.
-    const auto num_sub = static_cast< long long >( domain.subdomains().size() );
-    const auto nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
-    const auto nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
+    const auto                     num_sub = static_cast< long long >( domain.subdomains().size() );
+    const auto                     nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
+    const auto                     nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
     Grid5DDataScalar< ScalarType > nu_h_wedge(
         "nu_h_wedge", num_sub, nx_c, nx_c, nr_c, fe::wedge::num_wedges_per_hex_cell );
 
-    Grid4DDataScalar< ScalarType > kappa_wedge(
-        "kappa_wedge", num_sub, nx_c, nx_c, nr_c );
+    Grid4DDataScalar< ScalarType > kappa_wedge( "kappa_wedge", num_sub, nx_c, nx_c, nr_c );
     kernels::common::set_constant( kappa_wedge, kappa );
 
     VectorW1Scalar< ScalarType > eta_test_wedge( "eta_test_wedge", domain, mask_data );
@@ -256,9 +285,18 @@ int test( const int level, const ScalarType kappa )
     const auto coords_radii = grid::shell::subdomain_shell_radii< ScalarType >( domain );
 
     using AD = fe::wedge::operators::shell::UnsteadyAdvectionDiffusionSUPGKerngen< ScalarType >;
-    AD A(   domain, coords_shell, coords_radii, boundary_mask_data, u, kappa, 0.0, /*treat_boundary=*/true );
+    AD A( domain, coords_shell, coords_radii, boundary_mask_data, u, kappa, 0.0, /*treat_boundary=*/true );
     AD A_n( domain, coords_shell, coords_radii, boundary_mask_data, u, kappa, 0.0, /*treat_boundary=*/false );
-    AD A_d( domain, coords_shell, coords_radii, boundary_mask_data, u, kappa, 0.0, /*treat_boundary=*/false, /*diagonal=*/true );
+    AD A_d(
+        domain,
+        coords_shell,
+        coords_radii,
+        boundary_mask_data,
+        u,
+        kappa,
+        0.0,
+        /*treat_boundary=*/false,
+        /*diagonal=*/true );
     A.set_supg_enabled( false );
     A_n.set_supg_enabled( false );
     A_d.set_supg_enabled( false );
@@ -267,10 +305,10 @@ int test( const int level, const ScalarType kappa )
     Mass M( domain, coords_shell, coords_radii );
 
     using KappaEVDiffOp = fe::wedge::operators::shell::WedgeConstantDivKGrad< ScalarType, KappaCallback >;
-    KappaEVDiffOp A_kappa(  domain, coords_shell, coords_radii, KappaCallback(kappa_wedge) );
+    KappaEVDiffOp A_kappa( domain, coords_shell, coords_radii, KappaCallback( kappa_wedge ) );
 
     using NuEVDiffOp = fe::wedge::operators::shell::WedgeConstantDivKGrad< ScalarType, NuCallback >;
-    NuEVDiffOp A_evdiff( domain, coords_shell, coords_radii, NuCallback(nu_h_wedge) );
+    NuEVDiffOp A_evdiff( domain, coords_shell, coords_radii, NuCallback( nu_h_wedge ) );
 
     // M_lumped = M · 1.
     {
@@ -280,7 +318,7 @@ int test( const int level, const ScalarType kappa )
         linalg::apply( M, ones, M_lumped );
     }
 
-    auto table = std::make_shared< util::Table >();
+    auto                          table = std::make_shared< util::Table >();
     linalg::solvers::FGMRES< AD > solver(
         tmps,
         { .restart                     = restart,
@@ -291,18 +329,32 @@ int test( const int level, const ScalarType kappa )
 
     // Initial T = exact at t=0.
     ScalarType t = 0.0;
-    Kokkos::parallel_for( "velocity", local_domain_md_range_policy_nodes( domain ),
-                          VelocityInterpolator( coords_shell, coords_radii, u.grid_data(), omega ) );
-    Kokkos::parallel_for( "init temp", local_domain_md_range_policy_nodes( domain ),
-                          SolutionAndRHSInterpolator( coords_shell, coords_radii, T.grid_data(),
-                                                      boundary_mask_data, t, kappa, omega,
-                                                      x0, y0, z0, sigma0, /*only_boundary=*/false ) );
+    Kokkos::parallel_for(
+        "velocity",
+        local_domain_md_range_policy_nodes( domain ),
+        VelocityInterpolator( coords_shell, coords_radii, u.grid_data(), omega ) );
+    Kokkos::parallel_for(
+        "init temp",
+        local_domain_md_range_policy_nodes( domain ),
+        SolutionAndRHSInterpolator(
+            coords_shell,
+            coords_radii,
+            T.grid_data(),
+            boundary_mask_data,
+            t,
+            kappa,
+            omega,
+            x0,
+            y0,
+            z0,
+            sigma0,
+            /*only_boundary=*/false ) );
     Kokkos::fence();
     Kokkos::deep_copy( T_prev.grid_data(), T.grid_data() );
 
     util::logroot << "Running EV advection-diffusion test"
-                  << "  level=" << level << "  h_min=" << h_min << "  kappa=" << kappa
-                  << "  steps=" << timesteps << "  alpha_max=" << ev_params.alpha_max << "\n";
+                  << "  level=" << level << "  h_min=" << h_min << "  kappa=" << kappa << "  steps=" << timesteps
+                  << "  alpha_max=" << ev_params.alpha_max << "\n";
 
     ScalarType l2_error  = 0;
     ScalarType t_min_run = +std::numeric_limits< ScalarType >::infinity();
@@ -317,15 +369,26 @@ int test( const int level, const ScalarType kappa )
         A.dt()   = dt;
         A_n.dt() = dt;
         A_d.dt() = dt;
-        t       += dt;
+        t += dt;
 
         // Time-dependent Dirichlet vector g from the exact solution.
         linalg::assign( g, 0.0 );
         Kokkos::parallel_for(
-            "boundary temp", local_domain_md_range_policy_nodes( domain ),
-            SolutionAndRHSInterpolator( coords_shell, coords_radii, g.grid_data(),
-                                        boundary_mask_data, t, kappa, omega,
-                                        x0, y0, z0, sigma0, /*only_boundary=*/true ) );
+            "boundary temp",
+            local_domain_md_range_policy_nodes( domain ),
+            SolutionAndRHSInterpolator(
+                coords_shell,
+                coords_radii,
+                g.grid_data(),
+                boundary_mask_data,
+                t,
+                kappa,
+                omega,
+                x0,
+                y0,
+                z0,
+                sigma0,
+                /*only_boundary=*/true ) );
         Kokkos::fence();
 
         // --- EV pipeline (mirrors EVSolver::step) ---------------------------
@@ -344,7 +407,7 @@ int test( const int level, const ScalarType kappa )
                         lap_v( s, i, j, k ) = ScalarType( 0 );
                         return;
                     }
-                    const ScalarType m = m_v( s, i, j, k );
+                    const ScalarType m  = m_v( s, i, j, k );
                     lap_v( s, i, j, k ) = ( m > ScalarType( 0 ) ) ? ( lap_v( s, i, j, k ) / m ) : ScalarType( 0 );
                 } );
             Kokkos::fence();
@@ -353,9 +416,21 @@ int test( const int level, const ScalarType kappa )
         const auto stats = fe::wedge::operators::shell::compute_entropy_stats(
             T, mask_data, domain, coords_shell, coords_radii, ev_params );
         fe::wedge::operators::shell::compute_nu_h< double, CoeffConfigT >(
-            nu_h_wedge, T, T_prev, eta_test_wedge, u, lap_T.grid_data(),
-            domain, coords_shell, coords_radii, dt, stats, ev_params,
-            ZeroCallback( 0.0 ), ZeroCallback( 0.0 ), ZeroCallback( 0.0 ) );
+            nu_h_wedge,
+            T,
+            T_prev,
+            eta_test_wedge,
+            u,
+            lap_T.grid_data(),
+            domain,
+            coords_shell,
+            coords_radii,
+            dt,
+            stats,
+            ev_params,
+            ZeroCallback( 0.0 ),
+            ZeroCallback( 0.0 ),
+            ZeroCallback( 0.0 ) );
 
         linalg::apply( A_evdiff, T, rhs_ev );
 
@@ -367,19 +442,30 @@ int test( const int level, const ScalarType kappa )
         Kokkos::deep_copy( T_prev.grid_data(), T.grid_data() );
 
         // Apply time-dependent Dirichlet enforcement to f using g.
-        linalg::assign( tmps[ 0 ], 0.0 );
+        linalg::assign( tmps[0], 0.0 );
         fe::strong_algebraic_dirichlet_enforcement_poisson_like(
-            A_n, A_d, g, tmps[ 0 ], f, boundary_mask_data, grid::shell::ShellBoundaryFlag::BOUNDARY );
+            A_n, A_d, g, tmps[0], f, boundary_mask_data, grid::shell::ShellBoundaryFlag::BOUNDARY );
 
         linalg::solvers::solve( solver, A, T, f );
         table->clear();
 
         // Exact solution at t for error.
         Kokkos::parallel_for(
-            "exact", local_domain_md_range_policy_nodes( domain ),
-            SolutionAndRHSInterpolator( coords_shell, coords_radii, solution.grid_data(),
-                                        boundary_mask_data, t, kappa, omega,
-                                        x0, y0, z0, sigma0, /*only_boundary=*/false ) );
+            "exact",
+            local_domain_md_range_policy_nodes( domain ),
+            SolutionAndRHSInterpolator(
+                coords_shell,
+                coords_radii,
+                solution.grid_data(),
+                boundary_mask_data,
+                t,
+                kappa,
+                omega,
+                x0,
+                y0,
+                z0,
+                sigma0,
+                /*only_boundary=*/false ) );
         Kokkos::fence();
 
         linalg::lincomb( error, { 1.0, -1.0 }, { solution, T } );
@@ -387,11 +473,10 @@ int test( const int level, const ScalarType kappa )
 
         const auto t_min_step = kernels::common::min_entry( T.grid_data() );
         const auto t_max_step = max_entry( T.grid_data() );
-        t_min_run = std::min( t_min_run, t_min_step );
-        t_max_run = std::max( t_max_run, t_max_step );
+        t_min_run             = std::min( t_min_run, t_min_step );
+        t_max_run             = std::max( t_max_run, t_max_step );
 
-        util::logroot << "  ts=" << ts << "  t=" << t << "  dt=" << dt
-                      << "  L2 err=" << l2_error
+        util::logroot << "  ts=" << ts << "  t=" << t << "  dt=" << dt << "  L2 err=" << l2_error
                       << "  T_min=" << t_min_step << "  T_max=" << t_max_step << "\n";
     }
 
@@ -418,8 +503,7 @@ int test( const int level, const ScalarType kappa )
     }
     if ( t_min_run < -0.5 || t_max_run > 1.5 )
     {
-        util::logroot << "FAIL: T excursion (" << t_min_run << ", " << t_max_run
-                      << ") outside [-0.5, 1.5]\n";
+        util::logroot << "FAIL: T excursion (" << t_min_run << ", " << t_max_run << ") outside [-0.5, 1.5]\n";
         return 1;
     }
     return 0;

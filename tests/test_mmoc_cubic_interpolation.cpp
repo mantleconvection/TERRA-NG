@@ -45,8 +45,7 @@ using fe::wedge::sl::StencilBounds;
 using fe::wedge::sl::StencilRange;
 using fe::wedge::sl::WedgeCell;
 
-namespace
-{
+namespace {
 
 int g_failures = 0;
 
@@ -92,59 +91,67 @@ void test_pchip_1d()
     // hold with the limiter on as well.
     for ( const bool monotone : { false, true } )
         for ( int k = 0; k < 4; ++k )
-            check_close( fe::wedge::sl::pchip_interpolate_1d( xs, fq, 4, xs[k], monotone ),
-                         fq[k],
-                         1e-15,
-                         "pchip does not reproduce node " + std::to_string( k ) );
+            check_close(
+                fe::wedge::sl::pchip_interpolate_1d( xs, fq, 4, xs[k], monotone ),
+                fq[k],
+                1e-15,
+                "pchip does not reproduce node " + std::to_string( k ) );
 
     for ( const ScalarType xq : { 0.05, 0.3, 0.7, 0.9, 1.4, 2.0 } )
     {
         // Unlimited, the parabolic slope estimates are exact for a quadratic, so the Hermite cubic collapses
         // onto the quadratic itself. (With the limiter it would not: this quadratic has its vertex inside the
         // range, and flattening a smooth extremum is exactly what PCHIP is documented to do.)
-        check_close( fe::wedge::sl::pchip_interpolate_1d( xs, fq, 4, xq, false ),
-                     quadratic( xq ),
-                     1e-14,
-                     "pchip is not exact for a quadratic at x = " + fmt( xq ) );
+        check_close(
+            fe::wedge::sl::pchip_interpolate_1d( xs, fq, 4, xq, false ),
+            quadratic( xq ),
+            1e-14,
+            "pchip is not exact for a quadratic at x = " + fmt( xq ) );
 
         // Linear data survives the limiter untouched: all secants are equal, so no slope is capped.
-        check_close( fe::wedge::sl::pchip_interpolate_1d( xs, fl, 4, xq, true ),
-                     linear( xq ),
-                     1e-14,
-                     "monotone pchip is not exact for a linear field at x = " + fmt( xq ) );
+        check_close(
+            fe::wedge::sl::pchip_interpolate_1d( xs, fl, 4, xq, true ),
+            linear( xq ),
+            1e-14,
+            "monotone pchip is not exact for a linear field at x = " + fmt( xq ) );
     }
 
     // The shortened stencils, used where a four-node window does not fit against a boundary.
-    check_close( fe::wedge::sl::pchip_interpolate_1d( xs, fq, 3, 0.5, false ),
-                 quadratic( 0.5 ),
-                 1e-14,
-                 "three-node pchip is not exact for a quadratic" );
-    check_close( fe::wedge::sl::pchip_interpolate_1d( xs, fl, 2, 0.3, true ),
-                 linear( 0.3 ),
-                 1e-14,
-                 "two-node pchip is not exact for a linear field" );
+    check_close(
+        fe::wedge::sl::pchip_interpolate_1d( xs, fq, 3, 0.5, false ),
+        quadratic( 0.5 ),
+        1e-14,
+        "three-node pchip is not exact for a quadratic" );
+    check_close(
+        fe::wedge::sl::pchip_interpolate_1d( xs, fl, 2, 0.3, true ),
+        linear( 0.3 ),
+        1e-14,
+        "two-node pchip is not exact for a linear field" );
 
     // The limiter on a step.
     const ScalarType step_x[4] = { 0.0, 1.0, 2.0, 3.0 };
     const ScalarType step_f[4] = { 0.0, 0.0, 1.0, 1.0 };
 
-    check_close( fe::wedge::sl::pchip_interpolate_1d( step_x, step_f, 4, 0.5, false ),
-                 -0.125,
-                 1e-14,
-                 "the unlimited pchip no longer undershoots step data, so the limiter check below is vacuous" );
-    check_close( fe::wedge::sl::pchip_interpolate_1d( step_x, step_f, 4, 0.5, true ),
-                 0.0,
-                 1e-15,
-                 "monotone pchip undershoots step data" );
-    check_close( fe::wedge::sl::pchip_interpolate_1d( step_x, step_f, 4, 2.5, true ),
-                 1.0,
-                 1e-15,
-                 "monotone pchip overshoots step data" );
+    check_close(
+        fe::wedge::sl::pchip_interpolate_1d( step_x, step_f, 4, 0.5, false ),
+        -0.125,
+        1e-14,
+        "the unlimited pchip no longer undershoots step data, so the limiter check below is vacuous" );
+    check_close(
+        fe::wedge::sl::pchip_interpolate_1d( step_x, step_f, 4, 0.5, true ),
+        0.0,
+        1e-15,
+        "monotone pchip undershoots step data" );
+    check_close(
+        fe::wedge::sl::pchip_interpolate_1d( step_x, step_f, 4, 2.5, true ),
+        1.0,
+        1e-15,
+        "monotone pchip overshoots step data" );
 }
 
 // ---- the hand-built index block --------------------------------------------------------------------------
 
-constexpr int        num_nodes            = 5;
+constexpr int        num_nodes              = 5;
 constexpr ScalarType shell_radii[num_nodes] = { 0.50, 0.62, 0.71, 0.86, 1.00 };
 
 using FieldView    = Kokkos::View< ScalarType****, Kokkos::HostSpace >;
@@ -163,16 +170,16 @@ constexpr ScalarType sample_zeta[num_zetas]  = { -1.0, -0.4, 0.0, 0.7, 1.0 };
 /// parabolic-slope Hermite cubics reproduces exactly, so the reconstruction owes us this one to round-off.
 ScalarType tri_quadratic( const ScalarType u, const ScalarType v, const ScalarType r )
 {
-    return 1.0 + 0.7 * u - 0.4 * v + 1.3 * r + 0.25 * u * u - 0.5 * u * v + 0.9 * v * r + 0.3 * u * u * r -
-           0.6 * v * v;
+    return 1.0 + 0.7 * u - 0.4 * v + 1.3 * r + 0.25 * u * u - 0.5 * u * v + 0.9 * v * r + 0.3 * u * u * r - 0.6 * v * v;
 }
 
 /// Largest amount by which the limited reconstruction leaves the range of the containing cell's own eight
 /// nodes, over every cell of the block, both triangles and every sample point.
-ScalarType worst_cell_range_escape( const FieldView&     field,
-                                    const RadiiView&     radii,
-                                    const StencilBounds& stencil,
-                                    const ValidView&     valid )
+ScalarType worst_cell_range_escape(
+    const FieldView&     field,
+    const RadiiView&     radii,
+    const StencilBounds& stencil,
+    const ValidView&     valid )
 {
     ScalarType worst = 0.0;
 
@@ -186,8 +193,16 @@ ScalarType worst_cell_range_escape( const FieldView&     field,
                             const WedgeCell cell{ x, y, r, w };
 
                             const ScalarType value = fe::wedge::sl::evaluate_high_order_scalar(
-                                field, 0, cell, sample_xi[s], sample_eta[s], sample_zeta[t], radii, stencil,
-                                valid, fe::wedge::sl::CellRangeLimiter::Clip );
+                                field,
+                                0,
+                                cell,
+                                sample_xi[s],
+                                sample_eta[s],
+                                sample_zeta[t],
+                                radii,
+                                stencil,
+                                valid,
+                                fe::wedge::sl::CellRangeLimiter::Clip );
 
                             ScalarType lo = 0.0, hi = 0.0;
                             fe::wedge::sl::cell_value_range( field, 0, cell, lo, hi );
@@ -215,8 +230,8 @@ void test_tensor_product()
         for ( int j = 0; j < num_nodes; ++j )
             for ( int k = 0; k < num_nodes; ++k )
             {
-                field( 0, i, j, k ) = tri_quadratic(
-                    static_cast< ScalarType >( i ), static_cast< ScalarType >( j ), shell_radii[k] );
+                field( 0, i, j, k ) =
+                    tri_quadratic( static_cast< ScalarType >( i ), static_cast< ScalarType >( j ), shell_radii[k] );
                 vfield( 0, i, j, k, 0 ) = field( 0, i, j, k );
                 vfield( 0, i, j, k, 1 ) = 2.0 - 0.5 * field( 0, i, j, k );
             }
@@ -244,14 +259,21 @@ void test_tensor_product()
                             // lateral index coordinates and the cone radius.
                             ScalarType u = 0.0, v = 0.0;
                             fe::wedge::sl::wedge_lateral_index_coords( cell, xi, eta, u, v );
-                            const ScalarType rho =
-                                fe::wedge::sl::wedge_radius_from_zeta( 0, cell, radii, zeta );
+                            const ScalarType rho   = fe::wedge::sl::wedge_radius_from_zeta( 0, cell, radii, zeta );
                             const ScalarType exact = tri_quadratic( u, v, rho );
 
                             const ScalarType cubic = fe::wedge::sl::evaluate_high_order_scalar(
-                                field, 0, cell, xi, eta, zeta, radii, stencil, valid, fe::wedge::sl::CellRangeLimiter::None );
-                            const ScalarType q1 =
-                                fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta );
+                                field,
+                                0,
+                                cell,
+                                xi,
+                                eta,
+                                zeta,
+                                radii,
+                                stencil,
+                                valid,
+                                fe::wedge::sl::CellRangeLimiter::None );
+                            const ScalarType q1 = fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta );
 
                             const auto vec = fe::wedge::sl::evaluate_high_order_vec< ScalarType, 2 >(
                                 vfield, 0, cell, xi, eta, zeta, radii, stencil, valid, false );
@@ -260,8 +282,8 @@ void test_tensor_product()
                             max_q1_error    = std::max( max_q1_error, std::abs( q1 - exact ) );
                             max_vec_error   = std::max(
                                 max_vec_error,
-                                std::max( std::abs( vec( 0 ) - exact ),
-                                          std::abs( vec( 1 ) - ( 2.0 - 0.5 * exact ) ) ) );
+                                std::max(
+                                    std::abs( vec( 0 ) - exact ), std::abs( vec( 1 ) - ( 2.0 - 0.5 * exact ) ) ) );
                         }
 
     std::cout << "  tri-quadratic field: cubic err=" << fmt( max_cubic_error )
@@ -290,8 +312,8 @@ void test_fallbacks_and_limiter()
     for ( int i = 0; i < num_nodes; ++i )
         for ( int j = 0; j < num_nodes; ++j )
             for ( int k = 0; k < num_nodes; ++k )
-                field( 0, i, j, k ) = tri_quadratic(
-                    static_cast< ScalarType >( i ), static_cast< ScalarType >( j ), shell_radii[k] );
+                field( 0, i, j, k ) =
+                    tri_quadratic( static_cast< ScalarType >( i ), static_cast< ScalarType >( j ), shell_radii[k] );
 
     const IndexBounds   bounds{ num_nodes, num_nodes, num_nodes };
     const StencilBounds stencil = fe::wedge::sl::full_stencil_bounds( bounds );
@@ -303,15 +325,15 @@ void test_fallbacks_and_limiter()
     //     evaluation inside the cell -- so the point must be handed back to Q1.
     {
         const WedgeCell     cell{ 0, 2, 2, 0 };
-        const StencilBounds trimmed{ StencilRange{ 1, num_nodes - 1 },
-                                     StencilRange{ 0, num_nodes - 1 },
-                                     StencilRange{ 0, num_nodes - 1 } };
+        const StencilBounds trimmed{
+            StencilRange{ 1, num_nodes - 1 }, StencilRange{ 0, num_nodes - 1 }, StencilRange{ 0, num_nodes - 1 } };
 
-        check_close( fe::wedge::sl::evaluate_high_order_scalar(
-                         field, 0, cell, xi, eta, zeta, radii, trimmed, valid, fe::wedge::sl::CellRangeLimiter::None ),
-                     fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta ),
-                     1e-14,
-                     "a cell outside the stencil bounds does not fall back to Q1" );
+        check_close(
+            fe::wedge::sl::evaluate_high_order_scalar(
+                field, 0, cell, xi, eta, zeta, radii, trimmed, valid, fe::wedge::sl::CellRangeLimiter::None ),
+            fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta ),
+            1e-14,
+            "a cell outside the stencil bounds does not fall back to Q1" );
     }
 
     // (b) An invalid lateral node inside the window. The window of the interior cell (2, 2) is centred, so it
@@ -320,20 +342,22 @@ void test_fallbacks_and_limiter()
     {
         const WedgeCell cell{ 2, 2, 2, 0 };
 
-        const ScalarType with_valid_stencil =
-            fe::wedge::sl::evaluate_high_order_scalar( field, 0, cell, xi, eta, zeta, radii, stencil, valid, fe::wedge::sl::CellRangeLimiter::None );
+        const ScalarType with_valid_stencil = fe::wedge::sl::evaluate_high_order_scalar(
+            field, 0, cell, xi, eta, zeta, radii, stencil, valid, fe::wedge::sl::CellRangeLimiter::None );
 
-        valid( 0, 1, 1 ) = 0;
-        const ScalarType fallback =
-            fe::wedge::sl::evaluate_high_order_scalar( field, 0, cell, xi, eta, zeta, radii, stencil, valid, fe::wedge::sl::CellRangeLimiter::None );
+        valid( 0, 1, 1 )          = 0;
+        const ScalarType fallback = fe::wedge::sl::evaluate_high_order_scalar(
+            field, 0, cell, xi, eta, zeta, radii, stencil, valid, fe::wedge::sl::CellRangeLimiter::None );
         valid( 0, 1, 1 ) = 1;
 
-        check_close( fallback,
-                     fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta ),
-                     1e-14,
-                     "an invalid lateral node in the stencil does not fall back to Q1" );
-        check( std::abs( fallback - with_valid_stencil ) > 1e-6,
-               "the validity mask made no difference, so the fallback check above is vacuous" );
+        check_close(
+            fallback,
+            fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta ),
+            1e-14,
+            "an invalid lateral node in the stencil does not fall back to Q1" );
+        check(
+            std::abs( fallback - with_valid_stencil ) > 1e-6,
+            "the validity mask made no difference, so the fallback check above is vacuous" );
     }
 
     // (c) The local bound. With the limiter on, the reconstruction must stay inside the range of the
@@ -358,10 +382,19 @@ void test_fallbacks_and_limiter()
         for ( int t = 0; t < num_zetas; ++t )
         {
             const WedgeCell cell{ 2, 2, r, 0 };
-            min_unlimited = std::min( min_unlimited,
-                                      fe::wedge::sl::evaluate_high_order_scalar( field, 0, cell, sample_xi[0],
-                                                                            sample_eta[0], sample_zeta[t],
-                                                                            radii, stencil, valid, fe::wedge::sl::CellRangeLimiter::None ) );
+            min_unlimited = std::min(
+                min_unlimited,
+                fe::wedge::sl::evaluate_high_order_scalar(
+                    field,
+                    0,
+                    cell,
+                    sample_xi[0],
+                    sample_eta[0],
+                    sample_zeta[t],
+                    radii,
+                    stencil,
+                    valid,
+                    fe::wedge::sl::CellRangeLimiter::None ) );
         }
 
     for ( int i = 0; i < num_nodes; ++i )
@@ -402,8 +435,9 @@ void test_fallbacks_and_limiter()
     check( radial_escape <= 1e-15, "the monotone cubic leaves its cell's range across a radial jump" );
     check( diagonal_escape <= 1e-15, "the monotone cubic leaves its cell's range across a diagonal jump" );
     check( random_escape <= 1e-15, "the monotone cubic leaves its cell's range on a random field" );
-    check( min_unlimited < -1e-3,
-           "the unlimited cubic no longer undershoots the jump, so the bound checks above are vacuous" );
+    check(
+        min_unlimited < -1e-3,
+        "the unlimited cubic no longer undershoots the jump, so the bound checks above are vacuous" );
 
     // (d) A foot point that has drifted out of its own cell -- which is the case the clip after the three
     //     limited sweeps actually exists for. locate_point reports xi, eta and zeta straight from the
@@ -425,21 +459,29 @@ void test_fallbacks_and_limiter()
     const ScalarType drifted_unlimited = fe::wedge::sl::evaluate_high_order_scalar(
         field, 0, drifted, 0.1, 0.2, drifted_zeta, radii, stencil, valid, fe::wedge::sl::CellRangeLimiter::None );
 
-    check_close( drifted_limited,
-                 0.0,
-                 1e-15,
-                 "a drifted foot point is not clipped into the range of its own cell's nodes" );
-    check( drifted_unlimited > 1e-3,
-           "the drifted foot point no longer leaves its cell's range, so the clip check above is vacuous" );
+    check_close(
+        drifted_limited, 0.0, 1e-15, "a drifted foot point is not clipped into the range of its own cell's nodes" );
+    check(
+        drifted_unlimited > 1e-3,
+        "the drifted foot point no longer leaves its cell's range, so the clip check above is vacuous" );
 
     // (e) CellRangeLimiter::Q1Fallback: an in-range reconstruction is returned unchanged, an out-of-range one is
     //     replaced by the Q1 value of the cell, clipped into the same range. Checked at every sample point of
     //     the radial jump field for the cubic and the quintic stencil.
     {
         const ScalarType drifted_fallback = fe::wedge::sl::evaluate_high_order_scalar(
-            field, 0, drifted, 0.1, 0.2, drifted_zeta, radii, stencil, valid,
+            field,
+            0,
+            drifted,
+            0.1,
+            0.2,
+            drifted_zeta,
+            radii,
+            stencil,
+            valid,
             fe::wedge::sl::CellRangeLimiter::Q1Fallback );
-        check_close( drifted_fallback, 0.0, 1e-15, "Q1 fallback leaves the drifted foot point outside its cell's range" );
+        check_close(
+            drifted_fallback, 0.0, 1e-15, "Q1 fallback leaves the drifted foot point outside its cell's range" );
 
         int    num_fallbacks = 0;
         double worst         = 0.0;
@@ -453,16 +495,36 @@ void test_fallbacks_and_limiter()
                             const ScalarType xi = 0.2, eta = 0.3;
 
                             const ScalarType raw = fe::wedge::sl::evaluate_high_order_scalar(
-                                field, 0, cell, xi, eta, zeta, radii, stencil, valid,
-                                fe::wedge::sl::CellRangeLimiter::None, false, width );
+                                field,
+                                0,
+                                cell,
+                                xi,
+                                eta,
+                                zeta,
+                                radii,
+                                stencil,
+                                valid,
+                                fe::wedge::sl::CellRangeLimiter::None,
+                                false,
+                                width );
                             const ScalarType fb = fe::wedge::sl::evaluate_high_order_scalar(
-                                field, 0, cell, xi, eta, zeta, radii, stencil, valid,
-                                fe::wedge::sl::CellRangeLimiter::Q1Fallback, false, width );
+                                field,
+                                0,
+                                cell,
+                                xi,
+                                eta,
+                                zeta,
+                                radii,
+                                stencil,
+                                valid,
+                                fe::wedge::sl::CellRangeLimiter::Q1Fallback,
+                                false,
+                                width );
 
                             ScalarType lo = 0.0, hi = 0.0;
                             fe::wedge::sl::cell_value_range( field, 0, cell, lo, hi );
-                            const bool       inside   = raw >= lo && raw <= hi;
-                            const ScalarType q1       = fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta );
+                            const bool       inside = raw >= lo && raw <= hi;
+                            const ScalarType q1 = fe::wedge::sl::evaluate_q1_scalar( field, 0, cell, xi, eta, zeta );
                             const ScalarType expected = inside ? raw : std::clamp( q1, lo, hi );
                             if ( !inside )
                                 ++num_fallbacks;

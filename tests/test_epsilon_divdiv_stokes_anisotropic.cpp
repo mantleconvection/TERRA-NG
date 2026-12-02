@@ -102,16 +102,20 @@ inline const char* to_cstr( RadialDistribution d )
 {
     switch ( d )
     {
-    case RadialDistribution::UNIFORM:      return "uniform";
-    case RadialDistribution::TANH_BOTH:    return "tanh-both";
-    case RadialDistribution::TANH_CMB:     return "tanh-cmb";
-    case RadialDistribution::TANH_SURFACE: return "tanh-surface";
+    case RadialDistribution::UNIFORM:
+        return "uniform";
+    case RadialDistribution::TANH_BOTH:
+        return "tanh-both";
+    case RadialDistribution::TANH_CMB:
+        return "tanh-cmb";
+    case RadialDistribution::TANH_SURFACE:
+        return "tanh-surface";
     }
     return "?";
 }
 
 inline std::vector< double >
-build_shell_radii( double r_min, double r_max, int n_shells, RadialDistribution dist, double k )
+    build_shell_radii( double r_min, double r_max, int n_shells, RadialDistribution dist, double k )
 {
     using namespace terra::grid::shell;
     switch ( dist )
@@ -119,14 +123,11 @@ build_shell_radii( double r_min, double r_max, int n_shells, RadialDistribution 
     case RadialDistribution::UNIFORM:
         return uniform_shell_radii< double >( r_min, r_max, n_shells );
     case RadialDistribution::TANH_BOTH:
-        return mapped_shell_radii< double >(
-            r_min, r_max, n_shells, make_tanh_boundary_cluster< double >( k ) );
+        return mapped_shell_radii< double >( r_min, r_max, n_shells, make_tanh_boundary_cluster< double >( k ) );
     case RadialDistribution::TANH_CMB:
-        return mapped_shell_radii< double >(
-            r_min, r_max, n_shells, make_tanh_inner_cluster< double >( k ) );
+        return mapped_shell_radii< double >( r_min, r_max, n_shells, make_tanh_inner_cluster< double >( k ) );
     case RadialDistribution::TANH_SURFACE:
-        return mapped_shell_radii< double >(
-            r_min, r_max, n_shells, make_tanh_outer_cluster< double >( k ) );
+        return mapped_shell_radii< double >( r_min, r_max, n_shells, make_tanh_outer_cluster< double >( k ) );
     }
     return uniform_shell_radii< double >( r_min, r_max, n_shells );
 }
@@ -286,18 +287,18 @@ struct KInterpolator
 // Test
 // -----------------------------------------------------------------------------
 
-std::tuple< double, double, int >
-test( double kmax,
-      int gca,
-      int min_level,
-      int max_level,
-      int level_subdomains,
-      int radial_extra_levels,
-      int lat_sdr_override,
-      int rad_sdr_override,
-      RadialDistribution radial_distribution,
-      double cluster_k,
-      const std::shared_ptr< util::Table >& table )
+std::tuple< double, double, int > test(
+    double                                kmax,
+    int                                   gca,
+    int                                   min_level,
+    int                                   max_level,
+    int                                   level_subdomains,
+    int                                   radial_extra_levels,
+    int                                   lat_sdr_override,
+    int                                   rad_sdr_override,
+    RadialDistribution                    radial_distribution,
+    double                                cluster_k,
+    const std::shared_ptr< util::Table >& table )
 {
     using ScalarType = double;
 
@@ -320,16 +321,11 @@ test( double kmax,
         const int lat_level = level;
         const int rad_level = level + radial_extra_levels;
 
-        const int n_shells = ( 1 << rad_level ) + 1;
-        const auto radii   = build_shell_radii(
-            static_cast< double >( r_min ),
-            static_cast< double >( r_max ),
-            n_shells,
-            radial_distribution,
-            cluster_k );
+        const int  n_shells = ( 1 << rad_level ) + 1;
+        const auto radii    = build_shell_radii(
+            static_cast< double >( r_min ), static_cast< double >( r_max ), n_shells, radial_distribution, cluster_k );
 
-        domains.push_back(
-            DistributedDomain::create_uniform( lat_level, radii, lat_sdr, rad_sdr ) );
+        domains.push_back( DistributedDomain::create_uniform( lat_level, radii, lat_sdr, rad_sdr ) );
 
         coords_shell.push_back( grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domains[idx] ) );
         coords_radii.push_back( grid::shell::subdomain_shell_radii< ScalarType >( domains[idx] ) );
@@ -782,18 +778,18 @@ int main( int argc, char** argv )
     // hierarchy on every run starts at min_level and ascends to max_level.
     // levels[0] is the seed for ratios; ratios are computed for levels[i]
     // against levels[i-1].
-    constexpr int            min_level         = 2;
-    const std::vector< int > levels            = { 3, 4, 5 };
-    constexpr int            level_subdomains  = 0;
-    constexpr int            kmax              = 1;
-    constexpr int            gca               = 0;
-    constexpr int            lat_sdr           = -1;
-    constexpr int            rad_sdr           = -1;
-    constexpr int            iter_cap          = 200;
+    constexpr int            min_level        = 2;
+    const std::vector< int > levels           = { 3, 4, 5 };
+    constexpr int            level_subdomains = 0;
+    constexpr int            kmax             = 1;
+    constexpr int            gca              = 0;
+    constexpr int            lat_sdr          = -1;
+    constexpr int            rad_sdr          = -1;
+    constexpr int            iter_cap         = 200;
     // 3.0 ≈ "slightly degraded 2nd order" — gives slack for the per-config
     // constants while still catching real regressions.  Original
     // test_epsilon_divdiv_stokes hits ~3.7-4.0 on uniform meshes.
-    constexpr double         min_order_ratio   = 3.0;
+    constexpr double min_order_ratio = 3.0;
 
     struct Config
     {
@@ -804,20 +800,20 @@ int main( int argc, char** argv )
     };
 
     const std::vector< Config > configs = {
-        { "uniform_iso",         RadialDistribution::UNIFORM,      0.0,  0 },
-        { "uniform_aniso+1",     RadialDistribution::UNIFORM,      0.0,  1 },
-        { "uniform_aniso-1",     RadialDistribution::UNIFORM,      0.0, -1 },
-        { "uniform_aniso-2",     RadialDistribution::UNIFORM,      0.0, -2 },
-        { "tanh_both_iso",       RadialDistribution::TANH_BOTH,    1.0,  0 },
-        { "tanh_cmb_iso",        RadialDistribution::TANH_CMB,     1.5,  0 },
-        { "tanh_surface_iso",    RadialDistribution::TANH_SURFACE, 1.5,  0 },
-        { "tanh_both_aniso+1",   RadialDistribution::TANH_BOTH,    1.0,  1 },
-        { "tanh_both_aniso-1",   RadialDistribution::TANH_BOTH,    1.0, -1 },
-        { "tanh_both_aniso-2",   RadialDistribution::TANH_BOTH,    1.0, -2 },
+        { "uniform_iso", RadialDistribution::UNIFORM, 0.0, 0 },
+        { "uniform_aniso+1", RadialDistribution::UNIFORM, 0.0, 1 },
+        { "uniform_aniso-1", RadialDistribution::UNIFORM, 0.0, -1 },
+        { "uniform_aniso-2", RadialDistribution::UNIFORM, 0.0, -2 },
+        { "tanh_both_iso", RadialDistribution::TANH_BOTH, 1.0, 0 },
+        { "tanh_cmb_iso", RadialDistribution::TANH_CMB, 1.5, 0 },
+        { "tanh_surface_iso", RadialDistribution::TANH_SURFACE, 1.5, 0 },
+        { "tanh_both_aniso+1", RadialDistribution::TANH_BOTH, 1.0, 1 },
+        { "tanh_both_aniso-1", RadialDistribution::TANH_BOTH, 1.0, -1 },
+        { "tanh_both_aniso-2", RadialDistribution::TANH_BOTH, 1.0, -2 },
     };
 
-    util::logroot << "Convergence sweep: min_level=" << min_level
-                  << " max_levels={" << levels.front() << ".." << levels.back() << "}\n";
+    util::logroot << "Convergence sweep: min_level=" << min_level << " max_levels={" << levels.front() << ".."
+                  << levels.back() << "}\n";
 
     auto runs_summary  = std::make_shared< util::Table >();
     auto order_summary = std::make_shared< util::Table >();
@@ -827,8 +823,7 @@ int main( int argc, char** argv )
     {
         util::logroot << "\n========================================\n"
                       << "config: " << cfg.label << "  distribution=" << to_cstr( cfg.dist )
-                      << "  cluster_k=" << cfg.cluster_k
-                      << "  radial_extra_levels=" << cfg.radial_extra_levels << "\n"
+                      << "  cluster_k=" << cfg.cluster_k << "  radial_extra_levels=" << cfg.radial_extra_levels << "\n"
                       << "========================================\n";
 
         std::vector< double > l2_vel_per_level;
@@ -881,16 +876,13 @@ int main( int argc, char** argv )
         bool config_ok = finites_ok;
         for ( std::size_t i = 1; i < levels.size(); ++i )
         {
-            const double ratio_vel =
-                ( l2_vel_per_level[i] > 0 ) ? l2_vel_per_level[i - 1] / l2_vel_per_level[i] : 0.0;
-            const double ratio_pre =
-                ( l2_pre_per_level[i] > 0 ) ? l2_pre_per_level[i - 1] / l2_pre_per_level[i] : 0.0;
-            const bool   ratio_ok = ( ratio_vel >= min_order_ratio ) && ( ratio_pre >= min_order_ratio );
-            config_ok             = config_ok && ratio_ok;
+            const double ratio_vel = ( l2_vel_per_level[i] > 0 ) ? l2_vel_per_level[i - 1] / l2_vel_per_level[i] : 0.0;
+            const double ratio_pre = ( l2_pre_per_level[i] > 0 ) ? l2_pre_per_level[i - 1] / l2_pre_per_level[i] : 0.0;
+            const bool   ratio_ok  = ( ratio_vel >= min_order_ratio ) && ( ratio_pre >= min_order_ratio );
+            config_ok              = config_ok && ratio_ok;
 
-            util::logroot << "  level " << levels[i - 1] << "->" << levels[i]
-                          << ": ratio_vel=" << ratio_vel << " ratio_pre=" << ratio_pre
-                          << "  ok=" << ( ratio_ok ? "yes" : "NO" ) << "\n";
+            util::logroot << "  level " << levels[i - 1] << "->" << levels[i] << ": ratio_vel=" << ratio_vel
+                          << " ratio_pre=" << ratio_pre << "  ok=" << ( ratio_ok ? "yes" : "NO" ) << "\n";
 
             order_summary->add_row(
                 { { "config", std::string( cfg.label ) },
@@ -904,8 +896,7 @@ int main( int argc, char** argv )
 
         if ( !config_ok )
         {
-            util::logroot << "FAIL: config '" << cfg.label
-                          << "' did not satisfy the order/convergence assertions.\n";
+            util::logroot << "FAIL: config '" << cfg.label << "' did not satisfy the order/convergence assertions.\n";
         }
     }
 

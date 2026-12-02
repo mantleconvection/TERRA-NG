@@ -51,12 +51,9 @@ struct VectorFieldInterpolator
     {
         const auto coords = grid::shell::coords( local_subdomain_id, x, y, r, grid_, radii_ );
 
-        data_( local_subdomain_id, x, y, r, 0 ) =
-            Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 1 ) =
-            Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 2 ) =
-            Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 0 ) = Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 1 ) = Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 2 ) = Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
     }
 };
 
@@ -82,8 +79,7 @@ struct ScalarCoeffInterpolator
         const auto rr     = radii_( local_subdomain_id, r );
 
         data_( local_subdomain_id, x, y, r ) =
-            1.0 + 0.1 * ( rr - 0.75 ) +
-            0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
+            1.0 + 0.1 * ( rr - 0.75 ) + 0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
     }
 };
 
@@ -100,10 +96,10 @@ void compare_wave_vs_default_NN( int level, bool diagonal, int repeats = 1 )
     const auto coords_shell = terra::grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarT >( domain );
     const auto coords_radii = terra::grid::shell::subdomain_shell_radii< ScalarT >( domain );
 
-    VectorW1Vec< ScalarT > src( "src", domain, mask_data );
-    VectorW1Vec< ScalarT > dst_default( "dst_default", domain, mask_data );
-    VectorW1Vec< ScalarT > dst_wave( "dst_wave", domain, mask_data );
-    VectorW1Vec< ScalarT > err_wave_vs_default( "err_wave_vs_default", domain, mask_data );
+    VectorW1Vec< ScalarT >    src( "src", domain, mask_data );
+    VectorW1Vec< ScalarT >    dst_default( "dst_default", domain, mask_data );
+    VectorW1Vec< ScalarT >    dst_wave( "dst_wave", domain, mask_data );
+    VectorW1Vec< ScalarT >    err_wave_vs_default( "err_wave_vs_default", domain, mask_data );
     VectorW1Scalar< ScalarT > k_coeff( "k", domain, mask_data );
 
     Kokkos::parallel_for(
@@ -120,23 +116,28 @@ void compare_wave_vs_default_NN( int level, bool diagonal, int repeats = 1 )
 
     // Neumann/Neumann BCs: same FastDirichletNeumann path, but treat_boundary_dirichlet
     // is false at every cell so the special bdry-Dirichlet branch never fires.
-    BoundaryConditions bcs_neumann_neumann = {
-        { CMB, NEUMANN },
-        { SURFACE, NEUMANN }
-    };
+    BoundaryConditions bcs_neumann_neumann = { { CMB, NEUMANN }, { SURFACE, NEUMANN } };
 
     Op op_default(
-        domain, coords_shell, coords_radii,
-        boundary_mask_data, k_coeff.grid_data(),
-        bcs_neumann_neumann, diagonal,
+        domain,
+        coords_shell,
+        coords_radii,
+        boundary_mask_data,
+        k_coeff.grid_data(),
+        bcs_neumann_neumann,
+        diagonal,
         linalg::OperatorApplyMode::Replace,
         linalg::OperatorCommunicationMode::CommunicateAdditively,
         linalg::OperatorStoredMatrixMode::Off );
 
     Op op_wave(
-        domain, coords_shell, coords_radii,
-        boundary_mask_data, k_coeff.grid_data(),
-        bcs_neumann_neumann, diagonal,
+        domain,
+        coords_shell,
+        coords_radii,
+        boundary_mask_data,
+        k_coeff.grid_data(),
+        bcs_neumann_neumann,
+        diagonal,
         linalg::OperatorApplyMode::Replace,
         linalg::OperatorCommunicationMode::CommunicateAdditively,
         linalg::OperatorStoredMatrixMode::Off );
@@ -144,12 +145,12 @@ void compare_wave_vs_default_NN( int level, bool diagonal, int repeats = 1 )
     op_wave.set_kernel_path( Op::KernelPath::FastDirichletNeumannWave );
 
     linalg::apply( op_default, src, dst_default );
-    linalg::apply( op_wave,    src, dst_wave );
+    linalg::apply( op_wave, src, dst_wave );
     Kokkos::fence();
 
     linalg::lincomb( err_wave_vs_default, { 1.0, -1.0 }, { dst_wave, dst_default } );
 
-    const auto num_dofs = kernels::common::count_masked< long >( mask_data, grid::NodeOwnershipFlag::OWNED );
+    const auto num_dofs   = kernels::common::count_masked< long >( mask_data, grid::NodeOwnershipFlag::OWNED );
     const auto l2_default = std::sqrt( dot( dst_default, dst_default ) / num_dofs );
     const auto l2_wave    = std::sqrt( dot( dst_wave, dst_wave ) / num_dofs );
     const auto l2_err     = std::sqrt( dot( err_wave_vs_default, err_wave_vs_default ) / num_dofs );

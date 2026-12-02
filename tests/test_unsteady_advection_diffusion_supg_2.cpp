@@ -51,11 +51,9 @@ T max_entry( const grid::Grid4DDataScalar< T >& x )
     T max_val = std::numeric_limits< T >::lowest();
     Kokkos::parallel_reduce(
         "max_entry",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
-        KOKKOS_LAMBDA( int s, int i, int j, int k, T& lmax ) {
-            lmax = Kokkos::max( lmax, x( s, i, j, k ) );
-        },
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
+        KOKKOS_LAMBDA( int s, int i, int j, int k, T& lmax ) { lmax = Kokkos::max( lmax, x( s, i, j, k ) ); },
         Kokkos::Max< T >( max_val ) );
     Kokkos::fence();
     MPI_Allreduce( MPI_IN_PLACE, &max_val, 1, mpi::mpi_datatype< T >(), MPI_MAX, MPI_COMM_WORLD );
@@ -129,7 +127,7 @@ struct SolutionAndRHSInterpolator
     ScalarType t_;
     ScalarType kappa_;
     ScalarType omega_;
-    ScalarType x0_;     // initial Gaussian-centre coordinates
+    ScalarType x0_; // initial Gaussian-centre coordinates
     ScalarType y0_;
     ScalarType z0_;
     ScalarType sigma0_; // initial Gaussian width
@@ -188,21 +186,20 @@ struct SolutionAndRHSInterpolator
             }
 
             // Rotated centre and diffusively-spread width.
-            const ScalarType ct   = Kokkos::cos( omega_ * t_ );
-            const ScalarType st   = Kokkos::sin( omega_ * t_ );
-            const ScalarType xc   = x0_ * ct - y0_ * st;
-            const ScalarType yc   = x0_ * st + y0_ * ct;
-            const ScalarType zc   = z0_;
-            const ScalarType sig2 = sigma0_ * sigma0_ + ScalarType( 2 ) * kappa_ * t_;
-            const ScalarType sig  = Kokkos::sqrt( sig2 );
-            const ScalarType r0   = sigma0_ / sig;
-            const ScalarType amp  = r0 * r0 * r0; // (σ₀/σ)³ — volume-conservation factor
-            const ScalarType dx   = x - xc;
-            const ScalarType dy   = y - yc;
-            const ScalarType dz   = z - zc;
-            const ScalarType r2   = dx * dx + dy * dy + dz * dz;
-            data_( local_subdomain_id, x_idx, y_idx, r_idx ) =
-                amp * Kokkos::exp( -r2 / ( ScalarType( 2 ) * sig2 ) );
+            const ScalarType ct                              = Kokkos::cos( omega_ * t_ );
+            const ScalarType st                              = Kokkos::sin( omega_ * t_ );
+            const ScalarType xc                              = x0_ * ct - y0_ * st;
+            const ScalarType yc                              = x0_ * st + y0_ * ct;
+            const ScalarType zc                              = z0_;
+            const ScalarType sig2                            = sigma0_ * sigma0_ + ScalarType( 2 ) * kappa_ * t_;
+            const ScalarType sig                             = Kokkos::sqrt( sig2 );
+            const ScalarType r0                              = sigma0_ / sig;
+            const ScalarType amp                             = r0 * r0 * r0; // (σ₀/σ)³ — volume-conservation factor
+            const ScalarType dx                              = x - xc;
+            const ScalarType dy                              = y - yc;
+            const ScalarType dz                              = z - zc;
+            const ScalarType r2                              = dx * dx + dy * dy + dz * dz;
+            data_( local_subdomain_id, x_idx, y_idx, r_idx ) = amp * Kokkos::exp( -r2 / ( ScalarType( 2 ) * sig2 ) );
         }
     }
 };
@@ -213,8 +210,8 @@ struct SweepResult
     long       num_dofs;
     ScalarType h_min;
     ScalarType l2_error_final;
-    ScalarType t_min;       // worst (smallest) value of T across the run  — signals undershoot if < 0
-    ScalarType t_max;       // worst (largest)  value of T across the run  — signals overshoot  if > 1
+    ScalarType t_min; // worst (smallest) value of T across the run  — signals undershoot if < 0
+    ScalarType t_max; // worst (largest)  value of T across the run  — signals overshoot  if > 1
 };
 
 SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Table >& table )
@@ -257,13 +254,13 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
     auto boundary_mask_data = grid::shell::setup_boundary_mask_data( domain );
 
     VectorW1Scalar< ScalarType > T( "T", domain, mask_data );
-    VectorW1Scalar< ScalarType > T_prev( "T_prev", domain, mask_data );      // for EV ∂_t E
+    VectorW1Scalar< ScalarType > T_prev( "T_prev", domain, mask_data ); // for EV ∂_t E
     VectorW1Scalar< ScalarType > nu_h_nodal( "nu_h_nodal", domain, mask_data );
     VectorW1Scalar< ScalarType > rhs_ev( "rhs_ev", domain, mask_data );
-    VectorW1Scalar< ScalarType > kappa_nodal( "kappa_nodal", domain, mask_data );    // EV: κ as a W1 field for DivKGrad
-    VectorW1Scalar< ScalarType > M_lumped( "M_lumped", domain, mask_data );          // EV: lumped mass diagonal
-    VectorW1Scalar< ScalarType > ones_vec( "ones", domain, mask_data );              // EV: helper for M_lumped
-    VectorW1Scalar< ScalarType > lap_T( "lap_T", domain, mask_data );                // EV: -κ∇²T (pointwise, projected)
+    VectorW1Scalar< ScalarType > kappa_nodal( "kappa_nodal", domain, mask_data ); // EV: κ as a W1 field for DivKGrad
+    VectorW1Scalar< ScalarType > M_lumped( "M_lumped", domain, mask_data );       // EV: lumped mass diagonal
+    VectorW1Scalar< ScalarType > ones_vec( "ones", domain, mask_data );           // EV: helper for M_lumped
+    VectorW1Scalar< ScalarType > lap_T( "lap_T", domain, mask_data );             // EV: -κ∇²T (pointwise, projected)
     VectorW1Scalar< ScalarType > g( "g", domain, mask_data );
     VectorW1Scalar< ScalarType > f_strong( "f_strong", domain, mask_data );
     VectorW1Scalar< ScalarType > f( "f", domain, mask_data );
@@ -272,9 +269,9 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
     VectorW1Scalar< ScalarType > error( "error", domain, mask_data );
 
     // Per-cell ν_h field.  Cell extents: (n_sub, N-1, N-1, N_r-1).
-    const auto num_sub = static_cast< long long >( domain.subdomains().size() );
-    const auto nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
-    const auto nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
+    const auto                           num_sub = static_cast< long long >( domain.subdomains().size() );
+    const auto                           nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
+    const auto                           nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
     grid::Grid4DDataScalar< ScalarType > nu_h( "nu_h", num_sub, nx_c, nx_c, nr_c );
 
     // Stabilization mode for this test:
@@ -285,7 +282,7 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
     // NOTE: forced false during the per-wedge EV refactor.  The old per-hex
     // ν_h API has been removed; this test should be re-migrated to the
     // per-wedge path once WedgeConstantDivKGrad lands.
-    constexpr bool ev_apply = false;
+    constexpr bool                                                              ev_apply = false;
     const fe::wedge::operators::shell::EntropyViscosityParameters< ScalarType > ev_params{};
 
     std::vector< VectorW1Scalar< ScalarType > > tmps;
@@ -323,10 +320,14 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
 
     // EV explicit-RHS operator: rhs_ev_i = ∫ ν_h ∇T · ∇φ_i dx.
     using DivKGrad = fe::wedge::operators::shell::DivKGrad< ScalarType >;
-    DivKGrad A_ev( domain, subdomain_shell_coords, subdomain_radii, boundary_mask_data,
-                   nu_h_nodal.grid_data(),
-                   /*treat_boundary=*/false,
-                   /*diagonal=*/false );
+    DivKGrad A_ev(
+        domain,
+        subdomain_shell_coords,
+        subdomain_radii,
+        boundary_mask_data,
+        nu_h_nodal.grid_data(),
+        /*treat_boundary=*/false,
+        /*diagonal=*/false );
 
     // EV residual diffusion: lap_T = (DivKGrad(κ) · T) / M_lumped  ≈  -κ∇²T (pointwise).
     // This makes the entropy residual r_E include the full KHB form
@@ -334,10 +335,14 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
     // rather than dropping the diffusion piece.  At κ = 0 the operator is the
     // zero map so lap_T stays at zero and r_E reduces to the pure-advection form.
     linalg::assign( kappa_nodal, kappa );
-    DivKGrad A_kappa( domain, subdomain_shell_coords, subdomain_radii, boundary_mask_data,
-                      kappa_nodal.grid_data(),
-                      /*treat_boundary=*/false,
-                      /*diagonal=*/false );
+    DivKGrad A_kappa(
+        domain,
+        subdomain_shell_coords,
+        subdomain_radii,
+        boundary_mask_data,
+        kappa_nodal.grid_data(),
+        /*treat_boundary=*/false,
+        /*diagonal=*/false );
 
     // Lumped mass = M · 1.  Computed once at setup; constant in time.
     linalg::assign( ones_vec, ScalarType( 1 ) );
@@ -440,13 +445,12 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
     util::logroot << "  kappa =  " << kappa << std::endl;
 
     linalg::lincomb( error, { 1.0, -1.0 }, { solution, T } );
-    auto l2_error = linalg::norm_2_scaled( error, 1.0 / static_cast< ScalarType >( num_dofs ) );
-    auto t_min_step = kernels::common::min_entry( T.grid_data() );
-    auto t_max_step = max_entry( T.grid_data() );
-    ScalarType t_min_run = t_min_step;
-    ScalarType t_max_run = t_max_step;
-    util::logroot << "L2 error: " << l2_error
-                  << "  |  T min: " << t_min_step << "  T max: " << t_max_step << std::endl;
+    auto       l2_error   = linalg::norm_2_scaled( error, 1.0 / static_cast< ScalarType >( num_dofs ) );
+    auto       t_min_step = kernels::common::min_entry( T.grid_data() );
+    auto       t_max_step = max_entry( T.grid_data() );
+    ScalarType t_min_run  = t_min_step;
+    ScalarType t_max_run  = t_max_step;
+    util::logroot << "L2 error: " << l2_error << "  |  T min: " << t_min_step << "  T max: " << t_max_step << std::endl;
 
     for ( int ts = 1; ts < timesteps; ++ts )
     {
@@ -525,22 +529,27 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
                     "lap_T_lumped_mass_project",
                     Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
                         { 0, 0, 0, 0 },
-                        { lap_view.extent( 0 ), lap_view.extent( 1 ),
-                          lap_view.extent( 2 ), lap_view.extent( 3 ) } ),
+                        { lap_view.extent( 0 ), lap_view.extent( 1 ), lap_view.extent( 2 ), lap_view.extent( 3 ) } ),
                     KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                        const ScalarType m = m_view( s, i, j, k );
-                        lap_view( s, i, j, k ) = ( m > ScalarType( 0 ) )
-                                                     ? lap_view( s, i, j, k ) / m
-                                                     : ScalarType( 0 );
+                        const ScalarType m     = m_view( s, i, j, k );
+                        lap_view( s, i, j, k ) = ( m > ScalarType( 0 ) ) ? lap_view( s, i, j, k ) / m : ScalarType( 0 );
                     } );
                 Kokkos::fence();
             }
 
-            const auto stats =
-                fe::wedge::operators::shell::compute_entropy_stats( T, mask_data, ev_params );
+            const auto stats = fe::wedge::operators::shell::compute_entropy_stats( T, mask_data, ev_params );
             fe::wedge::operators::shell::compute_nu_h(
-                nu_h, T, T_prev, u, lap_T.grid_data(), domain, subdomain_shell_coords, subdomain_radii,
-                static_cast< ScalarType >( dt ), stats, ev_params );
+                nu_h,
+                T,
+                T_prev,
+                u,
+                lap_T.grid_data(),
+                domain,
+                subdomain_shell_coords,
+                subdomain_radii,
+                static_cast< ScalarType >( dt ),
+                stats,
+                ev_params );
             fe::wedge::operators::shell::project_nu_h_to_nodes( nu_h_nodal, nu_h, domain );
 
             linalg::apply( A_ev, T, rhs_ev );
@@ -601,8 +610,8 @@ SweepResult test( int level, ScalarType kappa, const std::shared_ptr< util::Tabl
         t_max_step = max_entry( T.grid_data() );
         t_min_run  = std::min( t_min_run, t_min_step );
         t_max_run  = std::max( t_max_run, t_max_step );
-        util::logroot << "L2 error: " << l2_error
-                      << "  |  T min: " << t_min_step << "  T max: " << t_max_step << std::endl;
+        util::logroot << "L2 error: " << l2_error << "  |  T min: " << t_min_step << "  T max: " << t_max_step
+                      << std::endl;
 
         if ( xdmf )
         {
@@ -623,9 +632,11 @@ int main( int argc, char** argv )
     constexpr int level_max = 5;
 
     const std::vector< std::pair< std::string, ScalarType > > kappa_cases = {
-        { "kappa = 0       (pure advection — sharp Gaussian stays sharp; SUPG should ring at coarse L)", ScalarType( 0 ) },
-        { "kappa = 1e-4    (nearly pure advection; width almost constant)",                                ScalarType( 1e-4 ) },
-        { "kappa = 1e-2    (moderate diffusion; width roughly doubles over the run — clean baseline)",     ScalarType( 1e-2 ) },
+        { "kappa = 0       (pure advection — sharp Gaussian stays sharp; SUPG should ring at coarse L)",
+          ScalarType( 0 ) },
+        { "kappa = 1e-4    (nearly pure advection; width almost constant)", ScalarType( 1e-4 ) },
+        { "kappa = 1e-2    (moderate diffusion; width roughly doubles over the run — clean baseline)",
+          ScalarType( 1e-2 ) },
     };
 
     std::vector< std::vector< SweepResult > > all_results;
@@ -660,25 +671,23 @@ int main( int argc, char** argv )
         const auto& results = all_results[k];
         for ( size_t i = 0; i < results.size(); ++i )
         {
-            const auto& r = results[i];
+            const auto&        r = results[i];
             std::ostringstream line;
-            line << "  " << std::setw( 5 ) << r.level
-                 << " | "  << std::setw( 10 ) << r.num_dofs
-                 << " | "  << std::scientific << std::setprecision( 3 ) << std::setw( 10 ) << r.h_min
-                 << " | "  << std::scientific << std::setprecision( 6 ) << std::setw( 14 ) << r.l2_error_final;
+            line << "  " << std::setw( 5 ) << r.level << " | " << std::setw( 10 ) << r.num_dofs << " | "
+                 << std::scientific << std::setprecision( 3 ) << std::setw( 10 ) << r.h_min << " | " << std::scientific
+                 << std::setprecision( 6 ) << std::setw( 14 ) << r.l2_error_final;
             if ( i == 0 )
             {
                 line << " |    —   ";
             }
             else
             {
-                const double rate =
-                    std::log( results[i - 1].l2_error_final / r.l2_error_final ) /
-                    std::log( results[i - 1].h_min / r.h_min );
-                line << " | "  << std::fixed << std::setprecision( 2 ) << std::setw( 7 ) << rate;
+                const double rate = std::log( results[i - 1].l2_error_final / r.l2_error_final ) /
+                                    std::log( results[i - 1].h_min / r.h_min );
+                line << " | " << std::fixed << std::setprecision( 2 ) << std::setw( 7 ) << rate;
             }
-            line << " | "  << std::scientific << std::setprecision( 3 ) << std::setw( 10 ) << r.t_min
-                 << " | "  << std::scientific << std::setprecision( 3 ) << std::setw( 10 ) << r.t_max;
+            line << " | " << std::scientific << std::setprecision( 3 ) << std::setw( 10 ) << r.t_min << " | "
+                 << std::scientific << std::setprecision( 3 ) << std::setw( 10 ) << r.t_max;
             util::logroot << line.str() << std::endl;
         }
         util::logroot << "  (exact T in [0,1]; T_min < 0 = undershoot, T_max > 1 = overshoot)" << std::endl;

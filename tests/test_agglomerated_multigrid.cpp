@@ -73,23 +73,23 @@ using Redistribute = communication::shell::Redistribute< GridData >;
 template < class T >
 struct SolutionInterpolator
 {
-    Grid3DDataVec< T, 3 >      grid_;
-    Grid2DDataScalar< T >      radii_;
-    Grid4DDataVec< T, 3 >      data_;
+    Grid3DDataVec< T, 3 > grid_;
+    Grid2DDataScalar< T > radii_;
+    Grid4DDataVec< T, 3 > data_;
 
     KOKKOS_INLINE_FUNCTION void operator()( int s, int x, int y, int r ) const
     {
-        const dense::Vec< T, 3 > c = grid::shell::coords( s, x, y, r, grid_, radii_ );
-        const bool on_shell_boundary = ( r == 0 || r == radii_.extent( 1 ) - 1 );
+        const dense::Vec< T, 3 > c                 = grid::shell::coords( s, x, y, r, grid_, radii_ );
+        const bool               on_shell_boundary = ( r == 0 || r == radii_.extent( 1 ) - 1 );
         if ( on_shell_boundary )
         {
-            for ( int d = 0; d < 3; ++d ) data_( s, x, y, r, d ) = 0;
+            for ( int d = 0; d < 3; ++d )
+                data_( s, x, y, r, d ) = 0;
             return;
         }
         // Simple smooth field vanishing on radial boundary (factor sin(pi*rho)).
-        const T rho = ( radii_( s, r ) - radii_( s, 0 ) ) /
-                       ( radii_( s, radii_.extent( 1 ) - 1 ) - radii_( s, 0 ) );
-        const T w = Kokkos::sin( M_PI * rho );
+        const T rho = ( radii_( s, r ) - radii_( s, 0 ) ) / ( radii_( s, radii_.extent( 1 ) - 1 ) - radii_( s, 0 ) );
+        const T w   = Kokkos::sin( M_PI * rho );
         data_( s, x, y, r, 0 ) = w * Kokkos::sin( 2 * c( 0 ) ) * Kokkos::sinh( c( 1 ) );
         data_( s, x, y, r, 1 ) = w * Kokkos::sin( 2 * c( 1 ) ) * Kokkos::sinh( c( 2 ) );
         data_( s, x, y, r, 2 ) = w * Kokkos::sin( 2 * c( 2 ) ) * Kokkos::sinh( c( 0 ) );
@@ -100,11 +100,8 @@ struct SolutionInterpolator
 template < class T >
 struct KInterpolator
 {
-    Grid4DDataScalar< T > data_;
-    KOKKOS_INLINE_FUNCTION void operator()( int s, int x, int y, int r ) const
-    {
-        data_( s, x, y, r ) = 1.0;
-    }
+    Grid4DDataScalar< T >       data_;
+    KOKKOS_INLINE_FUNCTION void operator()( int s, int x, int y, int r ) const { data_( s, x, y, r ) = 1.0; }
 };
 
 std::vector< int > parse_factors_arg( int argc, char** argv, const std::vector< int >& fallback )
@@ -116,7 +113,8 @@ std::vector< int > parse_factors_arg( int argc, char** argv, const std::vector< 
             std::vector< int > out;
             std::istringstream ss( argv[a + 1] );
             int                v = 0;
-            while ( ss >> v ) out.push_back( v );
+            while ( ss >> v )
+                out.push_back( v );
             return out;
         }
     }
@@ -126,7 +124,8 @@ std::vector< int > parse_factors_arg( int argc, char** argv, const std::vector< 
 int parse_int_arg( int argc, char** argv, const char* flag, int fallback )
 {
     for ( int a = 1; a + 1 < argc; ++a )
-        if ( std::strcmp( argv[a], flag ) == 0 ) return std::atoi( argv[a + 1] );
+        if ( std::strcmp( argv[a], flag ) == 0 )
+            return std::atoi( argv[a + 1] );
     return fallback;
 }
 
@@ -148,12 +147,7 @@ LevelData make_level_data(
 {
     LevelData L;
     L.domain = DistributedDomain::create_uniform_on_comm(
-        comm,
-        lat_level,
-        grid::shell::uniform_shell_radii( 0.5, 1.0, ( 1 << lat_level ) + 1 ),
-        lat_sdr,
-        rad_sdr,
-        fn );
+        comm, lat_level, grid::shell::uniform_shell_radii( 0.5, 1.0, ( 1 << lat_level ) + 1 ), lat_sdr, rad_sdr, fn );
     L.shell_coords  = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarT >( L.domain );
     L.radii         = grid::shell::subdomain_shell_radii< ScalarT >( L.domain );
     L.mask          = grid::setup_node_ownership_mask_data( L.domain );
@@ -161,9 +155,8 @@ LevelData make_level_data(
     return L;
 }
 
-grid::shell::SubdomainToRankDistributionFunction make_agglom_fn(
-    const grid::shell::SubdomainToRankDistributionFunction& orig,
-    int                                                     cumulative_factor )
+grid::shell::SubdomainToRankDistributionFunction
+    make_agglom_fn( const grid::shell::SubdomainToRankDistributionFunction& orig, int cumulative_factor )
 {
     if ( cumulative_factor == 1 )
         return orig;
@@ -172,9 +165,7 @@ grid::shell::SubdomainToRankDistributionFunction make_agglom_fn(
 
 /// Allgather per-rank "is this rank in comm[i]?" flags, then rank 0 prints the
 /// world-rank membership of each sub-communicator.
-void print_comm_ladder(
-    const std::vector< MPI_Comm >& level_comms,
-    const std::vector< int >&      cumulative_factors )
+void print_comm_ladder( const std::vector< MPI_Comm >& level_comms, const std::vector< int >& cumulative_factors )
 {
     const int world_rank = mpi::rank();
     const int world_size = mpi::num_processes();
@@ -185,8 +176,7 @@ void print_comm_ladder(
         my_flags[i] = ( level_comms[i] != MPI_COMM_NULL ) ? 1 : 0;
 
     std::vector< int > all_flags( world_size * n_levels, 0 );
-    MPI_Allgather( my_flags.data(), n_levels, MPI_INT,
-                    all_flags.data(), n_levels, MPI_INT, MPI_COMM_WORLD );
+    MPI_Allgather( my_flags.data(), n_levels, MPI_INT, all_flags.data(), n_levels, MPI_INT, MPI_COMM_WORLD );
 
     if ( world_rank == 0 )
     {
@@ -194,14 +184,14 @@ void print_comm_ladder(
         for ( int i = 0; i < n_levels; ++i )
         {
             std::ostringstream ss;
-            ss << "[test_agglom_mg]   comm[" << i << "] cum_factor=" << cumulative_factors[i]
-               << "  ranks={";
+            ss << "[test_agglom_mg]   comm[" << i << "] cum_factor=" << cumulative_factors[i] << "  ranks={";
             int count = 0;
             for ( int r = 0; r < world_size; ++r )
             {
                 if ( all_flags[r * n_levels + i] )
                 {
-                    if ( count++ ) ss << ",";
+                    if ( count++ )
+                        ss << ",";
                     ss << r;
                 }
             }
@@ -222,14 +212,15 @@ int main( int argc, char** argv )
     // Default factor ladder: 4 descent steps -> 5-MG-level hierarchy.
     const auto factors   = parse_factors_arg( argc, argv, { 2, 2, 1, 1 } );
     const int  min_level = parse_int_arg( argc, argv, "--min-level", 0 );
-    const int  lat_sdr   = parse_int_arg( argc, argv, "--lat-sdr",   0 );
-    const int  rad_sdr   = parse_int_arg( argc, argv, "--rad-sdr",   0 );
+    const int  lat_sdr   = parse_int_arg( argc, argv, "--lat-sdr", 0 );
+    const int  rad_sdr   = parse_int_arg( argc, argv, "--rad-sdr", 0 );
 
     // Cumulative factor for each rung of the ladder. cumulative_factors[0] = 1
     // (the finest = full world), each step multiplies by the descent factor.
     std::vector< int > cumulative_factors;
     cumulative_factors.push_back( 1 );
-    for ( int f : factors ) cumulative_factors.push_back( cumulative_factors.back() * f );
+    for ( int f : factors )
+        cumulative_factors.push_back( cumulative_factors.back() * f );
     if ( world_size % cumulative_factors.back() != 0 )
     {
         if ( world_rank == 0 )
@@ -239,9 +230,9 @@ int main( int argc, char** argv )
     }
 
     const int         max_level  = min_level + static_cast< int >( factors.size() );
-    constexpr int     num_cycles = 30;   // vector problem is harder than Laplace — more V-cycles
+    constexpr int     num_cycles = 30; // vector problem is harder than Laplace — more V-cycles
     constexpr ScalarT tol        = 1e-7;
-    constexpr int     presmooth  = 2;  // Chebyshev pre/post smoothing iterations per level
+    constexpr int     presmooth  = 2; // Chebyshev pre/post smoothing iterations per level
 
     // Subdomain count constraint: with subdomain_to_rank_iterate_diamond_subdomains,
     // every rank at the finest comm must own at least one subdomain.
@@ -263,10 +254,8 @@ int main( int argc, char** argv )
 
     if ( world_rank == 0 )
     {
-        std::cout << "[test_agglom_mg] world_size=" << world_size
-                  << "  MG levels " << min_level << ".." << max_level
-                  << "  lat_sdr=" << lat_sdr << "  rad_sdr=" << rad_sdr
-                  << "  num_global_sdrs=" << num_global_sdrs
+        std::cout << "[test_agglom_mg] world_size=" << world_size << "  MG levels " << min_level << ".." << max_level
+                  << "  lat_sdr=" << lat_sdr << "  rad_sdr=" << rad_sdr << "  num_global_sdrs=" << num_global_sdrs
                   << "  (num descent steps = " << factors.size() << ")" << std::endl;
         std::cout << "[test_agglom_mg] per-descent factors = {";
         for ( size_t i = 0; i < factors.size(); ++i )
@@ -285,7 +274,7 @@ int main( int argc, char** argv )
     std::vector< int >      level_mesh_cum_factor( max_level + 1, 0 );
     for ( int L = min_level; L <= max_level; ++L )
     {
-        const int idx            = max_level - L;  // 0 = finest
+        const int idx            = max_level - L; // 0 = finest
         level_mesh_comms[L]      = level_comms[idx];
         level_mesh_cum_factor[L] = cumulative_factors[idx];
     }
@@ -311,8 +300,7 @@ int main( int argc, char** argv )
         if ( level_mesh_comms[L] == level_mesh_comms[L + 1] )
             ld_on_upper_comm.push_back( ld_on_own_comm[L - min_level] );
         else
-            ld_on_upper_comm.push_back(
-                make_ld( L, level_mesh_comms[L + 1], level_mesh_cum_factor[L + 1] ) );
+            ld_on_upper_comm.push_back( make_ld( L, level_mesh_comms[L + 1], level_mesh_cum_factor[L + 1] ) );
     }
 
     // -------------------------------------------------------------------------
@@ -326,9 +314,10 @@ int main( int argc, char** argv )
         k_per_level.emplace_back( "k_L" + std::to_string( L ), LL.domain, LL.mask );
         if ( level_mesh_comms[L] != MPI_COMM_NULL )
         {
-            Kokkos::parallel_for( "k_init_L" + std::to_string( L ),
-                                    local_domain_md_range_policy_nodes( LL.domain ),
-                                    KInterpolator< ScalarT >{ k_per_level.back().grid_data() } );
+            Kokkos::parallel_for(
+                "k_init_L" + std::to_string( L ),
+                local_domain_md_range_policy_nodes( LL.domain ),
+                KInterpolator< ScalarT >{ k_per_level.back().grid_data() } );
             Kokkos::fence();
         }
     }
@@ -336,7 +325,7 @@ int main( int argc, char** argv )
     // Dirichlet on both CMB and surface — matches EpsilonDivDivKerngen's handling
     // for the fast-dirichlet-neumann kernel path.
     BoundaryConditions bcs;
-    bcs[0] = { grid::shell::ShellBoundaryFlag::CMB,     BoundaryConditionFlag::DIRICHLET };
+    bcs[0] = { grid::shell::ShellBoundaryFlag::CMB, BoundaryConditionFlag::DIRICHLET };
     bcs[1] = { grid::shell::ShellBoundaryFlag::SURFACE, BoundaryConditionFlag::DIRICHLET };
 
     // -------------------------------------------------------------------------
@@ -346,11 +335,10 @@ int main( int argc, char** argv )
     // analytical u vanishes on the shell boundary by construction — so we can
     // just compute f = A * u_exact and solve.
     // -------------------------------------------------------------------------
-    const auto& Lt            = ld_on_own_comm[max_level - min_level];
-    const auto& k_fine        = k_per_level.back();
+    const auto& Lt     = ld_on_own_comm[max_level - min_level];
+    const auto& k_fine = k_per_level.back();
 
-    Epsilon A( Lt.domain, Lt.shell_coords, Lt.radii, Lt.boundary_mask, k_fine.grid_data(),
-               bcs, /*diagonal=*/false );
+    Epsilon A( Lt.domain, Lt.shell_coords, Lt.radii, Lt.boundary_mask, k_fine.grid_data(), bcs, /*diagonal=*/false );
 
     VectorW1Vec< ScalarT, 3 > u( "u", Lt.domain, Lt.mask );
     VectorW1Vec< ScalarT, 3 > f( "f", Lt.domain, Lt.mask );
@@ -359,7 +347,8 @@ int main( int argc, char** argv )
     VectorW1Vec< ScalarT, 3 > u_classical( "u_classical", Lt.domain, Lt.mask );
     VectorW1Vec< ScalarT, 3 > u_agglom( "u_agglom", Lt.domain, Lt.mask );
 
-    Kokkos::parallel_for( "sol",
+    Kokkos::parallel_for(
+        "sol",
         local_domain_md_range_policy_nodes( Lt.domain ),
         SolutionInterpolator< ScalarT >{ Lt.shell_coords, Lt.radii, solution.grid_data() } );
     Kokkos::fence();
@@ -371,24 +360,24 @@ int main( int argc, char** argv )
     assign( u, 0.0 );
     assign( error, 0.0 );
 
-    const auto num_dofs_fine = 3 *
-        kernels::common::count_masked< long >( Lt.mask, grid::NodeOwnershipFlag::OWNED, level_mesh_comms[max_level] );
+    const auto num_dofs_fine = 3 * kernels::common::count_masked< long >(
+                                       Lt.mask, grid::NodeOwnershipFlag::OWNED, level_mesh_comms[max_level] );
     if ( world_rank == 0 )
         std::cout << "[test_agglom_mg] num_dofs_fine = " << num_dofs_fine << std::endl;
 
     // Build a Chebyshev smoother's inverse diagonal + tmp vectors on a level.
     // On dropped ranks (domain.comm() == MPI_COMM_NULL) the diagonal apply would
     // deadlock in halo exchanges, so skip the kernel and return a zero-filled stub.
-    constexpr int cheby_order               = 2;
-    constexpr int cheby_max_ev_power_iters  = 10;
-    auto build_smoother = [&]( const LevelData& LL, const VectorW1Scalar< ScalarT >& k_level ) {
+    constexpr int cheby_order              = 2;
+    constexpr int cheby_max_ev_power_iters = 10;
+    auto          build_smoother           = [&]( const LevelData& LL, const VectorW1Scalar< ScalarT >& k_level ) {
         VectorW1Vec< ScalarT, 3 > tmp_sm_a( "tmp_sm_a", LL.domain, LL.mask );
         VectorW1Vec< ScalarT, 3 > tmp_sm_b( "tmp_sm_b", LL.domain, LL.mask );
         VectorW1Vec< ScalarT, 3 > inv_diag( "inv_diag", LL.domain, LL.mask );
         if ( LL.domain.comm() != MPI_COMM_NULL )
         {
-            Epsilon A_diag( LL.domain, LL.shell_coords, LL.radii, LL.boundary_mask, k_level.grid_data(),
-                             bcs, /*diagonal=*/true );
+            Epsilon A_diag(
+                LL.domain, LL.shell_coords, LL.radii, LL.boundary_mask, k_level.grid_data(), bcs, /*diagonal=*/true );
             VectorW1Vec< ScalarT, 3 > ones( "ones", LL.domain, LL.mask );
             assign( ones, 1.0 );
             apply( A_diag, ones, inv_diag );
@@ -414,23 +403,24 @@ int main( int argc, char** argv )
         MPI_Barrier( MPI_COMM_WORLD );
         const double t0 = MPI_Wtime();
 
-        std::vector< LevelData > ld_world;
+        std::vector< LevelData >                 ld_world;
         std::vector< VectorW1Scalar< ScalarT > > k_world;
         for ( int L = min_level; L <= max_level; ++L )
         {
             ld_world.push_back( make_ld( L, MPI_COMM_WORLD, 1 ) );
             k_world.emplace_back( "k_cl_L" + std::to_string( L ), ld_world.back().domain, ld_world.back().mask );
-            Kokkos::parallel_for( "k_cl_init",
-                                    local_domain_md_range_policy_nodes( ld_world.back().domain ),
-                                    KInterpolator< ScalarT >{ k_world.back().grid_data() } );
+            Kokkos::parallel_for(
+                "k_cl_init",
+                local_domain_md_range_policy_nodes( ld_world.back().domain ),
+                KInterpolator< ScalarT >{ k_world.back().grid_data() } );
             Kokkos::fence();
         }
 
-        std::vector< Epsilon >                     A_c;
-        std::vector< Prolongation >                P_add;
-        std::vector< Restriction >                 R;
-        std::vector< Smoother >                    sm;
-        std::vector< VectorW1Vec< ScalarT, 3 > >   tmp_r, tmp_e, tmp;
+        std::vector< Epsilon >                   A_c;
+        std::vector< Prolongation >              P_add;
+        std::vector< Restriction >               R;
+        std::vector< Smoother >                  sm;
+        std::vector< VectorW1Vec< ScalarT, 3 > > tmp_r, tmp_e, tmp;
 
         for ( int L = min_level; L <= max_level; ++L )
         {
@@ -443,16 +433,16 @@ int main( int argc, char** argv )
         {
             const auto& Lc = ld_world[L - min_level];
             const auto& kc = k_world[L - min_level];
-            A_c.emplace_back( Lc.domain, Lc.shell_coords, Lc.radii, Lc.boundary_mask, kc.grid_data(),
-                               bcs, /*diagonal=*/false );
+            A_c.emplace_back(
+                Lc.domain, Lc.shell_coords, Lc.radii, Lc.boundary_mask, kc.grid_data(), bcs, /*diagonal=*/false );
             P_add.emplace_back( linalg::OperatorApplyMode::Add );
             R.emplace_back( Lc.domain );
             tmp_r.emplace_back( "tmp_r_L" + std::to_string( L ), Lc.domain, Lc.mask );
             tmp_e.emplace_back( "tmp_e_L" + std::to_string( L ), Lc.domain, Lc.mask );
         }
 
-        auto cgs_tmps = make_cgs_tmps( ld_world[0] );
-        auto table    = std::make_shared< util::Table >();
+        auto         cgs_tmps = make_cgs_tmps( ld_world[0] );
+        auto         table    = std::make_shared< util::Table >();
         CoarseSolver cgs( linalg::solvers::IterativeSolverParameters{ 200, 1e-10, 1e-14 }, table, cgs_tmps );
         cgs.set_tag( "cgs_classical" );
 
@@ -500,9 +490,9 @@ int main( int argc, char** argv )
     //   - A_c[Li], tmp_r[Li], tmp_e[Li] on the LOWER comm.
     //   - smoothers_pre_[L], smoothers_post_[L], tmp[L] on level L's own comm.
     // -------------------------------------------------------------------------
-    ScalarT l2_agglom      = 0.0;
-    double  t_agglom_setup = 0.0;
-    double  t_agglom_solve = 0.0;
+    ScalarT l2_agglom            = 0.0;
+    double  t_agglom_setup       = 0.0;
+    double  t_agglom_solve       = 0.0;
     double  t_agglom_redist_plan = 0.0;
     {
         MPI_Barrier( MPI_COMM_WORLD );
@@ -521,8 +511,8 @@ int main( int argc, char** argv )
             MPI_Barrier( MPI_COMM_WORLD );
             if ( world_rank == 0 )
                 std::cout << "[DBG] agglom build_smoother L=" << L
-                          << "  comm=" << ( LL.domain.comm() == MPI_COMM_NULL ? "NULL" : "ok" )
-                          << std::endl << std::flush;
+                          << "  comm=" << ( LL.domain.comm() == MPI_COMM_NULL ? "NULL" : "ok" ) << std::endl
+                          << std::flush;
             sm_pre.push_back( build_smoother( LL, kk ) );
             MPI_Barrier( MPI_COMM_WORLD );
             if ( world_rank == 0 )
@@ -540,41 +530,47 @@ int main( int argc, char** argv )
             tmp.emplace_back( "tmp_agg_L" + std::to_string( L ), LL.domain, LL.mask );
         }
 
-        std::vector< Epsilon >                     A_c;
-        std::vector< VectorW1Vec< ScalarT, 3 > >   tmp_r, tmp_e;
-        std::vector< Prolongation >                P_add;
-        std::vector< Restriction >                 R;
-        std::vector< VectorW1Vec< ScalarT, 3 > >   tmp_r_fine, tmp_e_fine;
-        std::vector< Redistribute >                redist;
+        std::vector< Epsilon >                   A_c;
+        std::vector< VectorW1Vec< ScalarT, 3 > > tmp_r, tmp_e;
+        std::vector< Prolongation >              P_add;
+        std::vector< Restriction >               R;
+        std::vector< VectorW1Vec< ScalarT, 3 > > tmp_r_fine, tmp_e_fine;
+        std::vector< Redistribute >              redist;
 
         for ( int Li = 0; Li < max_level - min_level; ++Li )
         {
-            const int   L_lower = min_level + Li;
-            const int   L_upper = min_level + Li + 1;
+            const int   L_lower           = min_level + Li;
+            const int   L_upper           = min_level + Li + 1;
             const auto& LL_lower_on_lower = ld_on_own_comm[Li];
             const auto& LL_lower_on_upper = ld_on_upper_comm[Li];
             const auto& k_lower           = k_per_level[Li];
 
             MPI_Barrier( MPI_COMM_WORLD );
             if ( world_rank == 0 )
-                std::cout << "[DBG] agglom descent Li=" << Li
-                          << " (L " << L_upper << " -> " << L_lower << ")" << std::endl << std::flush;
+                std::cout << "[DBG] agglom descent Li=" << Li << " (L " << L_upper << " -> " << L_lower << ")"
+                          << std::endl
+                          << std::flush;
 
-            A_c.emplace_back( LL_lower_on_lower.domain, LL_lower_on_lower.shell_coords,
-                               LL_lower_on_lower.radii, LL_lower_on_lower.boundary_mask,
-                               k_lower.grid_data(), bcs, /*diagonal=*/false );
-            tmp_r.emplace_back( "tmp_r_agg_L" + std::to_string( L_lower ),
-                                 LL_lower_on_lower.domain, LL_lower_on_lower.mask );
-            tmp_e.emplace_back( "tmp_e_agg_L" + std::to_string( L_lower ),
-                                 LL_lower_on_lower.domain, LL_lower_on_lower.mask );
+            A_c.emplace_back(
+                LL_lower_on_lower.domain,
+                LL_lower_on_lower.shell_coords,
+                LL_lower_on_lower.radii,
+                LL_lower_on_lower.boundary_mask,
+                k_lower.grid_data(),
+                bcs,
+                /*diagonal=*/false );
+            tmp_r.emplace_back(
+                "tmp_r_agg_L" + std::to_string( L_lower ), LL_lower_on_lower.domain, LL_lower_on_lower.mask );
+            tmp_e.emplace_back(
+                "tmp_e_agg_L" + std::to_string( L_lower ), LL_lower_on_lower.domain, LL_lower_on_lower.mask );
 
             P_add.emplace_back( linalg::OperatorApplyMode::Add );
             R.emplace_back( LL_lower_on_upper.domain );
 
-            tmp_r_fine.emplace_back( "tmp_r_fine_L" + std::to_string( L_lower ),
-                                      LL_lower_on_upper.domain, LL_lower_on_upper.mask );
-            tmp_e_fine.emplace_back( "tmp_e_fine_L" + std::to_string( L_lower ),
-                                      LL_lower_on_upper.domain, LL_lower_on_upper.mask );
+            tmp_r_fine.emplace_back(
+                "tmp_r_fine_L" + std::to_string( L_lower ), LL_lower_on_upper.domain, LL_lower_on_upper.mask );
+            tmp_e_fine.emplace_back(
+                "tmp_e_fine_L" + std::to_string( L_lower ), LL_lower_on_upper.domain, LL_lower_on_upper.mask );
 
             const auto fn_upper = make_agglom_fn( orig_fn, level_mesh_cum_factor[L_upper] );
             const auto fn_lower = make_agglom_fn( orig_fn, level_mesh_cum_factor[L_lower] );
@@ -590,23 +586,36 @@ int main( int argc, char** argv )
             t_agglom_redist_plan += MPI_Wtime() - t_rd0;
         }
 
-        auto cgs_tmps = make_cgs_tmps( ld_on_own_comm[0] );
-        auto table    = std::make_shared< util::Table >();
+        auto         cgs_tmps = make_cgs_tmps( ld_on_own_comm[0] );
+        auto         table    = std::make_shared< util::Table >();
         CoarseSolver cgs( linalg::solvers::IterativeSolverParameters{ 200, 1e-10, 1e-14 }, table, cgs_tmps );
         cgs.set_tag( "cgs_agglom" );
 
         MPI_Barrier( MPI_COMM_WORLD );
-        if ( world_rank == 0 ) std::cout << "[DBG] CGS built" << std::endl << std::flush;
+        if ( world_rank == 0 )
+            std::cout << "[DBG] CGS built" << std::endl << std::flush;
 
         linalg::solvers::Multigrid< Epsilon, Prolongation, Restriction, Smoother, CoarseSolver, Redistribute > mg_agg(
-            P_add, R, A_c, tmp_r, tmp_e, tmp, sm_pre, sm_post, cgs,
-            num_cycles, tol,
-            std::move( redist ), std::move( tmp_r_fine ), std::move( tmp_e_fine ) );
+            P_add,
+            R,
+            A_c,
+            tmp_r,
+            tmp_e,
+            tmp,
+            sm_pre,
+            sm_post,
+            cgs,
+            num_cycles,
+            tol,
+            std::move( redist ),
+            std::move( tmp_r_fine ),
+            std::move( tmp_e_fine ) );
         mg_agg.set_tag( "mg_agglomerated" );
         mg_agg.collect_statistics( table );
 
         MPI_Barrier( MPI_COMM_WORLD );
-        if ( world_rank == 0 ) std::cout << "[DBG] MG object built" << std::endl << std::flush;
+        if ( world_rank == 0 )
+            std::cout << "[DBG] MG object built" << std::endl << std::flush;
 
         assign( u_agglom, 0.0 );
 
@@ -615,7 +624,8 @@ int main( int argc, char** argv )
         util::TimerTree::instance().clear();
 
         MPI_Barrier( MPI_COMM_WORLD );
-        if ( world_rank == 0 ) std::cout << "[DBG] starting solve" << std::endl << std::flush;
+        if ( world_rank == 0 )
+            std::cout << "[DBG] starting solve" << std::endl << std::flush;
         const double t_setup_end = MPI_Wtime();
         t_agglom_setup           = t_setup_end - t0;
 
@@ -623,7 +633,8 @@ int main( int argc, char** argv )
         Kokkos::fence();
 
         MPI_Barrier( MPI_COMM_WORLD );
-        if ( world_rank == 0 ) std::cout << "[DBG] solve returned" << std::endl << std::flush;
+        if ( world_rank == 0 )
+            std::cout << "[DBG] solve returned" << std::endl << std::flush;
 
         MPI_Barrier( MPI_COMM_WORLD );
         t_agglom_solve = MPI_Wtime() - t_setup_end;
@@ -651,8 +662,7 @@ int main( int argc, char** argv )
         util::TimerTree::instance().aggregate_mpi();
         if ( world_rank == 0 )
         {
-            std::cout << "[test_agglom_mg] ---- TimerTree aggregate (agglom run) ----"
-                      << std::endl;
+            std::cout << "[test_agglom_mg] ---- TimerTree aggregate (agglom run) ----" << std::endl;
             std::cout << util::TimerTree::instance().json_aggregate() << std::endl;
             std::cout << "[test_agglom_mg] ---- end TimerTree ----" << std::endl;
         }
@@ -666,8 +676,8 @@ int main( int argc, char** argv )
         const double solve_speedup = ( t_agglom_solve > 0 ) ? ( t_classical_solve / t_agglom_solve ) : 0.0;
         std::cout << "[test_agglom_mg] |u_cl - u_agg| l2 = " << l2_diff << std::endl;
         std::cout << "[test_agglom_mg] solve speedup agglom vs classical = " << solve_speedup << "x"
-                  << "  (classical " << t_classical_solve * 1e3 << " ms, agglom "
-                  << t_agglom_solve * 1e3 << " ms)" << std::endl;
+                  << "  (classical " << t_classical_solve * 1e3 << " ms, agglom " << t_agglom_solve * 1e3 << " ms)"
+                  << std::endl;
     }
 
     // Loosened tolerances for the vector-valued problem: Chebyshev's lazy eigenvalue
@@ -682,7 +692,7 @@ int main( int argc, char** argv )
     {
         std::cout << ( pass_conv ? "[ OK ]" : "[FAIL]" ) << " agglomerated 5-level MG converges\n"
                   << ( pass_diff ? "[ OK ]" : "[FAIL]" ) << " classical vs agglomerated solutions agree\n"
-                  << ( pass      ? "[ OK ]" : "[FAIL]" ) << " test overall" << std::endl;
+                  << ( pass ? "[ OK ]" : "[FAIL]" ) << " test overall" << std::endl;
     }
 
     mpi::free_level_comms( level_comms );

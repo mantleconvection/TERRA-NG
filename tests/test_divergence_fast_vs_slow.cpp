@@ -15,6 +15,13 @@
 /// by floating-point rounding; we check against a loose tolerance scaled by the number
 /// of DoFs.
 
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
 #include "../src/terra/communication/shell/communication.hpp"
 #include "fe/wedge/operators/shell/divergence.hpp"
 #include "fe/wedge/operators/shell/divergence_kerngen.hpp"
@@ -24,13 +31,6 @@
 #include "terra/kernels/common/grid_operations.hpp"
 #include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
-
-#include <array>
-#include <cmath>
-#include <iostream>
-#include <sstream>
-#include <string>
-#include <vector>
 
 using namespace terra;
 
@@ -60,14 +60,18 @@ struct VectorFieldInterpolator
     Grid4DDataVec< double, 3 > data_;
 
     VectorFieldInterpolator(
-        const Grid3DDataVec< double, 3 >& g, const Grid2DDataScalar< double >& r, const Grid4DDataVec< double, 3 >& d )
-    : grid_( g ), radii_( r ), data_( d )
+        const Grid3DDataVec< double, 3 >& g,
+        const Grid2DDataScalar< double >& r,
+        const Grid4DDataVec< double, 3 >& d )
+    : grid_( g )
+    , radii_( r )
+    , data_( d )
     {}
 
     KOKKOS_INLINE_FUNCTION
     void operator()( const int s, const int x, const int y, const int r ) const
     {
-        const auto c = grid::shell::coords( s, x, y, r, grid_, radii_ );
+        const auto c           = grid::shell::coords( s, x, y, r, grid_, radii_ );
         data_( s, x, y, r, 0 ) = Kokkos::sin( 1.7 * c( 0 ) ) * Kokkos::cos( 0.9 * c( 1 ) );
         data_( s, x, y, r, 1 ) = Kokkos::cos( 2.3 * c( 1 ) ) * Kokkos::sin( 0.7 * c( 2 ) );
         data_( s, x, y, r, 2 ) = Kokkos::sin( 1.1 * c( 2 ) ) * Kokkos::cos( 1.3 * c( 0 ) );
@@ -82,14 +86,18 @@ struct ScalarSeedInterpolator
     Grid4DDataScalar< double > data_;
 
     ScalarSeedInterpolator(
-        const Grid3DDataVec< double, 3 >& g, const Grid2DDataScalar< double >& r, const Grid4DDataScalar< double >& d )
-    : grid_( g ), radii_( r ), data_( d )
+        const Grid3DDataVec< double, 3 >& g,
+        const Grid2DDataScalar< double >& r,
+        const Grid4DDataScalar< double >& d )
+    : grid_( g )
+    , radii_( r )
+    , data_( d )
     {}
 
     KOKKOS_INLINE_FUNCTION
     void operator()( const int s, const int x, const int y, const int r ) const
     {
-        const auto c = grid::shell::coords( s, x, y, r, grid_, radii_ );
+        const auto c        = grid::shell::coords( s, x, y, r, grid_, radii_ );
         data_( s, x, y, r ) = 0.25 * ( 1.0 + Kokkos::sin( 0.6 * c( 0 ) + 1.1 * c( 1 ) ) );
     }
 };
@@ -97,9 +105,12 @@ struct ScalarSeedInterpolator
 // ----- Helpers to print BC/mode names --------------------------------------------
 static std::string bc_name( BoundaryConditionFlag f )
 {
-    if ( f == DIRICHLET ) return "DIR";
-    if ( f == FREESLIP )  return "FS";
-    if ( f == NEUMANN )   return "NEU";
+    if ( f == DIRICHLET )
+        return "DIR";
+    if ( f == FREESLIP )
+        return "FS";
+    if ( f == NEUMANN )
+        return "NEU";
     return "?";
 }
 static std::string apply_mode_name( OperatorApplyMode m )
@@ -129,24 +140,25 @@ static double compare_once(
     using OpOld      = fe::wedge::operators::shell::Divergence< ScalarType >;
     using OpNew      = fe::wedge::operators::shell::DivergenceKerngen< ScalarType >;
 
-    const int  level_coarse = level_fine - 1;
+    const int    level_coarse = level_fine - 1;
     const double r_min = 0.5, r_max = 1.0;
 
     // Build both the fine (velocity) and coarse (pressure) domains at matching (lat_sdr, rad_sdr).
-    auto domain_fine   = DistributedDomain::create_uniform( level_fine,   level_fine,   r_min, r_max, lat_sdr, rad_sdr );
-    auto domain_coarse = DistributedDomain::create_uniform( level_coarse, level_coarse, r_min, r_max, lat_sdr, rad_sdr );
+    auto domain_fine = DistributedDomain::create_uniform( level_fine, level_fine, r_min, r_max, lat_sdr, rad_sdr );
+    auto domain_coarse =
+        DistributedDomain::create_uniform( level_coarse, level_coarse, r_min, r_max, lat_sdr, rad_sdr );
 
-    const auto coords_fine   = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain_fine );
-    const auto radii_fine    = grid::shell::subdomain_shell_radii< ScalarType >( domain_fine );
+    const auto coords_fine = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain_fine );
+    const auto radii_fine  = grid::shell::subdomain_shell_radii< ScalarType >( domain_fine );
 
-    auto mask_fine           = grid::setup_node_ownership_mask_data( domain_fine );
-    auto mask_coarse         = grid::setup_node_ownership_mask_data( domain_coarse );
-    auto boundary_mask_fine  = grid::shell::setup_boundary_mask_data( domain_fine );
+    auto mask_fine          = grid::setup_node_ownership_mask_data( domain_fine );
+    auto mask_coarse        = grid::setup_node_ownership_mask_data( domain_coarse );
+    auto boundary_mask_fine = grid::shell::setup_boundary_mask_data( domain_fine );
 
-    VectorW1Vec< ScalarType, 3 > src    ( "src",     domain_fine,   mask_fine   );
+    VectorW1Vec< ScalarType, 3 > src( "src", domain_fine, mask_fine );
     VectorW1Scalar< ScalarType > dst_old( "dst_old", domain_coarse, mask_coarse );
     VectorW1Scalar< ScalarType > dst_new( "dst_new", domain_coarse, mask_coarse );
-    VectorW1Scalar< ScalarType > err    ( "err",     domain_coarse, mask_coarse );
+    VectorW1Scalar< ScalarType > err( "err", domain_coarse, mask_coarse );
 
     Kokkos::parallel_for(
         "interp_src",
@@ -155,8 +167,9 @@ static double compare_once(
 
     // Seed dst (non-zero) so Replace vs Add differs.
     {
-        const auto coords_coarse = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain_coarse );
-        const auto radii_coarse  = grid::shell::subdomain_shell_radii< ScalarType >( domain_coarse );
+        const auto coords_coarse =
+            grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain_coarse );
+        const auto radii_coarse = grid::shell::subdomain_shell_radii< ScalarType >( domain_coarse );
         Kokkos::parallel_for(
             "seed_old",
             local_domain_md_range_policy_nodes( domain_coarse ),
@@ -180,8 +193,8 @@ static double compare_once(
     // diff = dst_old - dst_new
     linalg::lincomb( err, { 1.0, -1.0 }, { dst_old, dst_new } );
 
-    const auto num_dofs = std::max< long >(
-        1, kernels::common::count_masked< long >( mask_coarse, grid::NodeOwnershipFlag::OWNED ) );
+    const auto num_dofs =
+        std::max< long >( 1, kernels::common::count_masked< long >( mask_coarse, grid::NodeOwnershipFlag::OWNED ) );
     const double l2_err  = std::sqrt( dot( err, err ) / num_dofs );
     const double inf_err = linalg::norm_inf( err );
 
@@ -189,17 +202,14 @@ static double compare_once(
     const bool   pass  = worst <= tol;
 
     std::ostringstream tag;
-    tag << "lvl=" << level_fine
-        << " lat_sdr=" << lat_sdr
-        << " rad_sdr=" << rad_sdr
+    tag << "lvl=" << level_fine << " lat_sdr=" << lat_sdr << " rad_sdr=" << rad_sdr
         << " cmb=" << bc_name( terra::grid::shell::get_boundary_condition_flag( bcs, CMB ) )
         << " sur=" << bc_name( terra::grid::shell::get_boundary_condition_flag( bcs, SURFACE ) )
-        << " apply=" << apply_mode_name( apply_mode )
-        << " comm="  << comm_mode_name( comm_mode )
+        << " apply=" << apply_mode_name( apply_mode ) << " comm=" << comm_mode_name( comm_mode )
         << " path=" << ( force_slow_new ? "slow" : op_new.path_name() );
 
-    std::cout << "    " << ( pass ? "[ OK ]" : "[FAIL]" ) << "  " << tag.str()
-              << "   L2=" << l2_err << "  Linf=" << inf_err << std::endl;
+    std::cout << "    " << ( pass ? "[ OK ]" : "[FAIL]" ) << "  " << tag.str() << "   L2=" << l2_err
+              << "  Linf=" << inf_err << std::endl;
 
     return worst;
 }
@@ -210,21 +220,19 @@ int main( int argc, char** argv )
 
     // Configuration sweep ---------------------------------------------------------
     const std::vector< int > levels_fine = { 2, 3, 4 }; // coarse = level_fine - 1, so min level_fine = 2
-    const std::vector< std::pair< int, int > > sdr_combos = {
-        { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+    const std::vector< std::pair< int, int > > sdr_combos = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
     const std::vector< std::pair< BoundaryConditionFlag, BoundaryConditionFlag > > bc_sets = {
         { DIRICHLET, DIRICHLET },
-        { FREESLIP,  DIRICHLET },
-        { DIRICHLET, FREESLIP  },
-        { FREESLIP,  FREESLIP  },
-        { NEUMANN,   DIRICHLET },
-        { DIRICHLET, NEUMANN   },
-        { NEUMANN,   NEUMANN   },
+        { FREESLIP, DIRICHLET },
+        { DIRICHLET, FREESLIP },
+        { FREESLIP, FREESLIP },
+        { NEUMANN, DIRICHLET },
+        { DIRICHLET, NEUMANN },
+        { NEUMANN, NEUMANN },
     };
     const std::vector< OperatorApplyMode >         apply_modes = { OperatorApplyMode::Replace, OperatorApplyMode::Add };
     const std::vector< OperatorCommunicationMode > comm_modes  = {
-        OperatorCommunicationMode::SkipCommunication, OperatorCommunicationMode::CommunicateAdditively
-    };
+        OperatorCommunicationMode::SkipCommunication, OperatorCommunicationMode::CommunicateAdditively };
 
     // Tolerances. Slow path should match the reference to FMA-reorder noise.
     // Fast path may differ by a few units-in-last-place × num_dofs.
@@ -249,19 +257,35 @@ int main( int argc, char** argv )
                     {
                         // 1) Slow path of the new operator vs old (should be ~identical).
                         {
-                            double w = compare_once( level, lat_sdr, rad_sdr, bcs, am, cm,
-                                                     /*force_slow_new=*/true, tol_slow );
+                            double w = compare_once(
+                                level,
+                                lat_sdr,
+                                rad_sdr,
+                                bcs,
+                                am,
+                                cm,
+                                /*force_slow_new=*/true,
+                                tol_slow );
                             worst = std::max( worst, w );
                             ++num_tests;
-                            if ( w > tol_slow ) ++num_fail;
+                            if ( w > tol_slow )
+                                ++num_fail;
                         }
                         // 2) Default (fast) path vs old.
                         {
-                            double w = compare_once( level, lat_sdr, rad_sdr, bcs, am, cm,
-                                                     /*force_slow_new=*/false, tol_fast );
+                            double w = compare_once(
+                                level,
+                                lat_sdr,
+                                rad_sdr,
+                                bcs,
+                                am,
+                                cm,
+                                /*force_slow_new=*/false,
+                                tol_fast );
                             worst = std::max( worst, w );
                             ++num_tests;
-                            if ( w > tol_fast ) ++num_fail;
+                            if ( w > tol_fast )
+                                ++num_fail;
                         }
                     }
                 }

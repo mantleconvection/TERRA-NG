@@ -39,8 +39,17 @@
 //                           2.12/1.97/1.97, pre order 2.02/2.03/1.99. The second-order hydrostatic
 //                           pressure error dominates and masks the lower-order Y22 part above.
 
-#include "../src/terra/communication/shell/communication.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <tuple>
+#include <vector>
 
+#include "../src/terra/communication/shell/communication.hpp"
+#include "fe/solver_utils.hpp"
 #include "fe/strong_algebraic_dirichlet_enforcement.hpp"
 #include "fe/strong_algebraic_freeslip_enforcement.hpp"
 #include "fe/wedge/integrands.hpp"
@@ -56,9 +65,7 @@
 #include "fe/wedge/operators/shell/stokes.hpp"
 #include "fe/wedge/operators/shell/vector_laplace_simple.hpp"
 #include "fe/wedge/operators/shell/vector_mass.hpp"
-
 #include "grid/shell/bit_masks.hpp"
-
 #include "io/xdmf.hpp"
 #include "linalg/solvers/block_preconditioner_2x2.hpp"
 #include "linalg/solvers/fgmres.hpp"
@@ -66,13 +73,10 @@
 #include "linalg/solvers/gca/gca_elements_collector.hpp"
 #include "linalg/solvers/jacobi.hpp"
 #include "linalg/solvers/multigrid.hpp"
-#include "terra/linalg/solvers/chebyshev.hpp"
 #include "linalg/solvers/pcg.hpp"
 #include "linalg/solvers/pminres.hpp"
-#include "util/info.hpp"
 #include "linalg/solvers/richardson.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
-
 #include "terra/dense/mat.hpp"
 #include "terra/fe/wedge/operators/shell/mass.hpp"
 #include "terra/grid/grid_types.hpp"
@@ -80,22 +84,13 @@
 #include "terra/kernels/common/grid_operations.hpp"
 #include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/linalg/diagonally_scaled_operator.hpp"
+#include "terra/linalg/solvers/chebyshev.hpp"
 #include "terra/linalg/solvers/diagonal_solver.hpp"
 #include "terra/linalg/solvers/power_iteration.hpp"
 #include "terra/shell/radial_profiles.hpp"
-
+#include "util/info.hpp"
 #include "util/init.hpp"
 #include "util/table.hpp"
-#include "fe/solver_utils.hpp"
-
-#include <algorithm>
-#include <cstdlib>
-#include <cstring>
-#include <cmath>
-#include <fstream>
-#include <map>
-#include <tuple>
-#include <vector>
 
 using namespace terra;
 
@@ -129,34 +124,33 @@ using terra::grid::shell::BoundaryConditions;
 //   Free-slip at Rm (CMB), zero-slip at Rp (surface)
 // =============================================================================
 
-namespace assess_solution
-{
+namespace assess_solution {
 
 // Poloidal coefficients: Pl(r) = A*r^l + B*r^(-l-1) + C*r^(l+2) + D*r^(-l+1) + E*r^(k+3)
 // With l=2, k=2: Pl(r) = A*r^2 + B*r^-3 + C*r^4 + D*r^-1 + E*r^5
-constexpr double coeff_A =  4.54414476717381228543e-03;
-constexpr double coeff_B =  3.74596588289534304281e-05;
+constexpr double coeff_A = 4.54414476717381228543e-03;
+constexpr double coeff_B = 3.74596588289534304281e-05;
 constexpr double coeff_C = -1.10448363301060385744e-02;
 constexpr double coeff_D = -4.81212540341170963258e-04;
-constexpr double coeff_E =  6.94444444444444405895e-03;
+constexpr double coeff_E = 6.94444444444444405895e-03;
 
 // Pressure coefficients: p(r,θ,φ) = (G*r^l + H*r^(-l-1) + K*r^(k+1)) * Y_22
-constexpr double coeff_G =  4.63883125864453627063e-01;
-constexpr double coeff_H =  5.77455048409405112542e-03;
+constexpr double coeff_G = 4.63883125864453627063e-01;
+constexpr double coeff_H = 5.77455048409405112542e-03;
 constexpr double coeff_K = -6.66666666666666629659e-01;
 
-constexpr int    l_deg      = 2;
-constexpr double Rp         = 1.0;
-constexpr double Rm         = 0.5;
-constexpr double nu         = 1.0;
-constexpr double gravity    = 1.0;
+constexpr int    l_deg   = 2;
+constexpr double Rp      = 1.0;
+constexpr double Rm      = 0.5;
+constexpr double nu      = 1.0;
+constexpr double gravity = 1.0;
 
 // Y_22(θ,φ) = sqrt(15/(32π)) sin²(θ) cos(2φ)
 KOKKOS_INLINE_FUNCTION
 double Y22( const double theta, const double phi )
 {
-    constexpr double c = 0.38627420202318958;  // sqrt(15/(32*pi))
-    const double st = Kokkos::sin( theta );
+    constexpr double c  = 0.38627420202318958; // sqrt(15/(32*pi))
+    const double     st = Kokkos::sin( theta );
     return c * st * st * Kokkos::cos( 2.0 * phi );
 }
 
@@ -172,8 +166,8 @@ double dY22_dtheta( const double theta, const double phi )
 KOKKOS_INLINE_FUNCTION
 double dY22_dphi( const double theta, const double phi )
 {
-    constexpr double c = 0.38627420202318958;
-    const double st = Kokkos::sin( theta );
+    constexpr double c  = 0.38627420202318958;
+    const double     st = Kokkos::sin( theta );
     return c * st * st * ( -2.0 * Kokkos::sin( 2.0 * phi ) );
 }
 
@@ -181,29 +175,27 @@ double dY22_dphi( const double theta, const double phi )
 KOKKOS_INLINE_FUNCTION
 double Pl( const double r )
 {
-    const double r2 = r * r;
-    const double r4 = r2 * r2;
+    const double r2    = r * r;
+    const double r4    = r2 * r2;
     const double inv_r = 1.0 / r;
-    return coeff_A * r2 + coeff_B * inv_r * inv_r * inv_r +
-           coeff_C * r4 + coeff_D * inv_r + coeff_E * r4 * r;
+    return coeff_A * r2 + coeff_B * inv_r * inv_r * inv_r + coeff_C * r4 + coeff_D * inv_r + coeff_E * r4 * r;
 }
 
 // dPl/dr = 2A*r + (-3)B*r^-4 + 4C*r^3 + (-1)D*r^-2 + 5E*r^4
 KOKKOS_INLINE_FUNCTION
 double dPldr( const double r )
 {
-    const double r2 = r * r;
-    const double r3 = r2 * r;
-    const double inv_r = 1.0 / r;
+    const double r2     = r * r;
+    const double r3     = r2 * r;
+    const double inv_r  = 1.0 / r;
     const double inv_r2 = inv_r * inv_r;
-    return 2.0 * coeff_A * r - 3.0 * coeff_B * inv_r2 * inv_r2 +
-           4.0 * coeff_C * r3 - coeff_D * inv_r2 + 5.0 * coeff_E * r2 * r2;
+    return 2.0 * coeff_A * r - 3.0 * coeff_B * inv_r2 * inv_r2 + 4.0 * coeff_C * r3 - coeff_D * inv_r2 +
+           5.0 * coeff_E * r2 * r2;
 }
 
 // Cartesian (cx,cy,cz) → spherical (r, theta, phi)
 KOKKOS_INLINE_FUNCTION
-void to_spherical( const double cx, const double cy, const double cz,
-                   double& r, double& theta, double& phi )
+void to_spherical( const double cx, const double cy, const double cz, double& r, double& theta, double& phi )
 {
     r     = Kokkos::sqrt( cx * cx + cy * cy + cz * cz );
     theta = Kokkos::acos( cz / r );
@@ -215,8 +207,7 @@ void to_spherical( const double cx, const double cy, const double cz,
 // u_theta = -(Pl/r + dPl/dr) dY/dtheta
 // u_phi   = -(Pl/r + dPl/dr) / sin(theta) dY/dphi
 KOKKOS_INLINE_FUNCTION
-void velocity_cartesian( const double cx, const double cy, const double cz,
-                         double& ux, double& uy, double& uz )
+void velocity_cartesian( const double cx, const double cy, const double cz, double& ux, double& uy, double& uz )
 {
     double r, theta, phi;
     to_spherical( cx, cy, cz, r, theta, phi );
@@ -253,9 +244,9 @@ void velocity_cartesian( const double cx, const double cy, const double cz,
     // u_y = (y/r)*u_r + (y/req)*cos(theta)*u_theta + (x/req)*u_phi
     // u_z = (z/r)*u_r - sin(theta)*u_theta
     const double inv_req = 1.0 / req;
-    ux = cx / r * u_r + cx * inv_req * ct * u_theta - cy * inv_req * u_phi;
-    uy = cy / r * u_r + cy * inv_req * ct * u_theta + cx * inv_req * u_phi;
-    uz = cz / r * u_r - st * u_theta;
+    ux                   = cx / r * u_r + cx * inv_req * ct * u_theta - cy * inv_req * u_phi;
+    uy                   = cy / r * u_r + cy * inv_req * ct * u_theta + cx * inv_req * u_phi;
+    uz                   = cz / r * u_r - st * u_theta;
 }
 
 // Pressure: p(r,θ,φ) = (G*r^2 + H*r^-3 + K*r^3) * Y_22(θ,φ) - g*c00*r^3/(3*Rp^2)
@@ -268,20 +259,25 @@ double pressure_cartesian( const double cx, const double cy, const double cz, co
 
     const double r2 = r * r;
     const double r3 = r2 * r;
-    return ( coeff_G * r2 + coeff_H / r3 + coeff_K * r3 ) * Y22( theta, phi ) -
-           gravity * c00 * r3 / ( 3.0 * Rp * Rp );
+    return ( coeff_G * r2 + coeff_H / r3 + coeff_K * r3 ) * Y22( theta, phi ) - gravity * c00 * r3 / ( 3.0 * Rp * Rp );
 }
 
 // Density perturbation: delta_rho(r,θ,φ) = (r/Rp)^k * ( Y_22(θ,φ) + c00 ), c00 = optional Y_00 part
 // Body force (strong form): f_i = -g * delta_rho * x_i / r
 KOKKOS_INLINE_FUNCTION
-void body_force_cartesian( const double cx, const double cy, const double cz, const double c00,
-                           double& fx, double& fy, double& fz )
+void body_force_cartesian(
+    const double cx,
+    const double cy,
+    const double cz,
+    const double c00,
+    double&      fx,
+    double&      fy,
+    double&      fz )
 {
     double r, theta, phi;
     to_spherical( cx, cy, cz, r, theta, phi );
 
-    const double rho = ( r / Rp ) * ( r / Rp ) * ( Y22( theta, phi ) + c00 );  // (r/Rp)^2 * (Y_22 + c00)
+    const double rho      = ( r / Rp ) * ( r / Rp ) * ( Y22( theta, phi ) + c00 ); // (r/Rp)^2 * (Y_22 + c00)
     const double f_radial = -gravity * rho / r;
 
     fx = f_radial * cx;
@@ -426,14 +422,14 @@ struct ConstantViscosityInterpolator
 // Test
 // =============================================================================
 
-std::tuple< double, double, int >
-test( int    min_level,
-      int    max_level,
-      int    level_subdomains,
-      const std::shared_ptr< util::Table >& table,
-      bool   consistent_normals,
-      double c00,
-      int    fgmres_restart )
+std::tuple< double, double, int > test(
+    int                                   min_level,
+    int                                   max_level,
+    int                                   level_subdomains,
+    const std::shared_ptr< util::Table >& table,
+    bool                                  consistent_normals,
+    double                                c00,
+    int                                   fgmres_restart )
 {
     using ScalarType = double;
 
@@ -452,8 +448,7 @@ test( int    min_level,
         const int idx = level - min_level;
 
         domains.push_back(
-            DistributedDomain::create_uniform(
-                level, level, r_min, r_max, level_subdomains, level_subdomains ) );
+            DistributedDomain::create_uniform( level, level, r_min, r_max, level_subdomains, level_subdomains ) );
 
         coords_shell.push_back( grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domains[idx] ) );
         coords_radii.push_back( grid::shell::subdomain_shell_radii< ScalarType >( domains[idx] ) );
@@ -655,7 +650,10 @@ test( int    min_level,
         "assess rhs interpolation",
         local_domain_md_range_policy_nodes( domains[velocity_level] ),
         AssessRHSVelocityInterpolator(
-            coords_shell[velocity_level], coords_radii[velocity_level], stok_vecs["tmp_1"].block_1().grid_data(), c00 ) );
+            coords_shell[velocity_level],
+            coords_radii[velocity_level],
+            stok_vecs["tmp_1"].block_1().grid_data(),
+            c00 ) );
 
     linalg::apply( M, stok_vecs["tmp_1"].block_1(), stok_vecs["f"].block_1() );
 
@@ -721,8 +719,7 @@ test( int    min_level,
 
     constexpr auto num_mg_cycles = 2;
 
-    using PrecVisc =
-        linalg::solvers::Multigrid< Viscous, Prolongation, Restriction, Smoother, CoarseGridSolver >;
+    using PrecVisc = linalg::solvers::Multigrid< Viscous, Prolongation, Restriction, Smoother, CoarseGridSolver >;
 
     PrecVisc prec_11(
         P, R, A_c, tmp_mg_r, tmp_mg_e, tmp_mg, smoothers, smoothers, coarse_grid_solver, num_mg_cycles, 1e-8 );
@@ -751,9 +748,8 @@ test( int    min_level,
     using PrecSchur = linalg::solvers::DiagonalSolver< PressureMass >;
     PrecSchur inv_lumped_pmass( lumped_diagonal_pmass );
 
-    using PrecStokes =
-        linalg::solvers::BlockTriangularPreconditioner2x2<
-            Stokes, Viscous, PressureMass, Gradient, PrecVisc, PrecSchur >;
+    using PrecStokes = linalg::solvers::
+        BlockTriangularPreconditioner2x2< Stokes, Viscous, PressureMass, Gradient, PrecVisc, PrecSchur >;
 
     VectorW1IsoW2W1< ScalarType > triangular_prec_tmp(
         "triangular_prec_tmp",
@@ -764,7 +760,7 @@ test( int    min_level,
 
     PrecStokes prec_stokes( K_op.block_11(), pmass, K_op.block_12(), triangular_prec_tmp, prec_11, inv_lumped_pmass );
 
-    constexpr int fgmres_max_iters  = 200;
+    constexpr int fgmres_max_iters = 200;
 
     std::vector< VectorW1IsoW2W1< ScalarType > > tmp_fgmres;
     for ( int i = 0; i < 2 * fgmres_restart + 4; ++i )
@@ -783,7 +779,7 @@ test( int    min_level,
     fgmres_options.relative_residual_tolerance = 1e-14;
     fgmres_options.absolute_residual_tolerance = 1e-16;
 
-    auto solver_table = std::make_shared< util::Table >();
+    auto                                          solver_table = std::make_shared< util::Table >();
     linalg::solvers::FGMRES< Stokes, PrecStokes > fgmres( tmp_fgmres, fgmres_options, solver_table, prec_stokes );
 
     util::logroot << "Solve ...\n";
@@ -872,8 +868,7 @@ test( int    min_level,
     return {
         l2_error_velocity,
         l2_error_pressure,
-        static_cast< int >( solver_table->query_rows_equals( "tag", "fgmres_solver" ).rows().size() )
-    };
+        static_cast< int >( solver_table->query_rows_equals( "tag", "fgmres_solver" ).rows().size() ) };
 }
 
 // =============================================================================
@@ -907,7 +902,7 @@ int main( int argc, char** argv )
             fgmres_restart = std::atoi( argv[++a] );
     }
 
-    auto      table     = std::make_shared< util::Table >();
+    auto table = std::make_shared< util::Table >();
 
     std::map< int, std::map< int, double > > err_vel;
     std::map< int, std::map< int, double > > err_pre;
@@ -940,9 +935,7 @@ int main( int argc, char** argv )
 
                 const auto time_total = timer.seconds();
 
-                util::logroot << "  errors: vel=" << l2_error_vel
-                              << " pre=" << l2_error_pre
-                              << " iters=" << iterations
+                util::logroot << "  errors: vel=" << l2_error_vel << " pre=" << l2_error_pre << " iters=" << iterations
                               << " time=" << time_total << "\n";
 
                 err_vel[level][level_subdomains] = l2_error_vel;
@@ -951,16 +944,15 @@ int main( int argc, char** argv )
                 // Sanity check: same global level should give same error regardless of subdomains
                 if ( level_subdomains > 0 )
                 {
-                    const double dv = std::abs( err_vel[level][level_subdomains] - err_vel[level][level_subdomains - 1] );
-                    const double dp = std::abs( err_pre[level][level_subdomains] - err_pre[level][level_subdomains - 1] );
+                    const double dv =
+                        std::abs( err_vel[level][level_subdomains] - err_vel[level][level_subdomains - 1] );
+                    const double dp =
+                        std::abs( err_pre[level][level_subdomains] - err_pre[level][level_subdomains - 1] );
 
                     if ( dv > 1e-3 || dp > 1e-3 )
                     {
-                        util::logroot
-                            << "ERROR: Error invariance w.r.t. subdomain refinement violated.\n"
-                            << "  level=" << level
-                            << " vel_diff=" << dv
-                            << " pre_diff=" << dp << "\n";
+                        util::logroot << "ERROR: Error invariance w.r.t. subdomain refinement violated.\n"
+                                      << "  level=" << level << " vel_diff=" << dv << " pre_diff=" << dp << "\n";
                         Kokkos::abort( "Error invariance w.r.t. subdomain refinement violated." );
                     }
                 }
@@ -975,23 +967,31 @@ int main( int argc, char** argv )
                 const double order_vel = prev_l2_vel / curr_l2_vel;
                 const double order_pre = prev_l2_pre / curr_l2_pre;
 
-                util::logroot << "Level " << level
-                              << ": order_vel=" << order_vel
-                              << " order_pre=" << order_pre
+                util::logroot << "Level " << level << ": order_vel=" << order_vel << " order_pre=" << order_pre
                               << " (using level_subdomains=0)\n";
 
                 table->add_row(
-                    { { "level", level }, { "level_subdomains", 0 }, { "order_vel", order_vel }, { "order_pre", order_pre } } );
+                    { { "level", level },
+                      { "level_subdomains", 0 },
+                      { "order_vel", order_vel },
+                      { "order_pre", order_pre } } );
             }
 
-            prev_l2_vel = curr_l2_vel;
-            prev_l2_pre = curr_l2_pre;
+            prev_l2_vel     = curr_l2_vel;
+            prev_l2_pre     = curr_l2_pre;
             have_prev_level = true;
         }
 
         table->query_rows_not_none( "dofs_vel" )
             .select_columns(
-                { "level", "level_subdomains", "dofs_pre", "dofs_vel", "l2_error_pre", "l2_error_vel", "h_vel", "h_p" } )
+                { "level",
+                  "level_subdomains",
+                  "dofs_pre",
+                  "dofs_vel",
+                  "l2_error_pre",
+                  "l2_error_vel",
+                  "h_vel",
+                  "h_p" } )
             .print_pretty();
 
         table->query_rows_not_none( "order_vel" )

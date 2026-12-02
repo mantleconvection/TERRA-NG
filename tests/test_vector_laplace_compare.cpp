@@ -26,18 +26,18 @@ using grid::Grid3DDataScalar;
 using grid::Grid3DDataVec;
 using grid::Grid4DDataScalar;
 using grid::Grid4DDataVec;
+using grid::shell::BoundaryConditions;
 using grid::shell::DistributedDomain;
 using grid::shell::DomainInfo;
 using grid::shell::SubdomainInfo;
-using linalg::VectorW1Scalar;
-using linalg::VectorW1Vec;
-using grid::shell::BoundaryConditions;
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
 using grid::shell::BoundaryConditionFlag::NEUMANN;
 using grid::shell::ShellBoundaryFlag::BOUNDARY;
 using grid::shell::ShellBoundaryFlag::CMB;
 using grid::shell::ShellBoundaryFlag::SURFACE;
+using linalg::VectorW1Scalar;
+using linalg::VectorW1Vec;
 
 struct SolutionInterpolator
 {

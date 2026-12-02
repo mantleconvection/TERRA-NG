@@ -180,11 +180,11 @@ struct KInterpolator
     {
         const dense::Vec< double, 3 > coords = grid::shell::coords( local_subdomain_id, x, y, r, grid_, radii_ );
 
-        const double rad                     = coords.norm();
-        const double x0                      = 0.5 * r_max_;
-        const double x1                      = 0.5 * r_min_;
-        data_( local_subdomain_id, x, y, r ) = 
-        0.5 * k_max_*( Kokkos::tanh( alpha_ * ( -x0 - x1 + rad ) / ( x0 - x1 ) ) + 1 ) + k_max_;
+        const double rad = coords.norm();
+        const double x0  = 0.5 * r_max_;
+        const double x1  = 0.5 * r_min_;
+        data_( local_subdomain_id, x, y, r ) =
+            0.5 * k_max_ * ( Kokkos::tanh( alpha_ * ( -x0 - x1 + rad ) / ( x0 - x1 ) ) + 1 ) + k_max_;
     }
 };
 
@@ -255,14 +255,12 @@ T test(
     // agca stuff
     VectorW1Scalar< ScalarType > GCAElements( "GCAElements", domains[min_level], mask_data[min_level] );
 
-    
     if ( gca == 2 )
     {
         linalg::assign( GCAElements, 0 );
         std::cout << "adaptive gca: determining gca elements on level " << max_level << std::endl;
         terra::linalg::solvers::GCAElementsCollector< ScalarType >(
             domains.back(), k.grid_data(), max_level - min_level, GCAElements.grid_data() );
-
     }
 
     DivKGrad A(
@@ -273,7 +271,7 @@ T test(
         k.grid_data(),
         true,
         false );
-      
+
     // A.set_single_quadpoint( true );
     DivKGrad A_neumann(
         domains.back(),
@@ -292,7 +290,7 @@ T test(
         k.grid_data(),
         false,
         true );
-   
+
     //A_neumann_diag.set_single_quadpoint( true );
 
     // setup operators (prolongation, restriction, matrix storage)
@@ -559,12 +557,11 @@ int run_test()
                 cycles["alpha"] = alpha;
                 for ( int pow : pows )
                 {
-                    int k_max = Kokkos::pow( 10, pow );
+                    int  k_max = Kokkos::pow( 10, pow );
                     auto table = std::make_shared< util::Table >();
 
                     for ( int level = minlevel + 1; level <= max_level; level++ )
                     {
-                        
                         Kokkos::Timer timer;
                         timer.reset();
 
@@ -580,16 +577,16 @@ int run_test()
                         table->add_row( { { "tag", "time_total" }, { "level", level }, { "time_total", time_total } } );
 
                         double order = prev_l2_error / l2_error;
-                        
-                        if (level > 1 && order <= 3.6)
-                            Kokkos::abort("Convergence order not reached.");
+
+                        if ( level > 1 && order <= 3.6 )
+                            Kokkos::abort( "Convergence order not reached." );
 
                         cycles[std::string( "k_max=" ) + std::to_string( k_max )] =
                             table->query_rows_equals( "tag", "multigrid" ).rows().size();
-                        cycles["level"] = level;
-                        cycles["order"] = order;
-                        cycles["l2_error"] = l2_error;    
-                        prev_l2_error = l2_error;
+                        cycles["level"]    = level;
+                        cycles["order"]    = order;
+                        cycles["l2_error"] = l2_error;
+                        prev_l2_error      = l2_error;
 
                         if ( gca == 1 )
                         {
