@@ -1,9 +1,7 @@
-
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <concepts>
-
-#include "terra/kokkos/kokkos_wrapper.hpp"
 
 namespace terra::util {
 

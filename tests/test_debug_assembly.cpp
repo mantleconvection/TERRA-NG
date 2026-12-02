@@ -1,5 +1,7 @@
 
 
+#include <Kokkos_Core.hpp>
+
 #include "fe/strong_algebraic_dirichlet_enforcement.hpp"
 #include "fe/wedge/operators/shell/laplace.hpp"
 #include "fe/wedge/operators/shell/prolongation_constant.hpp"
@@ -7,7 +9,6 @@
 #include "linalg/util/debug_sparse_assembly.hpp"
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

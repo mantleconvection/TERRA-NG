@@ -1,4 +1,5 @@
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <map>
 
@@ -19,7 +20,6 @@
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 #include "util/table.hpp"
 

@@ -25,6 +25,7 @@
 //      own interval's endpoints and the three compose -- so the clip after the sweeps is only load-bearing
 //      for a foot point that has drifted out of its cell, which is checked separately.
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -34,7 +35,6 @@
 #include <string>
 
 #include "fe/wedge/sl/point_location.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

@@ -1,11 +1,11 @@
 
 
+#include <Kokkos_Core.hpp>
 #include <array>
 #include <iostream>
 #include <memory>
 #include <mpi.h>
 
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 int main( int argc, char** argv )

@@ -1,17 +1,22 @@
 #pragma once
 
+#include <impl/Kokkos_Profiling.hpp>
+
+#ifdef KOKKOS_ENABLE_OPENMP
+#include <impl/Kokkos_HostThreadTeam.hpp>
+#endif
+
+#include <cstdlib> // for std::getenv (wave-parallel DN path opt-in)
+#include <vector>  // for the interface/interior block partition lists
+
 #include "../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
 #include "communication/shell/communication_plan.hpp"
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
-#include "grid/shell/spherical_shell.hpp"
-#include "impl/Kokkos_Profiling.hpp"
-#ifdef KOKKOS_ENABLE_OPENMP
-#include "impl/Kokkos_HostThreadTeam.hpp"
-#endif
 #include "grid/bit_masks.hpp"
+#include "grid/shell/spherical_shell.hpp"
 #include "kernels/common/grid_operations.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/solvers/gca/local_matrix_storage.hpp"
@@ -19,9 +24,6 @@
 #include "linalg/vector.hpp"
 #include "linalg/vector_w1.hpp"
 #include "util/timer.hpp"
-
-#include <cstdlib>   // for std::getenv (wave-parallel DN path opt-in)
-#include <vector>    // for the interface/interior block partition lists
 
 namespace terra::fe::wedge::operators::shell {
 
@@ -99,8 +101,8 @@ class EpsilonDivDivKerngen
         FastDirichletNeumann,
         FastFreeslip,
 #ifdef __HIP_PLATFORM_AMD__
-        FastDirichletNeumannWave,   // wave-parallel experimental DN path (HIP/AMD layout)
-        FastDirichletNeumannHex,    // hex 1-pt Gauss experimental DN path (HIP only)
+        FastDirichletNeumannWave, // wave-parallel experimental DN path (HIP/AMD layout)
+        FastDirichletNeumannHex,  // hex 1-pt Gauss experimental DN path (HIP only)
 #endif
     };
 
@@ -109,8 +111,8 @@ class EpsilonDivDivKerngen
     LocalMatrixStorage local_matrix_storage_;
 
     // Domain and geometry / coefficients
-    grid::shell::DistributedDomain                           domain_;
-    grid::Grid3DDataVec< CoordScalarT, 3 >                   grid_;  ///< Lateral shell geometry (unit sphere coords)
+    grid::shell::DistributedDomain         domain_;
+    grid::Grid3DDataVec< CoordScalarT, 3 > grid_;            ///< Lateral shell geometry (unit sphere coords)
     grid::Grid3DDataVec< CoordScalarT, 3 > normals_cmb_;     ///< Free-slip normals at the CMB (default: grid_ = r̂)
     grid::Grid3DDataVec< CoordScalarT, 3 > normals_surface_; ///< Free-slip normals at the surface (default: grid_)
     bool custom_freeslip_normals_ = false; ///< false: free-slip uses r̂ (original code path), see set_freeslip_normals()
@@ -291,7 +293,7 @@ class EpsilonDivDivKerngen
             // A/B test: cross-branch peak tile (was 4/8/2 on mt-sweeps default).
             // Sweep-harness overrides via CLI; 0 = keep default.
             lat_tile_ = g_epsdivdiv_lat_tile_override > 0 ? g_epsdivdiv_lat_tile_override : 4;
-            r_tile_   = g_epsdivdiv_r_tile_override   > 0 ? g_epsdivdiv_r_tile_override   : 16;
+            r_tile_   = g_epsdivdiv_r_tile_override > 0 ? g_epsdivdiv_r_tile_override : 16;
             r_passes_ = g_epsdivdiv_r_passes_override > 0 ? g_epsdivdiv_r_passes_override : 2;
         }
         r_tile_block_ = r_tile_ * r_passes_;
@@ -366,7 +368,8 @@ class EpsilonDivDivKerngen
 
             Kokkos::parallel_for(
                 "penalty_fill_mode_" + std::to_string( axis ),
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >( { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
+                Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >(
+                    { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
                 KOKKOS_LAMBDA( int s, int x, int y, int r ) {
                     const auto c = grid::shell::coords( s, x, y, r, grid_local, radii_local );
                     // ê_axis × r: cyclic cross product
@@ -387,7 +390,8 @@ class EpsilonDivDivKerngen
 
             Kokkos::parallel_for(
                 "penalty_fs_enforce_" + std::to_string( axis ),
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >( { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
+                Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >(
+                    { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
                 KOKKOS_LAMBDA( int s, int x, int y, int r ) {
                     if ( !util::has_flag( mask_local( s, x, y, r ), freeslip_boundary_mask ) )
                         return;
@@ -430,7 +434,8 @@ class EpsilonDivDivKerngen
                 auto nj = null_modes_[j];
                 Kokkos::parallel_for(
                     "penalty_gs_subtract",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >( { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
+                    Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >(
+                        { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
                     KOKKOS_LAMBDA( int s, int x, int y, int r ) {
                         for ( int d = 0; d < VecDim; ++d )
                             ni( s, x, y, r, d ) -= dot_ij * nj( s, x, y, r, d );
@@ -446,7 +451,8 @@ class EpsilonDivDivKerngen
             auto ni = null_modes_[i];
             Kokkos::parallel_for(
                 "penalty_gs_normalize",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >( { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
+                Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >(
+                    { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } ),
                 KOKKOS_LAMBDA( int s, int x, int y, int r ) {
                     for ( int d = 0; d < VecDim; ++d )
                         ni( s, x, y, r, d ) *= inv_norm;
@@ -479,7 +485,7 @@ class EpsilonDivDivKerngen
     /// each pressure cell's 8 velocity sub-cells share the value.
     void set_q0_coefficient_field( const grid::Grid4DDataScalar< ScalarType >& k_q0 )
     {
-        k_q0_              = k_q0;
+        k_q0_               = k_q0;
         use_q0_coefficient_ = true;
     }
     void clear_q0_coefficient_field() { use_q0_coefficient_ = false; }
@@ -496,7 +502,7 @@ class EpsilonDivDivKerngen
     /// @brief Override the kernel path. Bypasses the host-side rules in
     /// update_kernel_path_flag_host_only(); will be re-derived if BCs or
     /// stored-matrix mode change.
-    void set_kernel_path( KernelPath p ) { kernel_path_ = p; }
+    void       set_kernel_path( KernelPath p ) { kernel_path_ = p; }
     KernelPath kernel_path() const { return kernel_path_; }
 
     const grid::Grid4DDataScalar< ScalarType >& k_grid_data() { return k_; }
@@ -516,7 +522,6 @@ class EpsilonDivDivKerngen
         custom_freeslip_normals_ = true;
     }
 
-
     bool has_custom_freeslip_normals() const { return custom_freeslip_normals_; }
 
     KOKKOS_INLINE_FUNCTION
@@ -526,7 +531,9 @@ class EpsilonDivDivKerngen
         const int                      y_cell,
         const int                      r_cell,
         grid::shell::ShellBoundaryFlag flag ) const
-    { return util::has_flag( mask_( local_subdomain_id, x_cell, y_cell, r_cell ), flag ); }
+    {
+        return util::has_flag( mask_( local_subdomain_id, x_cell, y_cell, r_cell ), flag );
+    }
 
     void set_stored_matrix_mode(
         linalg::OperatorStoredMatrixMode     operator_stored_matrix_mode,
@@ -545,13 +552,13 @@ class EpsilonDivDivKerngen
         update_kernel_path_flag_host_only();
 
         util::logroot << "[EpsilonDivDiv] (set_stored_matrix_mode) kernel path = "
-                      << ( ( kernel_path_ == KernelPath::Slow )                     ? "slow" :
-                           ( kernel_path_ == KernelPath::FastFreeslip )             ? "fast-freeslip" :
+                      << ( ( kernel_path_ == KernelPath::Slow )         ? "slow" :
+                           ( kernel_path_ == KernelPath::FastFreeslip ) ? "fast-freeslip" :
 #ifdef __HIP_PLATFORM_AMD__
                            ( kernel_path_ == KernelPath::FastDirichletNeumannWave ) ? "fast-dirichlet-neumann-wave" :
                            ( kernel_path_ == KernelPath::FastDirichletNeumannHex )  ? "fast-dirichlet-neumann-hex" :
 #endif
-                                                                                      "fast-dirichlet-neumann" )
+                                                                                     "fast-dirichlet-neumann" )
                       << std::endl;
     }
 
@@ -656,17 +663,16 @@ class EpsilonDivDivKerngen
             // Wave-parallel DN path: each wave (60 of 64 lanes active) processes
             // 10 radial cells via team_size=10 threads × vector_length=6 vector
             // lanes (one lane per active wedge node).
-            const int r_stacks = ( hex_rad_ + kWaveCellsPerWave - 1 ) / kWaveCellsPerWave;
-            const int wave_blocks =
-                local_subdomains_ * ( hex_lat_ ) * ( hex_lat_ ) * r_stacks;
-            using LB = Kokkos::LaunchBounds< 64, 1 >;
-            Kokkos::TeamPolicy< LB > wv_policy(
-                wave_blocks, /*team_size=*/10, /*vector_length=*/6 );
+            const int r_stacks    = ( hex_rad_ + kWaveCellsPerWave - 1 ) / kWaveCellsPerWave;
+            const int wave_blocks = local_subdomains_ * ( hex_lat_ ) * (hex_lat_) *r_stacks;
+            using LB              = Kokkos::LaunchBounds< 64, 1 >;
+            Kokkos::TeamPolicy< LB > wv_policy( wave_blocks, /*team_size=*/10, /*vector_length=*/6 );
             wv_policy.set_scratch_size( 0, Kokkos::PerTeam( team_shmem_size_dn_wave() ) );
             if ( diagonal_ )
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_dn_wave_diag", wv_policy,
+                    "epsilon_divdiv_apply_kernel_fast_dn_wave_diag",
+                    wv_policy,
                     KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_dirichlet_neumann_wave< true >( team );
                     } );
@@ -674,7 +680,8 @@ class EpsilonDivDivKerngen
             else
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_dn_wave_matvec", wv_policy,
+                    "epsilon_divdiv_apply_kernel_fast_dn_wave_matvec",
+                    wv_policy,
                     KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_dirichlet_neumann_wave< false >( team );
                     } );
@@ -685,25 +692,23 @@ class EpsilonDivDivKerngen
             // Hex 1-pt Gauss DN path: each wave (64 lanes) processes 16 radial cells
             // (2 blocks × 8 cells, 8 lanes per hex). league_size: one team per
             // (subdomain, x_cell, y_cell, r_stack).
-            const int r_stacks = ( hex_rad_ + kHexCellsPerWave - 1 ) / kHexCellsPerWave;
-            const int hex_blocks =
-                local_subdomains_ * ( hex_lat_ ) * ( hex_lat_ ) * r_stacks;
-            using LB = Kokkos::LaunchBounds< 64, 1 >;
-            Kokkos::TeamPolicy< LB > hx_policy(
-                hex_blocks, /*team_size=*/1, /*vector_length=*/64 );
+            const int r_stacks   = ( hex_rad_ + kHexCellsPerWave - 1 ) / kHexCellsPerWave;
+            const int hex_blocks = local_subdomains_ * ( hex_lat_ ) * (hex_lat_) *r_stacks;
+            using LB             = Kokkos::LaunchBounds< 64, 1 >;
+            Kokkos::TeamPolicy< LB > hx_policy( hex_blocks, /*team_size=*/1, /*vector_length=*/64 );
             hx_policy.set_scratch_size( 0, Kokkos::PerTeam( team_shmem_size_dn_hex() ) );
             if ( diagonal_ )
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_dn_hex_diag", hx_policy,
-                    KOKKOS_CLASS_LAMBDA( const Team& team ) {
+                    "epsilon_divdiv_apply_kernel_fast_dn_hex_diag", hx_policy, KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_dirichlet_neumann_hex< true >( team );
                     } );
             }
             else
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_dn_hex_matvec", hx_policy,
+                    "epsilon_divdiv_apply_kernel_fast_dn_hex_matvec",
+                    hx_policy,
                     KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_dirichlet_neumann_hex< false >( team );
                     } );
@@ -759,11 +764,11 @@ class EpsilonDivDivKerngen
 
         ScalarType alpha0 = 0, alpha1 = 0, alpha2 = 0;
         {
-            auto       src_local = src_;
-            auto       nm0       = null_modes_[0];
-            auto       nm1       = null_modes_[1];
-            auto       nm2       = null_modes_[2];
-            auto       mask      = ownership_mask_;
+            auto       src_local      = src_;
+            auto       nm0            = null_modes_[0];
+            auto       nm1            = null_modes_[1];
+            auto       nm2            = null_modes_[2];
+            auto       mask           = ownership_mask_;
             const auto mask_val_owned = grid::NodeOwnershipFlag::OWNED;
             Kokkos::parallel_reduce(
                 "epsilon_divdiv_penalty_dots",
@@ -923,8 +928,8 @@ class EpsilonDivDivKerngen
     // their own subdirectory and gated on __HIP_PLATFORM_AMD__ so the CUDA
     // backend does not try to compile them.
 #ifdef __HIP_PLATFORM_AMD__
-#include "hip/epsilon_divdiv_kerngen_wave.hpp"
 #include "hip/epsilon_divdiv_hex.hpp"
+#include "hip/epsilon_divdiv_kerngen_wave.hpp"
 #endif
 
   private:
@@ -1037,7 +1042,6 @@ class EpsilonDivDivKerngen
         operator_fast_dirichlet_neumann_path< Diagonal >(
             team, local_subdomain_id, x0, y0, r0, tx, ty, tr, x_cell, y_cell, /*w_filter=*/-1 );
     }
-
 
     /**
      * @brief Team entry for fast free-slip matrix-free path.
@@ -1476,7 +1480,7 @@ class EpsilonDivDivKerngen
 #pragma unroll
                     for ( int node = 0; node < 6; ++node )
                     {
-                        const int nid = node_id( tx + WEDGE_NODE_OFF[w][node][0], ty + WEDGE_NODE_OFF[w][node][1] );
+                        const int    nid = node_id( tx + WEDGE_NODE_OFF[w][node][0], ty + WEDGE_NODE_OFF[w][node][1] );
                         const double k_corner = k_sh( nid, lvl0 + WEDGE_NODE_OFF[w][node][2] );
                         k_sum += k_corner;
                         inv_k_sum += 1.0 / k_corner;
@@ -1723,8 +1727,8 @@ class EpsilonDivDivKerngen
 
         using ScratchCoords =
             Kokkos::View< double**, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
-        using ScratchSrc = Kokkos::
-            View< CompT***, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
+        using ScratchSrc =
+            Kokkos::View< CompT***, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
         using ScratchK =
             Kokkos::View< CompT**, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
 
@@ -2081,12 +2085,9 @@ class EpsilonDivDivKerngen
                         const CompT  g2 = static_cast< CompT >( i20 * gx + i21 * gy + i22 * gz );
 
                         const int uid = WEDGE_TO_UNIQUE[w][n];
-                        dst8[0][uid] +=
-                            kwJc * ( TWO_C * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) + NTT_C * g0 * div_u );
-                        dst8[1][uid] +=
-                            kwJc * ( TWO_C * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) + NTT_C * g1 * div_u );
-                        dst8[2][uid] +=
-                            kwJc * ( TWO_C * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) + NTT_C * g2 * div_u );
+                        dst8[0][uid] += kwJc * ( TWO_C * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) + NTT_C * g0 * div_u );
+                        dst8[1][uid] += kwJc * ( TWO_C * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) + NTT_C * g1 * div_u );
+                        dst8[2][uid] += kwJc * ( TWO_C * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) + NTT_C * g2 * div_u );
 
                         // Accumulate Ann for freeslip CMB nodes (n < 3) and surface nodes (n >= 3).
                         if ( cmb_freeslip && n < 3 )
@@ -2153,13 +2154,13 @@ class EpsilonDivDivKerngen
                         static constexpr int FS_CORNER_MAP[2][3] = { { 0, 1, 2 }, { 3, 2, 1 } };
 
                         auto apply_rotated_diag = [&]( const int ni, const int node_idx, const int src_lvl ) {
-                            const int    corner = FS_CORNER_MAP[w][ni];
-                            const int    cn     = corner_node[corner];
+                            const int    corner  = FS_CORNER_MAP[w][ni];
+                            const int    cn      = corner_node[corner];
                             const auto&  normals = ( node_idx >= 3 ) ? normals_surf_sh : normals_cmb_sh;
-                            const double nxu    = normals( cn, 0 );
-                            const double nyu    = normals( cn, 1 );
-                            const double nzu    = normals( cn, 2 );
-                            const int    u      = WEDGE_TO_UNIQUE[w][node_idx];
+                            const double nxu     = normals( cn, 0 );
+                            const double nyu     = normals( cn, 1 );
+                            const double nzu     = normals( cn, 2 );
+                            const int    u       = WEDGE_TO_UNIQUE[w][node_idx];
 
                             const double gx = dN_ref[node_idx][0];
                             const double gy = dN_ref[node_idx][1];
@@ -2387,19 +2388,22 @@ class EpsilonDivDivKerngen
             if ( eta_homogenization_mean_ == 2 )
             {
                 ScalarType s = 0;
-                for ( int k = 0; k < num_nodes_per_wedge; k++ ) s += k_local_hex[wedge]( k );
+                for ( int k = 0; k < num_nodes_per_wedge; k++ )
+                    s += k_local_hex[wedge]( k );
                 k_eval = s * inv_N;
             }
             else if ( eta_homogenization_mean_ == 3 )
             {
                 ScalarType log_sum = 0;
-                for ( int k = 0; k < num_nodes_per_wedge; k++ ) log_sum += Kokkos::log( k_local_hex[wedge]( k ) );
+                for ( int k = 0; k < num_nodes_per_wedge; k++ )
+                    log_sum += Kokkos::log( k_local_hex[wedge]( k ) );
                 k_eval = Kokkos::exp( log_sum * inv_N );
             }
             else
             {
                 ScalarType inv_sum = 0;
-                for ( int k = 0; k < num_nodes_per_wedge; k++ ) inv_sum += ScalarType( 1 ) / k_local_hex[wedge]( k );
+                for ( int k = 0; k < num_nodes_per_wedge; k++ )
+                    inv_sum += ScalarType( 1 ) / k_local_hex[wedge]( k );
                 k_eval = ScalarType( num_nodes_per_wedge ) / inv_sum;
             }
         }

@@ -1,9 +1,10 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+
 #include "linalg/vector_w1.hpp"
 #include "terra/dense/mat.hpp"
 #include "terra/dense/vec.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/bit_masking.hpp"
 
 namespace terra::linalg::trafo {

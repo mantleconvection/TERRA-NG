@@ -17,11 +17,9 @@
 
 #pragma once
 
-// #include "core/math/Constants.h"
+#include <Kokkos_Core.hpp>
 
-// #include "terraneo/helpers/typeAliases.hpp"
 #include "terra/dense/vec.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/plates/types.hpp"
 
 using vec3D = terra::dense::Vec< double, 3 >;

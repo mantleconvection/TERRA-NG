@@ -1,9 +1,10 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+
 #include "fe/wedge/sl/ghost_exchange.hpp"
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 
 /// @file
 ///
@@ -24,17 +25,15 @@
 /// interpolated at a wrong *place* without the mask -- but the wedge they span is degenerate, and rejecting it
 /// explicitly is what lets the transport fall back in a controlled way instead of letting the walk wander.
 
-namespace terra::fe::wedge::sl
-{
+namespace terra::fe::wedge::sl {
 
 /// @brief Unit-sphere node directions on the ghosted lateral index space.
 ///
 /// The value is independent of the radial index and is replicated along it, so that the lateral ghost exchange
 /// (which transports whole radial columns) fills every radial layer including the radial ghosts.
 template < std::floating_point T >
-grid::Grid4DDataVec< T, 3 > ghosted_unit_sphere_coords(
-    const grid::shell::DistributedDomain& domain,
-    const GhostExchange&                  exchange )
+grid::Grid4DDataVec< T, 3 >
+    ghosted_unit_sphere_coords( const grid::shell::DistributedDomain& domain, const GhostExchange& exchange )
 {
     const auto owned = grid::shell::subdomain_unit_sphere_single_shell_coords< T >( domain );
 
@@ -67,9 +66,8 @@ grid::Grid4DDataVec< T, 3 > ghosted_unit_sphere_coords(
 /// monotone (the radial search assumes it). They are never interpolated at: departure points outside the shell
 /// are clamped onto the physical boundary radii, which are returned separately by \ref shell_radius_bounds.
 template < std::floating_point T >
-grid::Grid2DDataScalar< T > ghosted_shell_radii(
-    const grid::shell::DistributedDomain& domain,
-    const GhostExchange&                  exchange )
+grid::Grid2DDataScalar< T >
+    ghosted_shell_radii( const grid::shell::DistributedDomain& domain, const GhostExchange& exchange )
 {
     const int  num_nodes_rad   = exchange.num_nodes_radial();
     const int  num_nodes_rad_g = exchange.num_nodes_radial_ghosted();
@@ -97,7 +95,7 @@ grid::Grid2DDataScalar< T > ghosted_shell_radii(
             else if ( global_idx < 0 )
             {
                 // Extrapolate below the CMB.
-                const T dr = static_cast< T >( radii[1] - radii[0] );
+                const T dr               = static_cast< T >( radii[1] - radii[0] );
                 host( subdomain_idx, j ) = static_cast< T >( radii[0] ) + global_idx * dr;
             }
             else
@@ -124,11 +122,10 @@ grid::Grid2DDataScalar< T > ghosted_shell_radii(
 /// triangle is inverted). Both were observed -- collapsed with one subdomain per diamond, inverted with four --
 /// and both are caught by requiring a positive ratio, which needs no tolerance on mesh stretching.
 template < std::floating_point T >
-Kokkos::View< uint8_t*** > ghosted_lateral_validity(
-    const GhostExchange&               exchange,
-    const grid::Grid4DDataVec< T, 3 >& coords_g )
+Kokkos::View< uint8_t*** >
+    ghosted_lateral_validity( const GhostExchange& exchange, const grid::Grid4DDataVec< T, 3 >& coords_g )
 {
-    const int num_sub = exchange.num_subdomains();
+    const int num_sub     = exchange.num_subdomains();
     const int n_lat_g     = exchange.num_nodes_lateral_ghosted();
     const int ghost_width = exchange.ghost_width();
 
@@ -154,14 +151,12 @@ Kokkos::View< uint8_t*** > ghosted_lateral_validity(
                 return v;
             };
 
-            auto det3 = [&]( const dense::Vec< T, 3 >& a,
-                             const dense::Vec< T, 3 >& b,
-                             const dense::Vec< T, 3 >& c ) {
+            auto det3 = [&]( const dense::Vec< T, 3 >& a, const dense::Vec< T, 3 >& b, const dense::Vec< T, 3 >& c ) {
                 return dense::Mat< T, 3, 3 >::from_col_vecs( a, b, c ).det();
             };
 
             // Reference wedges of each winding, from a hex cell well inside the owned block.
-            const int m = n_lat_g / 2;
+            const int m     = n_lat_g / 2;
             const T   ref_0 = det3( dir( m, m ), dir( m + 1, m ), dir( m, m + 1 ) );
             const T   ref_1 = det3( dir( m + 1, m + 1 ), dir( m, m + 1 ), dir( m + 1, m ) );
 

@@ -16,6 +16,7 @@
 //      and the Q1-interpolated linear field is compared against its exact value. This is the property the
 //      transport actually relies on.
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -27,7 +28,6 @@
 #include "fe/wedge/sl/ghosted_geometry.hpp"
 #include "fe/wedge/sl/point_location.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

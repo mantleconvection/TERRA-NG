@@ -1,6 +1,7 @@
 #pragma once
 
-#include "../kokkos/kokkos_wrapper.hpp"
+#include <Kokkos_Core.hpp>
+
 #include "./vec.hpp"
 
 namespace terra::dense {

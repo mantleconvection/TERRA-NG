@@ -1,9 +1,9 @@
 
 
+#include <Kokkos_Core.hpp>
 #include <iostream>
 #include <mpi.h>
 
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 int main( int argc, char** argv )

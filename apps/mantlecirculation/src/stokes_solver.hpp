@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -27,7 +28,6 @@
 #include "hbm_probe.hpp"
 #include "interpolators.hpp"
 #include "kernels/common/grid_operations.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/diagonally_scaled_operator.hpp"
 #include "linalg/solvers/block_preconditioner_2x2.hpp"
 #include "linalg/solvers/chebyshev.hpp"

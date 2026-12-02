@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -18,7 +19,6 @@
 #include "grid/shell/spherical_shell.hpp"
 #include "hbm_probe.hpp"
 #include "kernels/common/grid_operations.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/solvers/diagonal_solver.hpp"
 #include "linalg/solvers/fgmres.hpp"
 #include "linalg/solvers/fgmres_lowmem.hpp"
@@ -1214,16 +1214,35 @@ class MMOCSolver : public EnergySolver< ScalarType >
 
         // Diffusion-only operators: zero velocity, SUPG off.
         A_ = std::make_unique< AD >(
-            *domain_, coords_shell_, coords_radii_, boundary_mask_, u_zero_, diffusion_coeff_, ScalarType( 0 ),
+            *domain_,
+            coords_shell_,
+            coords_radii_,
+            boundary_mask_,
+            u_zero_,
+            diffusion_coeff_,
+            ScalarType( 0 ),
             /*treat_boundary=*/true );
         A_->set_supg_enabled( false );
         A_neumann_ = std::make_unique< AD >(
-            *domain_, coords_shell_, coords_radii_, boundary_mask_, u_zero_, diffusion_coeff_, ScalarType( 0 ),
+            *domain_,
+            coords_shell_,
+            coords_radii_,
+            boundary_mask_,
+            u_zero_,
+            diffusion_coeff_,
+            ScalarType( 0 ),
             /*treat_boundary=*/false );
         A_neumann_->set_supg_enabled( false );
         A_neumann_diag_ = std::make_unique< AD >(
-            *domain_, coords_shell_, coords_radii_, boundary_mask_, u_zero_, diffusion_coeff_, ScalarType( 0 ),
-            /*treat_boundary=*/false, /*diagonal=*/true );
+            *domain_,
+            coords_shell_,
+            coords_radii_,
+            boundary_mask_,
+            u_zero_,
+            diffusion_coeff_,
+            ScalarType( 0 ),
+            /*treat_boundary=*/false,
+            /*diagonal=*/true );
         A_neumann_diag_->set_supg_enabled( false );
         M_ = std::make_unique< TempMass >( *domain_, coords_shell_, coords_radii_, false );
 
@@ -1291,8 +1310,8 @@ class MMOCSolver : public EnergySolver< ScalarType >
     void step( ScalarType dt, bool print_convergence ) override
     {
         util::Timer timer_energy( "energy" );
-        const int substeps = Transport::substeps_for_accuracy(
-            static_cast< ScalarType >( prm_.time_stepping_parameters.cfl_number ) );
+        const int   substeps =
+            Transport::substeps_for_accuracy( static_cast< ScalarType >( prm_.time_stepping_parameters.cfl_number ) );
         transport_.step( T_, velocity_, u_prev_, dt, substeps );
         diffuse( dt, print_convergence );
 
@@ -1301,11 +1320,12 @@ class MMOCSolver : public EnergySolver< ScalarType >
             // Two causes, distinguishable by whether the count grows with dt: a Courant number above
             // max_courant(), or the fixed set of degenerate corner regions (pentagonal points of the
             // icosahedral grid and subdomain corners), whose count is independent of dt.
-            util::logroot << "    NOTE: " << transport_.last_escapes()
-                          << " departure points could not be located and were interpolated at the nearest point of the last located cell. If this "
-                             "count grows with dt, lower the CFL number below "
-                          << transport_.max_courant()
-                          << "; if it is constant, it is the fixed set of degenerate corner regions." << std::endl;
+            util::logroot
+                << "    NOTE: " << transport_.last_escapes()
+                << " departure points could not be located and were interpolated at the nearest point of the last located cell. If this "
+                   "count grows with dt, lower the CFL number below "
+                << transport_.max_courant() << "; if it is constant, it is the fixed set of degenerate corner regions."
+                << std::endl;
         }
     }
 
@@ -1329,9 +1349,8 @@ class MMOCSolver : public EnergySolver< ScalarType >
     }
 
     /// Component-wise copy: the vector grid data is stored as separate views per component (SoA).
-    static void copy_velocity(
-        const linalg::VectorW1Vec< ScalarType, 3 >& src,
-        linalg::VectorW1Vec< ScalarType, 3 >&       dst )
+    static void
+        copy_velocity( const linalg::VectorW1Vec< ScalarType, 3 >& src, linalg::VectorW1Vec< ScalarType, 3 >& dst )
     {
         for ( int d = 0; d < 3; ++d )
             Kokkos::deep_copy( dst.grid_data().comp_[d], src.grid_data().comp_[d] );

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <impl/Kokkos_Profiling.hpp>
+
 #include "../../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
 #include "communication/shell/communication_plan.hpp"
@@ -7,7 +9,6 @@
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "impl/Kokkos_Profiling.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/solvers/gca/local_matrix_storage.hpp"
 #include "linalg/trafo/local_basis_trafo_normal_tangential.hpp"
@@ -54,22 +55,21 @@ class EpsilonDivDivKerngenV07SplitPaths
     using DstVectorType                 = linalg::VectorW1Vec< ScalarT, VecDim >;
     using ScalarType                    = ScalarT;
     static constexpr int LocalMatrixDim = 18;
-    using Grid4DDataLocalMatrices =
-        terra::grid::Grid4DDataMatrices< ScalarType, LocalMatrixDim, LocalMatrixDim, 2 >;
-    using LocalMatrixStorage = linalg::solvers::LocalMatrixStorage< ScalarType, LocalMatrixDim >;
-    using Team              = Kokkos::TeamPolicy<>::member_type;
+    using Grid4DDataLocalMatrices = terra::grid::Grid4DDataMatrices< ScalarType, LocalMatrixDim, LocalMatrixDim, 2 >;
+    using LocalMatrixStorage      = linalg::solvers::LocalMatrixStorage< ScalarType, LocalMatrixDim >;
+    using Team                    = Kokkos::TeamPolicy<>::member_type;
 
   private:
     // Optional storage for element-local matrices (used by GCA/coarsening or explicit local mat path)
     LocalMatrixStorage local_matrix_storage_;
 
     // Domain and geometry / coefficient data
-    grid::shell::DistributedDomain domain_;
-    grid::Grid3DDataVec< ScalarT, 3 >                        grid_;   // lateral shell geometry (unit sphere coords)
-    grid::Grid2DDataScalar< ScalarT >                        radii_;  // radial coordinates per local subdomain
-    grid::Grid4DDataScalar< ScalarType >                     k_;      // scalar coefficient field
-    grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag > mask_;   // boundary flags per cell/node
-    BoundaryConditions                                       bcs_;     // CMB/SURFACE BC types
+    grid::shell::DistributedDomain                           domain_;
+    grid::Grid3DDataVec< ScalarT, 3 >                        grid_;  // lateral shell geometry (unit sphere coords)
+    grid::Grid2DDataScalar< ScalarT >                        radii_; // radial coordinates per local subdomain
+    grid::Grid4DDataScalar< ScalarType >                     k_;     // scalar coefficient field
+    grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag > mask_;  // boundary flags per cell/node
+    BoundaryConditions                                       bcs_;   // CMB/SURFACE BC types
 
     bool diagonal_; // if true, apply only diagonal of local operator (or diagonalized fast approx)
 
@@ -77,7 +77,7 @@ class EpsilonDivDivKerngenV07SplitPaths
     linalg::OperatorCommunicationMode operator_communication_mode_;
     linalg::OperatorStoredMatrixMode  operator_stored_matrix_mode_;
 
-    communication::shell::SubdomainNeighborhoodSendRecvBuffer< ScalarT, VecDim > recv_buffers_;
+    communication::shell::SubdomainNeighborhoodSendRecvBuffer< ScalarT, VecDim >                    recv_buffers_;
     terra::communication::shell::ShellBoundaryCommPlan< grid::Grid4DDataVec< ScalarType, VecDim > > comm_plan_;
 
     // Views captured by device kernels during apply_impl
@@ -85,7 +85,7 @@ class EpsilonDivDivKerngenV07SplitPaths
     grid::Grid4DDataVec< ScalarType, VecDim > src_;
 
     // Quadrature data (Felippa 1x1 on wedge)
-    const int num_quad_points = quadrature::quad_felippa_1x1_num_quad_points;
+    const int                num_quad_points = quadrature::quad_felippa_1x1_num_quad_points;
     dense::Vec< ScalarT, 3 > quad_points[quadrature::quad_felippa_1x1_num_quad_points];
     ScalarT                  quad_weights[quadrature::quad_felippa_1x1_num_quad_points];
 
@@ -325,18 +325,14 @@ class EpsilonDivDivKerngenV07SplitPaths
         if ( use_slow_path_ )
         {
             Kokkos::parallel_for(
-                "matvec_slow",
-                policy,
-                KOKKOS_CLASS_LAMBDA( const Team& team ) {
+                "matvec_slow", policy, KOKKOS_CLASS_LAMBDA( const Team& team ) {
                     this->operator_slow_kernel( team );
                 } );
         }
         else
         {
             Kokkos::parallel_for(
-                "matvec_fast",
-                policy,
-                KOKKOS_CLASS_LAMBDA( const Team& team ) {
+                "matvec_fast", policy, KOKKOS_CLASS_LAMBDA( const Team& team ) {
                     this->operator_fast_kernel( team );
                 } );
         }
@@ -414,12 +410,11 @@ class EpsilonDivDivKerngenV07SplitPaths
         const int n    = lat_tile_ + 1;
         const int nxy  = n * n;
 
-        const size_t nscalars =
-            size_t( nxy ) * 3 +               // coords_sh
-            size_t( nxy ) * 3 * nlev +        // src_sh
-            size_t( nxy ) * nlev +            // k_sh
-            size_t( nlev ) +                  // r_sh
-            1;                                
+        const size_t nscalars = size_t( nxy ) * 3 +        // coords_sh
+                                size_t( nxy ) * 3 * nlev + // src_sh
+                                size_t( nxy ) * nlev +     // k_sh
+                                size_t( nlev ) +           // r_sh
+                                1;
 
         return sizeof( ScalarType ) * nscalars;
     }
@@ -548,13 +543,13 @@ class EpsilonDivDivKerngenV07SplitPaths
         const bool  at_surface ) const
     {
         // Unused in slow path body (kept in signature for symmetry with fast path)
-        (void)team;
-        (void)x0;
-        (void)y0;
-        (void)r0;
-        (void)tx;
-        (void)ty;
-        (void)tr;
+        (void) team;
+        (void) x0;
+        (void) y0;
+        (void) r0;
+        (void) tx;
+        (void) ty;
+        (void) tr;
 
         if ( x_cell >= hex_lat_ || y_cell >= hex_lat_ || r_cell >= hex_rad_ )
             return;
@@ -632,9 +627,8 @@ class EpsilonDivDivKerngenV07SplitPaths
                                      ( at_surface && ( ( dimi == dimj && i != j && ( i >= 3 || j >= 3 ) ) ||
                                                        ( dimi != dimj && ( i >= 3 || j >= 3 ) ) ) ) )
                                 {
-                                    boundary_mask(
-                                        i + dimi * num_nodes_per_wedge,
-                                        j + dimj * num_nodes_per_wedge ) = 0.0;
+                                    boundary_mask( i + dimi * num_nodes_per_wedge, j + dimj * num_nodes_per_wedge ) =
+                                        0.0;
                                 }
                             }
                         }
@@ -646,7 +640,7 @@ class EpsilonDivDivKerngenV07SplitPaths
                 // FREESLIP treatment:
                 // rotate boundary dofs (per node) to [normal, tangential1, tangential2],
                 // constrain the normal component, then rotate back.
-                freeslip_reorder = true;
+                freeslip_reorder                                                                     = true;
                 dense::Mat< ScalarT, LocalMatrixDim, LocalMatrixDim > A_tmp[num_wedges_per_hex_cell] = { 0 };
 
                 // Reorder A into node-wise layout because FREESLIP rotation is node-local 3x3 blocks.
@@ -677,7 +671,10 @@ class EpsilonDivDivKerngenV07SplitPaths
                 for ( int wedge = 0; wedge < 2; ++wedge )
                 {
                     // Start as identity
-                    for ( int i = 0; i < LocalMatrixDim; ++i ) { R[wedge]( i, i ) = 1.0; }
+                    for ( int i = 0; i < LocalMatrixDim; ++i )
+                    {
+                        R[wedge]( i, i ) = 1.0;
+                    }
 
                     // Build 3x3 rotation blocks for the boundary nodes
                     for ( int boundary_node_idx = 0; boundary_node_idx < 3; boundary_node_idx++ )
@@ -708,7 +705,10 @@ class EpsilonDivDivKerngenV07SplitPaths
                     A[wedge] = R[wedge] * A_tmp[wedge] * R[wedge].transposed();
 
                     auto src_tmp = R[wedge] * src[wedge];
-                    for ( int i = 0; i < 18; ++i ) { src[wedge]( i ) = src_tmp( i ); }
+                    for ( int i = 0; i < 18; ++i )
+                    {
+                        src[wedge]( i ) = src_tmp( i );
+                    }
 
                     // Constrain only the normal component at boundary nodes (node-wise layout => index = node*3 + 0)
                     const int node_start = at_surface ? 3 : 0;
@@ -819,13 +819,13 @@ class EpsilonDivDivKerngenV07SplitPaths
 
         // Team scratch memory layout:
         // [coords_sh | src_sh | k_sh | r_sh]
-        double* shmem = reinterpret_cast< double* >(
-            team.team_shmem().get_shmem( team_shmem_size( team.team_size() ) ) );
+        double* shmem =
+            reinterpret_cast< double* >( team.team_shmem().get_shmem( team_shmem_size( team.team_size() ) ) );
 
         using ScratchCoords =
             Kokkos::View< double**, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
-        using ScratchSrc =
-            Kokkos::View< double***, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
+        using ScratchSrc = Kokkos::
+            View< double***, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
         using ScratchK =
             Kokkos::View< double**, Kokkos::LayoutRight, typename Team::scratch_memory_space, Kokkos::MemoryUnmanaged >;
 
@@ -909,7 +909,7 @@ class EpsilonDivDivKerngenV07SplitPaths
 
         // In the fast path we only treat DIRICHLET specially.
         // FREESLIP is excluded by host-side dispatch.
-        const bool at_boundary = at_cmb || at_surface;
+        const bool at_boundary              = at_cmb || at_surface;
         bool       treat_boundary_dirichlet = false;
         if ( at_boundary )
         {
@@ -1107,13 +1107,9 @@ class EpsilonDivDivKerngenV07SplitPaths
 
                         const int u = WEDGE_TO_UNIQUE[w][node_idx];
 
-                        dst8[dimi][u] += kwJ * ( NEG_TWO_THIRDS * div_u * gdd +
-                                                 4.0 * sym01 * gu10 +
-                                                 4.0 * sym02 * gu20 +
-                                                 4.0 * sym12 * gu21 +
-                                                 2.0 * E00 * gu00 +
-                                                 2.0 * E11 * gu11 +
-                                                 2.0 * E22 * gu22 );
+                        dst8[dimi][u] +=
+                            kwJ * ( NEG_TWO_THIRDS * div_u * gdd + 4.0 * sym01 * gu10 + 4.0 * sym02 * gu20 +
+                                    4.0 * sym12 * gu21 + 2.0 * E00 * gu00 + 2.0 * E11 * gu11 + 2.0 * E22 * gu22 );
                     }
                 }
             }
@@ -1147,10 +1143,9 @@ class EpsilonDivDivKerngenV07SplitPaths
                         const double s = src_sh( nid, dim_diagBC, lvl );
                         const int    u = WEDGE_TO_UNIQUE[w][node_idx];
 
-                        dst8[dim_diagBC][u] +=
-                            kwJ * ( 4.0 * s * ( sym01 * sym01 + sym02 * sym02 + sym12 * sym12 ) +
-                                    2.0 * s * ( E00 * E00 + E11 * E11 + E22 * E22 ) +
-                                    NEG_TWO_THIRDS * ( gdd * gdd ) * s );
+                        dst8[dim_diagBC][u] += kwJ * ( 4.0 * s * ( sym01 * sym01 + sym02 * sym02 + sym12 * sym12 ) +
+                                                       2.0 * s * ( E00 * E00 + E11 * E11 + E22 * E22 ) +
+                                                       NEG_TWO_THIRDS * ( gdd * gdd ) * s );
                     }
                 }
             }
@@ -1163,10 +1158,14 @@ class EpsilonDivDivKerngenV07SplitPaths
             Kokkos::atomic_add( &dst_( local_subdomain_id, x_cell + 1, y_cell, r_cell, dim_add ), dst8[dim_add][1] );
             Kokkos::atomic_add( &dst_( local_subdomain_id, x_cell, y_cell + 1, r_cell, dim_add ), dst8[dim_add][2] );
             Kokkos::atomic_add( &dst_( local_subdomain_id, x_cell, y_cell, r_cell + 1, dim_add ), dst8[dim_add][3] );
-            Kokkos::atomic_add( &dst_( local_subdomain_id, x_cell + 1, y_cell, r_cell + 1, dim_add ), dst8[dim_add][4] );
-            Kokkos::atomic_add( &dst_( local_subdomain_id, x_cell, y_cell + 1, r_cell + 1, dim_add ), dst8[dim_add][5] );
-            Kokkos::atomic_add( &dst_( local_subdomain_id, x_cell + 1, y_cell + 1, r_cell, dim_add ), dst8[dim_add][6] );
-            Kokkos::atomic_add( &dst_( local_subdomain_id, x_cell + 1, y_cell + 1, r_cell + 1, dim_add ), dst8[dim_add][7] );
+            Kokkos::atomic_add(
+                &dst_( local_subdomain_id, x_cell + 1, y_cell, r_cell + 1, dim_add ), dst8[dim_add][4] );
+            Kokkos::atomic_add(
+                &dst_( local_subdomain_id, x_cell, y_cell + 1, r_cell + 1, dim_add ), dst8[dim_add][5] );
+            Kokkos::atomic_add(
+                &dst_( local_subdomain_id, x_cell + 1, y_cell + 1, r_cell, dim_add ), dst8[dim_add][6] );
+            Kokkos::atomic_add(
+                &dst_( local_subdomain_id, x_cell + 1, y_cell + 1, r_cell + 1, dim_add ), dst8[dim_add][7] );
         }
     }
 
@@ -1180,8 +1179,14 @@ class EpsilonDivDivKerngenV07SplitPaths
     KOKKOS_INLINE_FUNCTION
     void operator()( const Team& team ) const
     {
-        if ( use_slow_path_ ) { operator_slow_kernel( team ); }
-        else                  { operator_fast_kernel( team ); }
+        if ( use_slow_path_ )
+        {
+            operator_slow_kernel( team );
+        }
+        else
+        {
+            operator_fast_kernel( team );
+        }
     }
 
     // -------------------------------------------------------------------------

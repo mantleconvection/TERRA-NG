@@ -1,3 +1,4 @@
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -21,7 +22,6 @@
 #include "grid/shell/spherical_shell.hpp"
 #include "io/xdmf.hpp"
 #include "kernels/common/grid_operations.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/diagonally_scaled_operator.hpp"
 #include "linalg/solvers/block_preconditioner_2x2.hpp"
 #include "linalg/solvers/chebyshev.hpp"

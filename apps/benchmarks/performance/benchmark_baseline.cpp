@@ -1,10 +1,10 @@
 
+#include <Kokkos_Core.hpp>
 #include <kernels/common/grid_operations.hpp>
 
 #include "terra/dense/mat.hpp"
 #include "terra/dense/vec.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/info.hpp"
 #include "util/table.hpp"
 

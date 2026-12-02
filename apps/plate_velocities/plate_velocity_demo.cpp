@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <csignal>
 #include <sstream>
@@ -26,7 +27,6 @@
 #include "mpi/mpi.hpp"
 #include "src/parameters.hpp"
 #include "terra/io/xdmf.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/plates/plate_velocity_calculator.hpp"
 #include "terra/plates/plate_velocity_provider.hpp"
 #include "terra/plates/types.hpp"

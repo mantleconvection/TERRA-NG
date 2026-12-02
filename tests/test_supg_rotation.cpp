@@ -1,4 +1,3 @@
-
 // Test: solid-body rotation of a cone using the SUPG advection-diffusion operator.
 //
 // Mirrors test_finite_volume_rotation.cpp exactly in problem setup so the XDMF
@@ -16,6 +15,7 @@
 // condition, and min/max of T across the simulation (undershoot/overshoot
 // diagnostics for SUPG vs. FCT comparison).
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -33,7 +33,6 @@
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/xdmf.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 #include "util/table.hpp"
 

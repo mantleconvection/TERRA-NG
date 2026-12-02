@@ -1,13 +1,12 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+#include <Kokkos_Macros.hpp>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "Kokkos_Macros.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 
 namespace terra::io {
 
@@ -324,9 +323,8 @@ std::vector< ScalarLookupTable2D< ScalarType > > read_lookup_tables_2d(
 {
     if ( layout.stride_x != 1 && layout.stride_y != 1 )
     {
-        throw std::runtime_error(
-            "terra::io::read_lookup_tables_2d: exactly one of stride_x / stride_y must be 1. "
-            "See GridLayout2D documentation for the two supported configurations." );
+        throw std::runtime_error( "terra::io::read_lookup_tables_2d: exactly one of stride_x / stride_y must be 1. "
+                                  "See GridLayout2D documentation for the two supported configurations." );
     }
 
     const int total_rows = layout.nx * layout.ny;
@@ -464,6 +462,8 @@ ScalarLookupTable2D< ScalarType > read_lookup_table_2d(
     int                 column_index,
     const GridLayout2D& layout,
     const std::string&  label = "lookup_table" )
-{ return read_lookup_tables_2d< ScalarType >( filename, { column_index }, layout, label ).front(); }
+{
+    return read_lookup_tables_2d< ScalarType >( filename, { column_index }, layout, label ).front();
+}
 
 } // namespace terra::io

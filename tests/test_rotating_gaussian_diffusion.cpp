@@ -26,6 +26,7 @@
 // timestep, and the EV scheme additionally at the MMOC timestep, since the two disagree by an order of
 // magnitude about what a sensible step is.
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -44,7 +45,6 @@
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/xdmf.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 #include "util/table.hpp"
 

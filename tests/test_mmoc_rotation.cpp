@@ -13,6 +13,7 @@
 //      solution is the initial condition again. Reports the L2 error and the worst over/undershoot so the
 //      numbers can be put next to the SUPG, entropy-viscosity and FCT results.
 
+#include <Kokkos_Core.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -25,7 +26,6 @@
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/xdmf.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 #include "util/logging.hpp"
 

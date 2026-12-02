@@ -1,9 +1,12 @@
-
+#include <Kokkos_Core.hpp>
 #include <kernels/common/grid_operations.hpp>
 
 #include "fe/wedge/operators/shell/epsilon_divdiv.hpp"
-#include "fe/wedge/operators/shell/epsilon_divdiv_simple.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv_kerngen.hpp"
+#include "fe/wedge/operators/shell/epsilon_divdiv_simple.hpp"
+#include "fe/wedge/operators/shell/epsilon_divdiv_stokes.hpp"
+#include "fe/wedge/operators/shell/laplace.hpp"
+#include "fe/wedge/operators/shell/laplace_simple.hpp"
 #include "fe/wedge/operators/shell/performance_history/epsilon_divdiv_kerngen_v01_initial.hpp"
 #include "fe/wedge/operators/shell/performance_history/epsilon_divdiv_kerngen_v02_split_dimij.hpp"
 #include "fe/wedge/operators/shell/performance_history/epsilon_divdiv_kerngen_v02b_single_quadpoint.hpp"
@@ -15,9 +18,6 @@
 #include "fe/wedge/operators/shell/performance_history/epsilon_divdiv_kerngen_v08_scalar_coalesced.hpp"
 #include "fe/wedge/operators/shell/performance_history/epsilon_divdiv_kerngen_v09_separate_scatter.hpp"
 #include "fe/wedge/operators/shell/performance_history/epsilon_divdiv_kerngen_v10_seq_rpasses.hpp"
-#include "fe/wedge/operators/shell/epsilon_divdiv_stokes.hpp"
-#include "fe/wedge/operators/shell/laplace.hpp"
-#include "fe/wedge/operators/shell/laplace_simple.hpp"
 #include "fe/wedge/operators/shell/stokes.hpp"
 #include "fe/wedge/operators/shell/vector_laplace_simple.hpp"
 #include "linalg/operator.hpp"
@@ -26,7 +26,6 @@
 #include "terra/dense/mat.hpp"
 #include "terra/dense/vec.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/cli11_helper.hpp"
 #include "util/info.hpp"
 #include "util/table.hpp"
@@ -35,11 +34,15 @@ using namespace terra;
 
 using fe::wedge::operators::shell::EpsDivDivStokes;
 using fe::wedge::operators::shell::EpsilonDivDiv;
-using fe::wedge::operators::shell::EpsilonDivDivSimple;
 using fe::wedge::operators::shell::EpsilonDivDivKerngen;
+using fe::wedge::operators::shell::EpsilonDivDivSimple;
+using fe::wedge::operators::shell::Laplace;
+using fe::wedge::operators::shell::LaplaceSimple;
+using fe::wedge::operators::shell::Stokes;
+using fe::wedge::operators::shell::VectorLaplaceSimple;
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV01Initial;
-using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV02SplitDimij;
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV02bSingleQuadpoint;
+using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV02SplitDimij;
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV03TeamsPrecomp;
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV04ShmemCoords;
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV05ShmemSrcK;
@@ -48,10 +51,6 @@ using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV07Spl
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV08ScalarCoalesced;
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV09SeparateScatter;
 using fe::wedge::operators::shell::epsdivdiv_history::EpsilonDivDivKerngenV10SeqRpasses;
-using fe::wedge::operators::shell::Laplace;
-using fe::wedge::operators::shell::LaplaceSimple;
-using fe::wedge::operators::shell::Stokes;
-using fe::wedge::operators::shell::VectorLaplaceSimple;
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
 using grid::shell::BoundaryConditionFlag::NEUMANN;
@@ -97,7 +96,7 @@ enum class BenchmarkType : int
 
 constexpr auto all_benchmark_types = {
     // Reduced to the production `current` op only (for the tile-sweep profiling).
-    BenchmarkType::EpsDivDivKerngenDouble,           // current / newest
+    BenchmarkType::EpsDivDivKerngenDouble, // current / newest
 };
 
 const std::map< BenchmarkType, std::string > benchmark_description = {
@@ -148,9 +147,9 @@ struct Parameters
     int rad_sdr             = -1;
     // Tile-sweep overrides for the production EpsDivDivKerngen kernel.
     // 0 = use the hardcoded default (lat=4, r=16, r_passes=2).
-    int lat_tile  = 0;
-    int r_tile    = 0;
-    int r_passes  = 0;
+    int lat_tile = 0;
+    int r_tile   = 0;
+    int r_passes = 0;
 };
 
 // Number of untimed warmup matvecs run before the timed region (set from --warmup).
@@ -194,8 +193,12 @@ double measure_run_time( int executions, OperatorT& A, const SrcOf< OperatorT >&
 }
 
 BenchmarkData
-    run( const BenchmarkType benchmark, const int level, const int executions,
-         const int lat_sdr, const int rad_sdr, const int radial_extra_levels )
+    run( const BenchmarkType benchmark,
+         const int           level,
+         const int           executions,
+         const int           lat_sdr,
+         const int           rad_sdr,
+         const int           radial_extra_levels )
 {
     if ( level < 1 )
     {
@@ -206,8 +209,7 @@ BenchmarkData
     // that total dofs scale x2 per extra radial level.
     const int rad_level = level + radial_extra_levels;
 
-    const auto domain = grid::shell::DistributedDomain::create_uniform(
-        level, rad_level, 0.5, 1.0, lat_sdr, rad_sdr );
+    const auto domain = grid::shell::DistributedDomain::create_uniform( level, rad_level, 0.5, 1.0, lat_sdr, rad_sdr );
     const auto subdomain_distr = grid::shell::subdomain_distribution( domain );
     logroot << "Subdomain distribution: \n";
     logroot << " - total: " << subdomain_distr.total << "\n";
@@ -215,8 +217,8 @@ BenchmarkData
     logroot << " - avg:   " << subdomain_distr.avg << "\n";
     logroot << " - max:   " << subdomain_distr.max << "\n\n";
 
-    const auto domain_coarse = grid::shell::DistributedDomain::create_uniform(
-        level - 1, rad_level - 1, 0.5, 1.0, lat_sdr, rad_sdr );
+    const auto domain_coarse =
+        grid::shell::DistributedDomain::create_uniform( level - 1, rad_level - 1, 0.5, 1.0, lat_sdr, rad_sdr );
 
     const auto coords_shell_double = grid::shell::subdomain_unit_sphere_single_shell_coords< double >( domain );
     const auto coords_radii_double = grid::shell::subdomain_shell_radii< double >( domain );
@@ -325,8 +327,13 @@ BenchmarkData
     else if ( benchmark == BenchmarkType::EpsDivDivSimpleDouble )
     {
         EpsilonDivDivSimple< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), true, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            true,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
@@ -369,88 +376,143 @@ BenchmarkData
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV01Initial )
     {
         EpsilonDivDivKerngenV01Initial< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV02SplitDimij )
     {
         EpsilonDivDivKerngenV02SplitDimij< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV02bSingleQuadpoint )
     {
         EpsilonDivDivKerngenV02bSingleQuadpoint< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV03TeamsPrecomp )
     {
         EpsilonDivDivKerngenV03TeamsPrecomp< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV04ShmemCoords )
     {
         EpsilonDivDivKerngenV04ShmemCoords< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV05ShmemSrcK )
     {
         EpsilonDivDivKerngenV05ShmemSrcK< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV06XyTiling )
     {
         EpsilonDivDivKerngenV06XyTiling< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV07SplitPaths )
     {
         EpsilonDivDivKerngenV07SplitPaths< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV08ScalarCoalesced )
     {
         EpsilonDivDivKerngenV08ScalarCoalesced< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV09SeparateScatter )
     {
         EpsilonDivDivKerngenV09SeparateScatter< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
     else if ( benchmark == BenchmarkType::EpsDivDivKerngenV10SeqRpasses )
     {
         EpsilonDivDivKerngenV10SeqRpasses< double > A(
-            domain, coords_shell_double, coords_radii_double, boundary_mask_data,
-            coeff_double.grid_data(), bcs, false );
+            domain,
+            coords_shell_double,
+            coords_radii_double,
+            boundary_mask_data,
+            coeff_double.grid_data(),
+            bcs,
+            false );
         duration = measure_run_time( executions, A, src_vec_double, dst_vec_double );
         dofs     = dofs_vec;
     }
@@ -483,9 +545,14 @@ BenchmarkData
     return BenchmarkData{ level, dofs, duration };
 }
 
-void run_all( const int min_level, const int max_level, const int executions,
-              const int refinement_level_subdomains, const int lat_sdr_override,
-              const int rad_sdr_override, const int radial_extra_levels )
+void run_all(
+    const int min_level,
+    const int max_level,
+    const int executions,
+    const int refinement_level_subdomains,
+    const int lat_sdr_override,
+    const int rad_sdr_override,
+    const int radial_extra_levels )
 {
     const int lat_sdr = ( lat_sdr_override >= 0 ) ? lat_sdr_override : refinement_level_subdomains;
     const int rad_sdr = ( rad_sdr_override >= 0 ) ? rad_sdr_override : refinement_level_subdomains;
@@ -523,10 +590,9 @@ void run_all( const int min_level, const int max_level, const int executions,
         if ( mpi::rank() == 0 )
         {
             std::ofstream out(
-                "./csv/bo_np" + std::to_string( world_size ) +
-                "_latsdr" + std::to_string( lat_sdr ) + "_radsdr" + std::to_string( rad_sdr ) +
-                "_lat" + std::to_string( max_level ) + "_rad" + std::to_string( max_level + radial_extra_levels ) +
-                ".csv" );
+                "./csv/bo_np" + std::to_string( world_size ) + "_latsdr" + std::to_string( lat_sdr ) + "_radsdr" +
+                std::to_string( rad_sdr ) + "_lat" + std::to_string( max_level ) + "_rad" +
+                std::to_string( max_level + radial_extra_levels ) + ".csv" );
             table.print_csv( out );
         }
         table.print_csv( logroot );
@@ -539,10 +605,9 @@ void run_all( const int min_level, const int max_level, const int executions,
     if ( mpi::rank() == 0 )
     {
         std::ofstream out(
-            "./tts/bo_np" + std::to_string( world_size ) +
-            "_latsdr" + std::to_string( lat_sdr ) + "_radsdr" + std::to_string( rad_sdr ) +
-            "_lat" + std::to_string( max_level ) + "_rad" + std::to_string( max_level + radial_extra_levels ) +
-            ".json" );
+            "./tts/bo_np" + std::to_string( world_size ) + "_latsdr" + std::to_string( lat_sdr ) + "_radsdr" +
+            std::to_string( rad_sdr ) + "_lat" + std::to_string( max_level ) + "_rad" +
+            std::to_string( max_level + radial_extra_levels ) + ".json" );
         out << util::TimerTree::instance().json_aggregate();
         out.close();
     }
@@ -571,26 +636,28 @@ int main( int argc, char** argv )
     util::add_option_with_default(
         app, "--executions", parameters.executions, "Number of matrix-vector multiplications to be executed." );
     util::add_option_with_default(
-        app, "--warmup", parameters.warmup,
-        "Number of untimed warmup matvecs before the timed region (0 = none)." );
+        app, "--warmup", parameters.warmup, "Number of untimed warmup matvecs before the timed region (0 = none)." );
     util::add_option_with_default(
-        app, "--lat-tile", parameters.lat_tile,
-        "EpsDivDivKerngen lateral tile size override (0 = default 4)." );
+        app, "--lat-tile", parameters.lat_tile, "EpsDivDivKerngen lateral tile size override (0 = default 4)." );
     util::add_option_with_default(
-        app, "--r-tile", parameters.r_tile,
-        "EpsDivDivKerngen radial tile size override (0 = default 16)." );
+        app, "--r-tile", parameters.r_tile, "EpsDivDivKerngen radial tile size override (0 = default 16)." );
     util::add_option_with_default(
-        app, "--r-passes", parameters.r_passes,
-        "EpsDivDivKerngen radial-passes override (0 = default 2)." );
+        app, "--r-passes", parameters.r_passes, "EpsDivDivKerngen radial-passes override (0 = default 2)." );
     util::add_option_with_default(
-        app, "--radial-extra-levels", parameters.radial_extra_levels,
+        app,
+        "--radial-extra-levels",
+        parameters.radial_extra_levels,
         "Extra radial diamond levels on top of the loop level (rad_level = level + this); "
         "total dofs scale x2 per extra radial level. Lateral level is unchanged." );
     util::add_option_with_default(
-        app, "--lat-sdr", parameters.lat_sdr,
+        app,
+        "--lat-sdr",
+        parameters.lat_sdr,
         "Lateral subdomain refinement (>= 0 overrides --refinement-level-subdomains)." );
     util::add_option_with_default(
-        app, "--rad-sdr", parameters.rad_sdr,
+        app,
+        "--rad-sdr",
+        parameters.rad_sdr,
         "Radial subdomain refinement (>= 0 overrides --refinement-level-subdomains)." );
 
     CLI11_PARSE( app, argc, argv );
@@ -615,8 +682,12 @@ int main( int argc, char** argv )
     logroot << "\n\n";
 
     run_all(
-        parameters.min_level, parameters.max_level, parameters.executions,
-        parameters.refinement_level_subdomains, parameters.lat_sdr, parameters.rad_sdr,
+        parameters.min_level,
+        parameters.max_level,
+        parameters.executions,
+        parameters.refinement_level_subdomains,
+        parameters.lat_sdr,
+        parameters.rad_sdr,
         parameters.radial_extra_levels );
 
     MPI_Finalize();

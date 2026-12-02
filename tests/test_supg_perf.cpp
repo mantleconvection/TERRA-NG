@@ -2,6 +2,7 @@
 /// @brief Wall-clock comparison of `UnsteadyAdvectionDiffusionSUPG` (legacy)
 ///        vs `UnsteadyAdvectionDiffusionSUPGKerngen` (fused team-based).
 
+#include <Kokkos_Core.hpp>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -13,7 +14,6 @@
 #include "linalg/vector_w1.hpp"
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

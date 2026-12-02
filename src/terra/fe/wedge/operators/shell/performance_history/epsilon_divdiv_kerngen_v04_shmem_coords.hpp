@@ -1,12 +1,13 @@
 #pragma once
 
+#include <impl/Kokkos_Profiling.hpp>
+
 #include "../../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "impl/Kokkos_Profiling.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/solvers/gca/local_matrix_storage.hpp"
 #include "linalg/trafo/local_basis_trafo_normal_tangential.hpp"
@@ -702,13 +703,11 @@ class EpsilonDivDivKerngenV04ShmemCoords
                 { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } },
                 { { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, 0 }, { 1, 1, 1 }, { 0, 1, 1 }, { 1, 0, 1 } } };
 
-                
             // Map wedge-local node (w, node) -> unique node id in [0..7] that matches your final scatter pattern
-            static constexpr int WEDGE_TO_UNIQUE[2][6] = {
-                // w0: (0,0,0),(1,0,0),(0,1,0),(0,0,1),(1,0,1),(0,1,1)
-                { 0, 1, 2, 3, 4, 5 },
-                // w1: (1,1,0),(0,1,0),(1,0,0),(1,1,1),(0,1,1),(1,0,1)
-                { 6, 2, 1, 7, 5, 4 } };
+            static constexpr int WEDGE_TO_UNIQUE[2][6] = { // w0: (0,0,0),(1,0,0),(0,1,0),(0,0,1),(1,0,1),(0,1,1)
+                                                           { 0, 1, 2, 3, 4, 5 },
+                                                           // w1: (1,1,0),(0,1,0),(1,0,0),(1,1,1),(0,1,1),(1,0,1)
+                                                           { 6, 2, 1, 7, 5, 4 } };
 
             // ---- single quadrature point collapsed: qp0=qp1=1/3, qp2=0, qw=1 ----
             constexpr double ONE_THIRD      = 1.0 / 3.0;

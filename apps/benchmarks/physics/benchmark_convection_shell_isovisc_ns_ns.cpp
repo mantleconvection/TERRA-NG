@@ -1,5 +1,4 @@
-
-
+#include <Kokkos_Core.hpp>
 #include <fstream>
 #include <vector>
 
@@ -17,7 +16,6 @@
 #include "grid/shell/spherical_shell.hpp"
 #include "io/xdmf.hpp"
 #include "kernels/common/grid_operations.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/solvers/block_preconditioner_2x2.hpp"
 #include "linalg/solvers/fgmres.hpp"
 #include "linalg/solvers/jacobi.hpp"
@@ -305,9 +303,8 @@ void run( const Parameters& prm, const std::shared_ptr< util::Table >& table )
 
     // Specify boundary conditions for Stokes
     grid::shell::BoundaryConditions bcs = {
-      { grid::shell::ShellBoundaryFlag::CMB    , grid::shell::BoundaryConditionFlag::DIRICHLET },
-      { grid::shell::ShellBoundaryFlag::SURFACE, grid::shell::BoundaryConditionFlag::DIRICHLET }
-    };
+        { grid::shell::ShellBoundaryFlag::CMB, grid::shell::BoundaryConditionFlag::DIRICHLET },
+        { grid::shell::ShellBoundaryFlag::SURFACE, grid::shell::BoundaryConditionFlag::DIRICHLET } };
 
     // Set up operators.
 

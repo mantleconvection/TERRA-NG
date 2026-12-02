@@ -1,5 +1,6 @@
 /// A simple MPI ring bandwidth benchmark with optional CUDA support.
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -7,22 +8,12 @@
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <kernels/common/grid_operations.hpp>
 #include <mpi.h>
 #include <optional>
 #include <thread>
-#include "util/cli11_helper.hpp"
-#include "util/info.hpp"
-#include "util/table.hpp"
-#include <mpi.h>
 
 #include "communication/shell/communication.hpp"
-#include "grid/shell/spherical_shell.hpp"
-#include "kernels/common/grid_operations.hpp"
-#include "terra/grid/bit_masks.hpp"
-#include "terra/grid/shell/bit_masks.hpp"
-#include "terra/linalg/vector.hpp"
-#include <kernels/common/grid_operations.hpp>
-
 #include "fe/wedge/operators/shell/epsilon_divdiv.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv_kerngen.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv_stokes.hpp"
@@ -30,18 +21,20 @@
 #include "fe/wedge/operators/shell/laplace_simple.hpp"
 #include "fe/wedge/operators/shell/stokes.hpp"
 #include "fe/wedge/operators/shell/vector_laplace_simple.hpp"
+#include "grid/shell/spherical_shell.hpp"
+#include "kernels/common/grid_operations.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "linalg/vector_w1.hpp"
 #include "terra/dense/mat.hpp"
 #include "terra/dense/vec.hpp"
+#include "terra/grid/bit_masks.hpp"
+#include "terra/grid/shell/bit_masks.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
+#include "terra/linalg/vector.hpp"
 #include "util/cli11_helper.hpp"
 #include "util/info.hpp"
 #include "util/table.hpp"
-
-
 
 using namespace terra;
 using linalg::apply;
@@ -56,8 +49,8 @@ using util::logroot;
 
 struct Parameters
 {
-    double interval  = 1.0;
-    int msg_size = 10;
+    double interval = 1.0;
+    int    msg_size = 10;
 };
 
 int main( int argc, char** argv )
@@ -67,9 +60,8 @@ int main( int argc, char** argv )
 
     util::print_general_info( argc, argv );
 
-    const auto description =
-        "Communication benchmark. ";
-    CLI::App app{ description };
+    const auto description = "Communication benchmark. ";
+    CLI::App   app{ description };
 
     // parse params
     Parameters parameters{};
@@ -80,23 +72,16 @@ int main( int argc, char** argv )
     logroot << "Ring comm benchmark." << std::endl;
     logroot << "Interval:       " << parameters.interval << " seconds." << std::endl;
     logroot << "Message size:       " << parameters.msg_size << " Byte." << std::endl;
-   
-    const auto num_processes = mpi::num_processes();
-    const int rank = mpi::rank();
-    const int next = ( rank + 1 ) % num_processes;
-    const int prev = ( rank - 1 + num_processes ) % num_processes;
 
- 
+    const auto num_processes = mpi::num_processes();
+    const int  rank          = mpi::rank();
+    const int  next          = ( rank + 1 ) % num_processes;
+    const int  prev          = ( rank - 1 + num_processes ) % num_processes;
+
     // send/receive buffers
-    grid::Grid1DDataScalar< unsigned char > send_data(
-            "send",
-            parameters.msg_size
-           );
-    
-     grid::Grid1DDataScalar< unsigned char > receive_data(
-            "receive",
-            parameters.msg_size);
-    
+    grid::Grid1DDataScalar< unsigned char > send_data( "send", parameters.msg_size );
+
+    grid::Grid1DDataScalar< unsigned char > receive_data( "receive", parameters.msg_size );
 
     const int buffer_size = receive_data.span();
     logroot << "Buffer_size = " << buffer_size << std::endl;
@@ -113,22 +98,19 @@ int main( int argc, char** argv )
 
         auto t0 = std::chrono::steady_clock::now();
 
-        
         MPI_Sendrecv(
-                send_data.data(),
-                buffer_size,
-                MPI_UNSIGNED_CHAR,
-                next,
-                0,
-                receive_data.data(),
-                buffer_size,
-                MPI_UNSIGNED_CHAR,
-                prev,
-                0,
-                MPI_COMM_WORLD,
-                MPI_STATUS_IGNORE 
-        );
-        
+            send_data.data(),
+            buffer_size,
+            MPI_UNSIGNED_CHAR,
+            next,
+            0,
+            receive_data.data(),
+            buffer_size,
+            MPI_UNSIGNED_CHAR,
+            prev,
+            0,
+            MPI_COMM_WORLD,
+            MPI_STATUS_IGNORE );
 
         auto t1 = std::chrono::steady_clock::now();
 
@@ -159,13 +141,11 @@ int main( int argc, char** argv )
 
         const double global_avg_dt = global_sum_dt / num_processes;
 
-        
-            logroot << std::fixed << std::setprecision( 3 ) << "Bandwidth (send + recv): min = " << std::setw( 10 )
-                      << global_min_bw << " GB/s | max = " << std::setw( 10 ) << global_max_bw
-                      << " GB/s | avg = " << std::setw( 10 ) << global_avg_bw
-                      << " GB/s || Duration (send + recv): min = " << std::setw( 10 ) << global_min_dt * 1e3
-                      << " ms | max = " << std::setw( 10 ) << global_max_dt * 1e3 << " ms | avg = " << std::setw( 10 )
-                      << global_avg_dt * 1e3 << " ms" << std::endl;
-        
+        logroot << std::fixed << std::setprecision( 3 ) << "Bandwidth (send + recv): min = " << std::setw( 10 )
+                << global_min_bw << " GB/s | max = " << std::setw( 10 ) << global_max_bw
+                << " GB/s | avg = " << std::setw( 10 ) << global_avg_bw
+                << " GB/s || Duration (send + recv): min = " << std::setw( 10 ) << global_min_dt * 1e3
+                << " ms | max = " << std::setw( 10 ) << global_max_dt * 1e3 << " ms | avg = " << std::setw( 10 )
+                << global_avg_dt * 1e3 << " ms" << std::endl;
     }
 }

@@ -1,12 +1,13 @@
 #pragma once
 
+#include <impl/Kokkos_Profiling.hpp>
+
 #include "../../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "impl/Kokkos_Profiling.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/solvers/gca/local_matrix_storage.hpp"
 #include "linalg/trafo/local_basis_trafo_normal_tangential.hpp"
@@ -244,8 +245,7 @@ class EpsilonDivDivKerngenV03TeamsPrecomp
         constexpr int        size_g2    = num_wedges_per_hex_cell * 1 * sizeof( ScalarT );
         constexpr int        shmem_size = size_g1 + size_g2;
         Kokkos::TeamPolicy<> policy =
-            Kokkos::TeamPolicy<>( blocks_, block_size_ ).set_scratch_size( 0, Kokkos::PerTeam( shmem_size ));
-
+            Kokkos::TeamPolicy<>( blocks_, block_size_ ).set_scratch_size( 0, Kokkos::PerTeam( shmem_size ) );
 
         Kokkos::parallel_for( "matvec", policy, *this );
 
@@ -408,8 +408,8 @@ class EpsilonDivDivKerngenV03TeamsPrecomp
         }
         else
         {
-            double r_0                     = radii_( local_subdomain_id, r_cell );
-            double r_1                     = radii_( local_subdomain_id, r_cell + 1 );
+            double r_0 = radii_( local_subdomain_id, r_cell );
+            double r_1 = radii_( local_subdomain_id, r_cell + 1 );
             double src_local_hex[3][2][6];
             int    dim;
             for ( dim = 0; dim < 3; dim += 1 )
@@ -649,8 +649,8 @@ class EpsilonDivDivKerngenV03TeamsPrecomp
                                 double tmpcse_symgrad_test_0 = 0.5 * E_grad_test[0][1] + 0.5 * E_grad_test[1][0];
                                 double tmpcse_symgrad_test_1 = 0.5 * E_grad_test[0][2] + 0.5 * E_grad_test[2][0];
                                 double tmpcse_symgrad_test_2 = 0.5 * E_grad_test[1][2] + 0.5 * E_grad_test[2][1];
-                                double tmpcse_pairing_0 = 4 * src_local_hex[dim_diagBC][w][node_idx];
-                                double tmpcse_pairing_1 = 2.0 * src_local_hex[dim_diagBC][w][node_idx];
+                                double tmpcse_pairing_0      = 4 * src_local_hex[dim_diagBC][w][node_idx];
+                                double tmpcse_pairing_1      = 2.0 * src_local_hex[dim_diagBC][w][node_idx];
                                 dst_array[dim_diagBC][w][node_idx] =
                                     g2 * grad_r * k_eval *
                                         ( tmpcse_pairing_0 * pow( tmpcse_symgrad_test_0, 2 ) +

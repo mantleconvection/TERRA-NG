@@ -1,12 +1,13 @@
 #pragma once
 
+#include <impl/Kokkos_Profiling.hpp>
+
 #include "../../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "impl/Kokkos_Profiling.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/solvers/gca/local_matrix_storage.hpp"
 #include "linalg/trafo/local_basis_trafo_normal_tangential.hpp"
@@ -313,10 +314,10 @@ class EpsilonDivDivKerngenV05ShmemSrcK
     using Team = Kokkos::TeamPolicy<>::member_type;
 
     KOKKOS_INLINE_FUNCTION
-    static size_t team_shmem_size( const int ts/*team_size*/ )
+    static size_t team_shmem_size( const int ts /*team_size*/ )
     {
         // We store wedge_surf_phy_coords[2][3][3], src, k
-        return sizeof( double ) * (2 * 3 * 3 + (ts + 1) * (12 + 4));
+        return sizeof( double ) * ( 2 * 3 * 3 + ( ts + 1 ) * ( 12 + 4 ) );
     }
 
     KOKKOS_INLINE_FUNCTION

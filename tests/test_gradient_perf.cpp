@@ -2,6 +2,7 @@
 /// @brief Wall-clock comparison of `Gradient` (old) vs `GradientKerngen` (fused,
 ///        team-based) at a realistic problem size. Mirror of test_divergence_perf.cpp.
 
+#include <Kokkos_Core.hpp>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -13,7 +14,6 @@
 #include "linalg/vector_w1.hpp"
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

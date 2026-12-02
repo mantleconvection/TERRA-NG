@@ -1,5 +1,6 @@
 
 
+#include <Kokkos_Core.hpp>
 #include <fe/wedge/operators/shell/restriction_linear.hpp>
 
 #include "../src/terra/communication/shell/communication.hpp"
@@ -26,7 +27,6 @@
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/xdmf.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/linalg/diagonally_scaled_operator.hpp"
 #include "terra/linalg/solvers/power_iteration.hpp"
 #include "util/init.hpp"

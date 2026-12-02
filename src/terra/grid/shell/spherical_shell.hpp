@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <iostream>
 #include <ranges>
@@ -7,7 +8,6 @@
 #include <vector>
 
 #include "../grid_types.hpp"
-#include "../terra/kokkos/kokkos_wrapper.hpp"
 #include "communication/buffer_copy_kernels.hpp"
 #include "dense/vec.hpp"
 #include "mpi/mpi.hpp"
@@ -412,12 +412,12 @@ dense::Vec< T, 3 > compute_node_recursive( int i, int j, const BaseCorners< T >&
 template < std::floating_point T >
 void compute_subdomain(
     const typename Grid3DDataVec< T, 3 >::host_mirror_type& subdomain_coords_host,
-    int                                               subdomain_idx,
-    const BaseCorners< T >&                           corners,
-    int                                               i_start_incl,
-    int                                               i_end_incl,
-    int                                               j_start_incl,
-    int                                               j_end_incl )
+    int                                                     subdomain_idx,
+    const BaseCorners< T >&                                 corners,
+    int                                                     i_start_incl,
+    int                                                     i_end_incl,
+    int                                                     j_start_incl,
+    int                                                     j_end_incl )
 {
     using Vec3 = dense::Vec< T, 3 >;
 
@@ -444,10 +444,9 @@ void compute_subdomain(
 
     if ( subdomain_coords_host.extent( 1 ) != subdomain_rows || subdomain_coords_host.extent( 2 ) != subdomain_cols )
     {
-        Kokkos::abort(
-            "Invalid subdomain dimensions in compute_subdomain(). "
-            "Could be due to having more subdomains than elements. "
-            "But could be something else also..." );
+        Kokkos::abort( "Invalid subdomain dimensions in compute_subdomain(). "
+                       "Could be due to having more subdomains than elements. "
+                       "But could be something else also..." );
     }
 
     MemoizationCache< T > cache; // Each subdomain computation gets its own cache
@@ -471,13 +470,13 @@ void compute_subdomain(
 template < std::floating_point T >
 void unit_sphere_single_shell_subdomain_coords(
     const typename Grid3DDataVec< T, 3 >::host_mirror_type& subdomain_coords_host,
-    int                                               subdomain_idx,
-    int                                               diamond_id,
-    int                                               ntan,
-    int                                               i_start_incl,
-    int                                               i_end_incl,
-    int                                               j_start_incl,
-    int                                               j_end_incl )
+    int                                                     subdomain_idx,
+    int                                                     diamond_id,
+    int                                                     ntan,
+    int                                                     i_start_incl,
+    int                                                     i_end_incl,
+    int                                                     j_start_incl,
+    int                                                     j_end_incl )
 {
     // Coordinates of the twelve icosahedral nodes of the base grid
     real_t i_node[12][3];
@@ -612,12 +611,12 @@ void unit_sphere_single_shell_subdomain_coords(
 template < std::floating_point T >
 void unit_sphere_single_shell_subdomain_coords(
     const typename Grid3DDataVec< T, 3 >::host_mirror_type& subdomain_coords_host,
-    int                                               subdomain_idx,
-    int                                               diamond_id,
-    int                                               global_refinements,
-    int                                               num_subdomains_per_side,
-    int                                               subdomain_i,
-    int                                               subdomain_j )
+    int                                                     subdomain_idx,
+    int                                                     diamond_id,
+    int                                                     global_refinements,
+    int                                                     num_subdomains_per_side,
+    int                                                     subdomain_i,
+    int                                                     subdomain_j )
 {
     const auto elements_per_side = 1 << global_refinements;
     const auto ntan              = elements_per_side + 1;
@@ -1121,13 +1120,19 @@ class SubdomainNeighborhood
         const DomainInfo&                          domain_info,
         const SubdomainInfo&                       subdomain_info,
         const SubdomainToRankDistributionFunction& subdomain_to_rank )
-    { setup_neighborhood( domain_info, subdomain_info, subdomain_to_rank ); }
+    {
+        setup_neighborhood( domain_info, subdomain_info, subdomain_to_rank );
+    }
 
     const std::map< BoundaryVertex, std::vector< NeighborSubdomainTupleVertex > >& neighborhood_vertex() const
-    { return neighborhood_vertex_; }
+    {
+        return neighborhood_vertex_;
+    }
 
     const std::map< BoundaryEdge, std::vector< NeighborSubdomainTupleEdge > >& neighborhood_edge() const
-    { return neighborhood_edge_; }
+    {
+        return neighborhood_edge_;
+    }
 
     const std::map< BoundaryFace, NeighborSubdomainTupleFace >& neighborhood_face() const { return neighborhood_face_; }
 
@@ -2736,7 +2741,10 @@ inline SubdomainDistribution subdomain_distribution( const DistributedDomain& do
     MPI_Reduce( &num_local_subdomains, &max, 1, MPI_INT, MPI_MAX, 0, domain.comm() );
 
     const SubdomainDistribution result{
-        .total = total, .min = min, .max = max, .avg = static_cast< double >( total ) / mpi::num_processes( domain.comm() ) };
+        .total = total,
+        .min   = min,
+        .max   = max,
+        .avg   = static_cast< double >( total ) / mpi::num_processes( domain.comm() ) };
     return result;
 }
 
@@ -2780,8 +2788,8 @@ inline Kokkos::MDRangePolicy< Kokkos::Rank< 2 > >
 {
     return Kokkos::MDRangePolicy< Kokkos::Rank< 2 > >(
         { 0, 0 },
-	{ static_cast< long long >( distributed_domain.subdomains().size() ),
-	  distributed_domain.domain_info().subdomain_num_nodes_radially() } );
+        { static_cast< long long >( distributed_domain.subdomains().size() ),
+          distributed_domain.domain_info().subdomain_num_nodes_radially() } );
 }
 
 // loop only lateral dimensions of each subdomain. Used in the precomputation of lateral parts of the
@@ -2836,7 +2844,8 @@ Grid3DDataVec< T, 3 > subdomain_unit_sphere_single_shell_coords( const Distribut
         domain.domain_info().subdomain_num_nodes_per_side_laterally(),
         domain.domain_info().subdomain_num_nodes_per_side_laterally() );
 
-    typename Grid3DDataVec< T, 3 >::host_mirror_type subdomain_coords_host = Kokkos::create_mirror_view( subdomain_coords );
+    typename Grid3DDataVec< T, 3 >::host_mirror_type subdomain_coords_host =
+        Kokkos::create_mirror_view( subdomain_coords );
 
     for ( const auto& [subdomain_info, data] : domain.subdomains() )
     {

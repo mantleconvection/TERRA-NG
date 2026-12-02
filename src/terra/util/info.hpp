@@ -1,8 +1,8 @@
-
 #pragma once
+
+#include <Kokkos_Core.hpp>
 #include <filesystem>
 
-#include "kokkos/kokkos_wrapper.hpp"
 #include "table.hpp"
 
 namespace terra::util {
@@ -63,7 +63,8 @@ inline void print_general_info( int argc, char** argv, std::ostream& out = logro
     char hostname[256];
     if ( gethostname( hostname, sizeof( hostname ) ) == 0 )
     {
-        logall << "Rank " << mpi_rank << ": device id = " << Kokkos::device_id() << ", node = " << hostname << std::endl;
+        logall << "Rank " << mpi_rank << ": device id = " << Kokkos::device_id() << ", node = " << hostname
+               << std::endl;
     }
 #endif
 

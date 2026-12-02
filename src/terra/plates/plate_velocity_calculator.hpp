@@ -1,8 +1,9 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/plates/conversions.hpp"
 #include "terra/plates/plate_rotation_provider.hpp"
 #include "terra/plates/plate_stage_data.hpp"

@@ -1,11 +1,10 @@
-
 #pragma once
 
-#include "../kokkos/kokkos_wrapper.hpp"
+#include <Kokkos_Core.hpp>
+#include <string>
+
 #include "../types.hpp"
 #include "dense/mat.hpp"
-
-#include <string>
 
 namespace terra::grid {
 
@@ -49,10 +48,10 @@ using Grid3DDataVec = Kokkos::View< ScalarType*** [VecDim], Layout >;
 template < typename ScalarType, int VecDim >
 struct Grid4DDataVec
 {
-    using value_type                  = ScalarType;
-    using memory_space                = typename Grid4DDataScalar< ScalarType >::memory_space;
-    static constexpr int vec_dim      = VecDim;
-    static constexpr int rank         = 5;
+    using value_type             = ScalarType;
+    using memory_space           = typename Grid4DDataScalar< ScalarType >::memory_space;
+    static constexpr int vec_dim = VecDim;
+    static constexpr int rank    = 5;
 
     Grid4DDataScalar< ScalarType > comp_[VecDim];
 
@@ -61,15 +60,11 @@ struct Grid4DDataVec
     Grid4DDataVec( const std::string& label, int s0, int s1, int s2, int s3 )
     {
         for ( int d = 0; d < VecDim; ++d )
-            comp_[d] = Grid4DDataScalar< ScalarType >(
-                label + "_d" + std::to_string( d ), s0, s1, s2, s3 );
+            comp_[d] = Grid4DDataScalar< ScalarType >( label + "_d" + std::to_string( d ), s0, s1, s2, s3 );
     }
 
     KOKKOS_INLINE_FUNCTION
-    ScalarType& operator()( int i0, int i1, int i2, int i3, int d ) const
-    {
-        return comp_[d]( i0, i1, i2, i3 );
-    }
+    ScalarType& operator()( int i0, int i1, int i2, int i3, int d ) const { return comp_[d]( i0, i1, i2, i3 ); }
 
     KOKKOS_INLINE_FUNCTION
     auto extent( int i ) const
@@ -93,10 +88,7 @@ struct Grid4DDataVec
         using value_type = ScalarType;
         typename Grid4DDataScalar< ScalarType >::host_mirror_type comp_[VecDim];
 
-        ScalarType& operator()( int i0, int i1, int i2, int i3, int d ) const
-        {
-            return comp_[d]( i0, i1, i2, i3 );
-        }
+        ScalarType& operator()( int i0, int i1, int i2, int i3, int d ) const { return comp_[d]( i0, i1, i2, i3 ); }
 
         auto extent( int i ) const
         {
@@ -130,7 +122,7 @@ typename Grid4DDataScalar< ScalarType >::host_mirror_type
 template < typename ScalarType, int VecDim >
 void deep_copy(
     typename Grid4DDataVec< ScalarType, VecDim >::host_mirror_type& dst,
-    const Grid4DDataVec< ScalarType, VecDim >&                src )
+    const Grid4DDataVec< ScalarType, VecDim >&                      src )
 {
     for ( int d = 0; d < VecDim; ++d )
         Kokkos::deep_copy( dst.comp_[d], src.comp_[d] );
@@ -139,8 +131,8 @@ void deep_copy(
 /// @brief Deep copy from host mirror to device Grid4DDataVec.
 template < typename ScalarType, int VecDim >
 void deep_copy(
-    Grid4DDataVec< ScalarType, VecDim >&                             dst,
-    const typename Grid4DDataVec< ScalarType, VecDim >::host_mirror_type&  src )
+    Grid4DDataVec< ScalarType, VecDim >&                                  dst,
+    const typename Grid4DDataVec< ScalarType, VecDim >::host_mirror_type& src )
 {
     for ( int d = 0; d < VecDim; ++d )
         Kokkos::deep_copy( dst.comp_[d], src.comp_[d] );
@@ -150,7 +142,7 @@ void deep_copy(
 template < typename ScalarType >
 void deep_copy(
     Grid4DDataScalar< ScalarType >&                                  dst,
-    const typename Grid4DDataScalar< ScalarType >::host_mirror_type&       src )
+    const typename Grid4DDataScalar< ScalarType >::host_mirror_type& src )
 {
     Kokkos::deep_copy( dst, src );
 }
@@ -158,14 +150,14 @@ void deep_copy(
 /// @brief Deep copy for Grid4DDataScalar device to host mirror (delegates to Kokkos).
 template < typename ScalarType >
 void deep_copy(
-    typename Grid4DDataScalar< ScalarType >::host_mirror_type&  dst,
-    const Grid4DDataScalar< ScalarType >&                 src )
+    typename Grid4DDataScalar< ScalarType >::host_mirror_type& dst,
+    const Grid4DDataScalar< ScalarType >&                      src )
 {
     Kokkos::deep_copy( dst, src );
 }
 
 template < typename ScalarType, int Rows, int Cols, int NumMatrices >
-using Grid4DDataMatrices = Kokkos::View< dense::Mat< ScalarType, Rows, Cols >****[NumMatrices], Layout >;
+using Grid4DDataMatrices = Kokkos::View< dense::Mat< ScalarType, Rows, Cols >**** [NumMatrices], Layout >;
 
 template < typename GridDataType >
 constexpr int grid_data_vec_dim()
