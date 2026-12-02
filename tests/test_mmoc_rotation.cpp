@@ -19,7 +19,6 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
-
 #include <mpi.h>
 
 #include "fe/wedge/operators/shell/mmoc_transport.hpp"
@@ -39,10 +38,10 @@ int g_lateral_subdomain_level = 0;
 int g_radial_subdomain_level  = 0;
 
 // Reconstruction settings of the cone test, settable from the command line (see main).
-int                            g_interpolation_width          = fe::wedge::sl::quintic_stencil_size;
-int                            g_velocity_interpolation_width = 2;
+int                             g_interpolation_width          = fe::wedge::sl::quintic_stencil_size;
+int                             g_velocity_interpolation_width = 2;
 fe::wedge::sl::CellRangeLimiter g_limiter                      = fe::wedge::sl::CellRangeLimiter::Clip;
-bool                           g_write_xdmf                   = true;
+bool                            g_write_xdmf                   = true;
 
 using grid::Grid2DDataScalar;
 using grid::Grid3DDataVec;
@@ -54,8 +53,7 @@ using linalg::VectorW1Vec;
 using fe::wedge::operators::shell::MMOCTransport;
 using fe::wedge::operators::shell::TimeSteppingScheme;
 
-namespace
-{
+namespace {
 
 int g_failures = 0;
 
@@ -70,14 +68,14 @@ void check( const bool ok, const std::string& what )
 
 struct RotationVelocity
 {
-    Grid3DDataVec< ScalarType, 3 > coords_;
-    Grid2DDataScalar< ScalarType > radii_;
+    Grid3DDataVec< ScalarType, 3 >       coords_;
+    Grid2DDataScalar< ScalarType >       radii_;
     grid::Grid4DDataVec< ScalarType, 3 > data_;
 
     KOKKOS_INLINE_FUNCTION
     void operator()( const int sd, const int x, const int y, const int r ) const
     {
-        const auto c        = grid::shell::coords( sd, x, y, r, coords_, radii_ );
+        const auto c            = grid::shell::coords( sd, x, y, r, coords_, radii_ );
         data_( sd, x, y, r, 0 ) = -c( 1 );
         data_( sd, x, y, r, 1 ) = c( 0 );
         data_( sd, x, y, r, 2 ) = 0.0;
@@ -95,8 +93,10 @@ ScalarType l2_relative_error(
         "l2",
         Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
             { 0, 0, 0, 0 },
-            { static_cast< int >( a.extent( 0 ) ), static_cast< int >( a.extent( 1 ) ),
-              static_cast< int >( a.extent( 2 ) ), static_cast< int >( a.extent( 3 ) ) } ),
+            { static_cast< int >( a.extent( 0 ) ),
+              static_cast< int >( a.extent( 1 ) ),
+              static_cast< int >( a.extent( 2 ) ),
+              static_cast< int >( a.extent( 3 ) ) } ),
         KOKKOS_LAMBDA( int sd, int x, int y, int r, ScalarType& n, ScalarType& d ) {
             if ( util::has_flag( mask( sd, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
             {
@@ -127,8 +127,10 @@ ScalarType max_abs_difference_shells(
         "maxdiff_shells",
         Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
             { 0, 0, 0, r_lo },
-            { static_cast< int >( a.extent( 0 ) ), static_cast< int >( a.extent( 1 ) ),
-              static_cast< int >( a.extent( 2 ) ), r_hi } ),
+            { static_cast< int >( a.extent( 0 ) ),
+              static_cast< int >( a.extent( 1 ) ),
+              static_cast< int >( a.extent( 2 ) ),
+              r_hi } ),
         KOKKOS_LAMBDA( int sd, int x, int y, int r, ScalarType& acc ) {
             if ( util::has_flag( mask( sd, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
                 acc = Kokkos::max( acc, Kokkos::abs( a( sd, x, y, r ) - b( sd, x, y, r ) ) );
@@ -150,8 +152,10 @@ ScalarType max_abs_difference(
         "maxdiff",
         Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
             { 0, 0, 0, 0 },
-            { static_cast< int >( a.extent( 0 ) ), static_cast< int >( a.extent( 1 ) ),
-              static_cast< int >( a.extent( 2 ) ), static_cast< int >( a.extent( 3 ) ) } ),
+            { static_cast< int >( a.extent( 0 ) ),
+              static_cast< int >( a.extent( 1 ) ),
+              static_cast< int >( a.extent( 2 ) ),
+              static_cast< int >( a.extent( 3 ) ) } ),
         KOKKOS_LAMBDA( int sd, int x, int y, int r, ScalarType& acc ) {
             if ( util::has_flag( mask( sd, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
                 acc = Kokkos::max( acc, Kokkos::abs( a( sd, x, y, r ) - b( sd, x, y, r ) ) );
@@ -167,8 +171,7 @@ ScalarType max_abs_difference(
 // ---------------------------------------------------------------------------------------------------------
 // 1. Rotation-invariant linear field must be preserved to round-off.
 // ---------------------------------------------------------------------------------------------------------
-void test_invariant_linear( const int level, const int num_steps, const ScalarType cfl,
-                            const int substeps )
+void test_invariant_linear( const int level, const int num_steps, const ScalarType cfl, const int substeps )
 {
     const auto domain = DistributedDomain::create_uniform_single_subdomain_per_diamond( level, level, 0.5, 1.0 );
 
@@ -191,7 +194,7 @@ void test_invariant_linear( const int level, const int num_steps, const ScalarTy
         "T_init",
         grid::shell::local_domain_md_range_policy_nodes( domain ),
         KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r ) {
-            const auto c              = grid::shell::coords( sd, x, y, r, coords, radii );
+            const auto c          = grid::shell::coords( sd, x, y, r, coords, radii );
             T_data( sd, x, y, r ) = 0.3 + 1.7 * c( 2 ); // a + b*z, invariant under rotation about z
         } );
     Kokkos::fence();
@@ -211,9 +214,9 @@ void test_invariant_linear( const int level, const int num_steps, const ScalarTy
     // many steps. A discrete velocity with u.n = 0 at the boundary nodes has no such artifact, because the
     // outer element face is flat and a Q1-interpolated velocity that is tangential at its three nodes is
     // tangential on the whole face.
-    const int  n_rad_nodes = domain.domain_info().subdomain_num_nodes_radially();
-    const auto T_grid      = T.grid_data();
-    const auto T_ref_grid  = T_ref.grid_data();
+    const int  n_rad_nodes            = domain.domain_info().subdomain_num_nodes_radially();
+    const auto T_grid                 = T.grid_data();
+    const auto T_ref_grid             = T_ref.grid_data();
     auto       reset_dirichlet_shells = [&]() {
         Kokkos::parallel_for(
             "reset_dirichlet",
@@ -243,8 +246,8 @@ void test_invariant_linear( const int level, const int num_steps, const ScalarTy
     util::logroot << "    max abs error: " << err_max << std::endl;
     util::logroot << "    escapes      : " << escapes_total << std::endl;
 
-    const auto err_inner = max_abs_difference_shells( T.grid_data(), T_ref.grid_data(), mask, 1,
-                                                      n_rad_nodes - 1, domain.comm() );
+    const auto err_inner =
+        max_abs_difference_shells( T.grid_data(), T_ref.grid_data(), mask, 1, n_rad_nodes - 1, domain.comm() );
     util::logroot << "    max abs error (interior shells only): " << err_inner << std::endl;
 
     check( err_inner < 1e-12, "rotation-invariant linear field is not preserved on the interior shells" );
@@ -256,9 +259,8 @@ void test_invariant_linear( const int level, const int num_steps, const ScalarTy
 // ---------------------------------------------------------------------------------------------------------
 void test_cone_revolution( const int level, const ScalarType cfl )
 {
-    const auto domain =
-        DistributedDomain::create_uniform( level, level, 0.5, 1.0, g_lateral_subdomain_level,
-                                          g_radial_subdomain_level );
+    const auto domain = DistributedDomain::create_uniform(
+        level, level, 0.5, 1.0, g_lateral_subdomain_level, g_radial_subdomain_level );
 
     auto       mask   = grid::setup_node_ownership_mask_data( domain );
     const auto coords = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
@@ -291,20 +293,21 @@ void test_cone_revolution( const int level, const ScalarType cfl )
     MMOCTransport< ScalarType > transport(
         domain,
         mask,
-        fe::wedge::operators::shell::MMOCTransportOptions{ .scheme                       = TimeSteppingScheme::RK4,
-                                                           .interpolation_width          = g_interpolation_width,
-                                                           .velocity_interpolation_width = g_velocity_interpolation_width,
-                                                           .limiter                      = g_limiter,
-                                                           .max_courant                  = cfl } );
+        fe::wedge::operators::shell::MMOCTransportOptions{
+            .scheme                       = TimeSteppingScheme::RK4,
+            .interpolation_width          = g_interpolation_width,
+            .velocity_interpolation_width = g_velocity_interpolation_width,
+            .limiter                      = g_limiter,
+            .max_courant                  = cfl } );
 
-    const ScalarType h           = grid::shell::min_radial_h( domain.domain_info().radii() );
-    const ScalarType t_end       = 2.0 * M_PI;
-    const int        num_steps   = static_cast< int >( std::ceil( t_end / ( cfl * h ) ) );
-    const ScalarType dt          = t_end / num_steps;
-    const int        sub         = MMOCTransport< ScalarType >::substeps_for_accuracy( cfl );
+    const ScalarType h         = grid::shell::min_radial_h( domain.domain_info().radii() );
+    const ScalarType t_end     = 2.0 * M_PI;
+    const int        num_steps = static_cast< int >( std::ceil( t_end / ( cfl * h ) ) );
+    const ScalarType dt        = t_end / num_steps;
+    const int        sub       = MMOCTransport< ScalarType >::substeps_for_accuracy( cfl );
 
-    util::logroot << "  [cone] level=" << level << " cfl=" << cfl << " steps=" << num_steps
-                  << " dt=" << dt << " substeps=" << sub << std::endl;
+    util::logroot << "  [cone] level=" << level << " cfl=" << cfl << " steps=" << num_steps << " dt=" << dt
+                  << " substeps=" << sub << std::endl;
 
     // One frame every vtk_interval steps, so the cone can be watched going round.
     constexpr int  vtk_interval = 25;
@@ -335,8 +338,10 @@ void test_cone_revolution( const int level, const ScalarType cfl )
             "nodal_sums",
             Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
                 { 0, 0, 0, 0 },
-                { static_cast< int >( d.extent( 0 ) ), static_cast< int >( d.extent( 1 ) ),
-                  static_cast< int >( d.extent( 2 ) ), static_cast< int >( d.extent( 3 ) ) } ),
+                { static_cast< int >( d.extent( 0 ) ),
+                  static_cast< int >( d.extent( 1 ) ),
+                  static_cast< int >( d.extent( 2 ) ),
+                  static_cast< int >( d.extent( 3 ) ) } ),
             KOKKOS_LAMBDA( int sd, int x, int y, int r, ScalarType& a, ScalarType& b ) {
                 if ( util::has_flag( mask( sd, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
                 {
@@ -360,8 +365,10 @@ void test_cone_revolution( const int level, const ScalarType cfl )
             "minmax",
             Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
                 { 0, 0, 0, 0 },
-                { static_cast< int >( d.extent( 0 ) ), static_cast< int >( d.extent( 1 ) ),
-                  static_cast< int >( d.extent( 2 ) ), static_cast< int >( d.extent( 3 ) ) } ),
+                { static_cast< int >( d.extent( 0 ) ),
+                  static_cast< int >( d.extent( 1 ) ),
+                  static_cast< int >( d.extent( 2 ) ),
+                  static_cast< int >( d.extent( 3 ) ) } ),
             KOKKOS_LAMBDA( int sd, int x, int y, int r, ScalarType& lo, ScalarType& hi ) {
                 lo = Kokkos::min( lo, d( sd, x, y, r ) );
                 hi = Kokkos::max( hi, d( sd, x, y, r ) );

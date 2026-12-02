@@ -18,10 +18,9 @@
 ///        angle_deg (angle between them), all zero away from the two boundaries, and the velocity
 ///        blocks K_p1_rhat, K_p1_consistent. Usage: test_freeslip_normals [level=5]
 
-#include <mpi.h>
-
 #include <cstdlib>
 #include <iostream>
+#include <mpi.h>
 
 #include "fe/solver_utils.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv_stokes.hpp"
@@ -71,9 +70,8 @@ double pressure_nullspace_residual(
 
     linalg::assign( out, dst.block_1() );
 
-    util::logroot << "K·[0; 1] with " << label << ": ||u||_2 " << norm << " (Neumann ref " << ref_norm
-                  << ", ratio " << norm / ref_norm << "), max|u| " << maxabs << ", max|p| " << p_max
-                  << " (expected 0)" << std::endl;
+    util::logroot << "K·[0; 1] with " << label << ": ||u||_2 " << norm << " (Neumann ref " << ref_norm << ", ratio "
+                  << norm / ref_norm << "), max|u| " << maxabs << ", max|p| " << p_max << " (expected 0)" << std::endl;
     return norm / ref_norm;
 }
 
@@ -94,7 +92,7 @@ int main( int argc, char** argv )
     const auto boundary_mask = grid::shell::setup_boundary_mask_data( domain_fine );
 
     // g = Bᵀ·1 (unconstrained gradient of a constant pressure).
-    BoundaryConditions bcs_neumann = { { CMB, NEUMANN }, { SURFACE, NEUMANN } };
+    BoundaryConditions                                     bcs_neumann = { { CMB, NEUMANN }, { SURFACE, NEUMANN } };
     fe::wedge::operators::shell::GradientKerngen< double > BT(
         domain_fine, domain_coarse, coords, radii, boundary_mask, bcs_neumann );
 
@@ -177,7 +175,7 @@ int main( int argc, char** argv )
     }
 
     // K·[0; 1] with free-slip at both boundaries: r̂ vs consistent normals (isoviscous).
-    BoundaryConditions bcs_freeslip = { { CMB, FREESLIP }, { SURFACE, FREESLIP } };
+    BoundaryConditions       bcs_freeslip = { { CMB, FREESLIP }, { SURFACE, FREESLIP } };
     VectorW1Scalar< double > eta( "eta", domain_fine, mask_fine );
     linalg::assign( eta, 1.0 );
 
@@ -192,10 +190,16 @@ int main( int argc, char** argv )
 
     VectorW1Vec< double, 3 > K_p1_rhat( "K_p1_rhat", domain_fine, mask_fine );
     VectorW1Vec< double, 3 > K_p1_consistent( "K_p1_consistent", domain_fine, mask_fine );
-    const double ratio_rhat = pressure_nullspace_residual(
+    const double             ratio_rhat = pressure_nullspace_residual(
         K_rhat, K_neumann, domain_fine, domain_coarse, mask_fine, mask_coarse, K_p1_rhat, "r̂ normals" );
     const double ratio_consistent = pressure_nullspace_residual(
-        K_consistent, K_neumann, domain_fine, domain_coarse, mask_fine, mask_coarse, K_p1_consistent,
+        K_consistent,
+        K_neumann,
+        domain_fine,
+        domain_coarse,
+        mask_fine,
+        mask_coarse,
+        K_p1_consistent,
         "consistent normals" );
 
     // Consistent normals: exact null mode (round-off). r̂: only approximate, so clearly larger.

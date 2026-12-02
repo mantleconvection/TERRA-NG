@@ -116,7 +116,7 @@ double test( int level, const std::shared_ptr< util::Table >& table )
 
     const auto domain = DistributedDomain::create_uniform_single_subdomain_per_diamond( level, level, 0.5, 1.0 );
 
-    auto mask_data = grid::setup_node_ownership_mask_data( domain );
+    auto mask_data          = grid::setup_node_ownership_mask_data( domain );
     auto boundary_mask_data = grid::shell::setup_boundary_mask_data( domain );
 
     VectorW1Scalar< ScalarType > u( "u", domain, mask_data );

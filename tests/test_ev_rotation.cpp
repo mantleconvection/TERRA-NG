@@ -61,8 +61,8 @@ struct VelocityInterpolator
     {
         const dense::Vec< ScalarType, 3 > c = grid::shell::coords( id, x, y, r, grid_, radii_ );
         data_( id, x, y, r, 0 )             = -c( 1 );
-        data_( id, x, y, r, 1 )             =  c( 0 );
-        data_( id, x, y, r, 2 )             =  0.0;
+        data_( id, x, y, r, 1 )             = c( 0 );
+        data_( id, x, y, r, 2 )             = 0.0;
     }
 };
 
@@ -76,7 +76,7 @@ struct InitialConditionInterpolator
     KOKKOS_INLINE_FUNCTION
     void operator()( const int id, const int x, const int y, const int r ) const
     {
-        const dense::Vec< ScalarType, 3 > c      = grid::shell::coords( id, x, y, r, grid_, radii_ );
+        const dense::Vec< ScalarType, 3 > c = grid::shell::coords( id, x, y, r, grid_, radii_ );
         const dense::Vec< ScalarType, 3 > center{ 0.75, 0.0, 0.0 };
         const ScalarType                  radius = 0.2;
         const ScalarType                  dist   = ( c - center ).norm();
@@ -89,8 +89,8 @@ struct InitialConditionInterpolator
 };
 
 ScalarType compute_l2_relative_error_nodes(
-    const Grid4DDataScalar< ScalarType >&             T,
-    const Grid4DDataScalar< ScalarType >&             T_ref,
+    const Grid4DDataScalar< ScalarType >&              T,
+    const Grid4DDataScalar< ScalarType >&              T_ref,
     const Grid4DDataScalar< grid::NodeOwnershipFlag >& mask )
 {
     ScalarType sum_sq_diff = 0;
@@ -98,8 +98,8 @@ ScalarType compute_l2_relative_error_nodes(
 
     Kokkos::parallel_reduce(
         "l2_err_num",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
         KOKKOS_LAMBDA( int id, int i, int j, int k, ScalarType& acc ) {
             if ( util::has_flag( mask( id, i, j, k ), grid::NodeOwnershipFlag::OWNED ) )
             {
@@ -111,8 +111,8 @@ ScalarType compute_l2_relative_error_nodes(
 
     Kokkos::parallel_reduce(
         "l2_err_den",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
         KOKKOS_LAMBDA( int id, int i, int j, int k, ScalarType& acc ) {
             if ( util::has_flag( mask( id, i, j, k ), grid::NodeOwnershipFlag::OWNED ) )
             {
@@ -125,7 +125,7 @@ ScalarType compute_l2_relative_error_nodes(
 
     ScalarType global_num = 0, global_den = 0;
     MPI_Allreduce( &sum_sq_diff, &global_num, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-    MPI_Allreduce( &sum_sq_ref,  &global_den, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+    MPI_Allreduce( &sum_sq_ref, &global_den, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
 
     return ( global_den < 1e-30 ) ? 0.0 : std::sqrt( global_num / global_den );
 }
@@ -135,8 +135,8 @@ ScalarType max_entry_nodes( const Grid4DDataScalar< ScalarType >& x )
     ScalarType max_val = std::numeric_limits< ScalarType >::lowest();
     Kokkos::parallel_reduce(
         "max_entry_nodes",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
         KOKKOS_LAMBDA( int id, int i, int j, int k, ScalarType& lmax ) {
             lmax = Kokkos::max( lmax, x( id, i, j, k ) );
         },
@@ -151,14 +151,18 @@ struct ZeroCallback
     double zero_;
 
     KOKKOS_INLINE_FUNCTION double operator()(
-        const int local_subdomain_id, const int x_cell, const int y_cell, const int r_cell, const int wedge, const dense::Vec< double, 3 > qp
-    ) const
+        const int                     local_subdomain_id,
+        const int                     x_cell,
+        const int                     y_cell,
+        const int                     r_cell,
+        const int                     wedge,
+        const dense::Vec< double, 3 > qp ) const
     {
         return zero_;
     }
 };
 
-struct CoeffConfigT 
+struct CoeffConfigT
 {
     using DiffusionCoeffT        = ZeroCallback;
     using InternalHeatingCoeffT  = ZeroCallback;
@@ -189,27 +193,31 @@ int test( const int level )
     linalg::assign( eta_shear, ScalarType( 0 ) );
 
     // Per-wedge ν_h field (new EV API): extents (n_sub, N-1, N-1, N_r-1, num_wedges).
-    const auto num_sub = static_cast< long long >( domain.subdomains().size() );
-    const auto nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
-    const auto nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
+    const auto                     num_sub = static_cast< long long >( domain.subdomains().size() );
+    const auto                     nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
+    const auto                     nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
     Grid5DDataScalar< ScalarType > nu_h_wedge(
         "nu_h_wedge", num_sub, nx_c, nx_c, nr_c, fe::wedge::num_wedges_per_hex_cell );
 
     // κ as a per-wedge field for the Galerkin Laplacian projection.  κ=0 for
     // the pure-rotation test ⇒ A_kappa·T = 0 ⇒ lap_T = 0 ⇒ ν_h reduces to its
     // velocity-only bound  (alpha_max · h_w · |u|).
-    const ScalarType diffusivity = ScalarType( 0 );
+    const ScalarType               diffusivity = ScalarType( 0 );
     Grid5DDataScalar< ScalarType > kappa_wedge(
         "kappa_wedge", num_sub, nx_c, nx_c, nr_c, fe::wedge::num_wedges_per_hex_cell );
     kernels::common::set_constant( kappa_wedge, diffusivity );
 
     // Initialise velocity and temperature.
-    Kokkos::parallel_for( "velocity_init", local_domain_md_range_policy_nodes( domain ),
-                          VelocityInterpolator{ coords_shell, coords_radii, u.grid_data() } );
-    Kokkos::parallel_for( "temperature_init", local_domain_md_range_policy_nodes( domain ),
-                          InitialConditionInterpolator{ coords_shell, coords_radii, T.grid_data() } );
+    Kokkos::parallel_for(
+        "velocity_init",
+        local_domain_md_range_policy_nodes( domain ),
+        VelocityInterpolator{ coords_shell, coords_radii, u.grid_data() } );
+    Kokkos::parallel_for(
+        "temperature_init",
+        local_domain_md_range_policy_nodes( domain ),
+        InitialConditionInterpolator{ coords_shell, coords_radii, T.grid_data() } );
     Kokkos::fence();
-    Kokkos::deep_copy( T_ref.grid_data(),  T.grid_data() );
+    Kokkos::deep_copy( T_ref.grid_data(), T.grid_data() );
     Kokkos::deep_copy( T_prev.grid_data(), T.grid_data() ); // first-step bootstrap: ∂_t E ≈ 0
 
     // Time stepping.
@@ -224,9 +232,18 @@ int test( const int level )
     //   A_kappa: WedgeConstantDivKGrad(κ-uniform) — Galerkin Laplacian → projected to W1 by /M_lumped.
     //   A_evdiff: WedgeConstantDivKGrad(ν_h_wedge) — explicit EV stabilization on the RHS.
     using AD = fe::wedge::operators::shell::UnsteadyAdvectionDiffusionSUPGKerngen< ScalarType >;
-    AD A(   domain, coords_shell, coords_radii, boundary_mask_data, u, diffusivity, dt, /*treat_boundary=*/true );
+    AD A( domain, coords_shell, coords_radii, boundary_mask_data, u, diffusivity, dt, /*treat_boundary=*/true );
     AD A_n( domain, coords_shell, coords_radii, boundary_mask_data, u, diffusivity, dt, /*treat_boundary=*/false );
-    AD A_d( domain, coords_shell, coords_radii, boundary_mask_data, u, diffusivity, dt, /*treat_boundary=*/false, /*diagonal=*/true );
+    AD A_d(
+        domain,
+        coords_shell,
+        coords_radii,
+        boundary_mask_data,
+        u,
+        diffusivity,
+        dt,
+        /*treat_boundary=*/false,
+        /*diagonal=*/true );
     A.set_supg_enabled( false );
     A_n.set_supg_enabled( false );
     A_d.set_supg_enabled( false );
@@ -235,7 +252,7 @@ int test( const int level )
     Mass M( domain, coords_shell, coords_radii, false );
 
     using EVDiffOp = fe::wedge::operators::shell::WedgeConstantDivKGrad< ScalarType >;
-    EVDiffOp A_kappa(  domain, coords_shell, coords_radii, kappa_wedge );
+    EVDiffOp A_kappa( domain, coords_shell, coords_radii, kappa_wedge );
     EVDiffOp A_evdiff( domain, coords_shell, coords_radii, nu_h_wedge );
 
     // M_lumped = M · 1_vec  (used to project K·T → W1-nodal lap field).
@@ -247,8 +264,8 @@ int test( const int level )
     }
 
     // FGMRES setup for the (M + dt·A)·T = f solve.
-    constexpr int restart = 30;
-    auto          table   = std::make_shared< util::Table >();
+    constexpr int                               restart = 30;
+    auto                                        table   = std::make_shared< util::Table >();
     std::vector< VectorW1Scalar< ScalarType > > fgmres_tmps;
     fgmres_tmps.reserve( 2 * restart + 4 );
     for ( int i = 0; i < 2 * restart + 4; ++i )
@@ -265,16 +282,14 @@ int test( const int level )
 
     const fe::wedge::operators::shell::EntropyViscosityParameters< ScalarType > ev_params{};
 
-    constexpr int vtk_interval = 10;
+    constexpr int  vtk_interval = 10;
     io::XDMFOutput xdmf( "test_ev_rotation_out", domain, coords_shell, coords_radii );
     xdmf.add( T.grid_data() );
-    xdmf.write(0);
+    xdmf.write( 0 );
 
     util::logroot << "Running EV rotation test"
-                  << "  level=" << level << "  dt=" << dt
-                  << "  steps=" << n_timesteps << "  T_end=" << T_end
-                  << "  alpha_max=" << ev_params.alpha_max
-                  << "  alpha_E=" << ev_params.alpha_E << "\n";
+                  << "  level=" << level << "  dt=" << dt << "  steps=" << n_timesteps << "  T_end=" << T_end
+                  << "  alpha_max=" << ev_params.alpha_max << "  alpha_E=" << ev_params.alpha_E << "\n";
 
     ScalarType t_min_worst = kernels::common::min_entry( T.grid_data() );
     ScalarType t_max_worst = max_entry_nodes( T.grid_data() );
@@ -307,10 +322,22 @@ int test( const int level )
         // 2) entropy stats and ν_h per wedge.
         const auto stats = fe::wedge::operators::shell::compute_entropy_stats(
             T, mask_data, domain, coords_shell, coords_radii, ev_params );
-        fe::wedge::operators::shell::compute_nu_h<double, CoeffConfigT>(
-            nu_h_wedge, T, T_prev, eta_shear, u, lap_T.grid_data(),
-            domain, coords_shell, coords_radii, dt, stats, ev_params,
-            ZeroCallback( 0.0 ), ZeroCallback( 0.0 ), ZeroCallback( 0.0 ) );
+        fe::wedge::operators::shell::compute_nu_h< double, CoeffConfigT >(
+            nu_h_wedge,
+            T,
+            T_prev,
+            eta_shear,
+            u,
+            lap_T.grid_data(),
+            domain,
+            coords_shell,
+            coords_radii,
+            dt,
+            stats,
+            ev_params,
+            ZeroCallback( 0.0 ),
+            ZeroCallback( 0.0 ),
+            ZeroCallback( 0.0 ) );
 
         // 3) rhs_ev = ∫ ν_h ∇T · ∇φ_i  (explicit EV stabilization).
         linalg::apply( A_evdiff, T, rhs_ev );
@@ -338,25 +365,24 @@ int test( const int level )
 
         if ( ts % vtk_interval == 0 )
         {
-            xdmf.write(0);
-            util::logroot << "  ts=" << ts << "  t=" << ts * dt
-                          << "  l2_rel_err=" << l2_rel_err
+            xdmf.write( 0 );
+            util::logroot << "  ts=" << ts << "  t=" << ts * dt << "  l2_rel_err=" << l2_rel_err
                           << "  T_min=" << t_min_step << "  T_max=" << t_max_step << "\n";
         }
     }
-    xdmf.write(0);
+    xdmf.write( 0 );
 
     const ScalarType final_l2_rel = compute_l2_relative_error_nodes( T.grid_data(), T_ref.grid_data(), mask_data );
 
     util::logroot << "\n================================================================\n"
                   << " EV rotation summary (level=" << level << ")\n"
                   << "================================================================\n"
-                  << "  final L2 relative error vs. initial: "
-                  << std::scientific << std::setprecision( 6 ) << final_l2_rel << "\n"
-                  << "  worst T min:                         "
-                  << std::scientific << std::setprecision( 3 ) << t_min_worst << "\n"
-                  << "  worst T max:                         "
-                  << std::scientific << std::setprecision( 3 ) << t_max_worst << "\n";
+                  << "  final L2 relative error vs. initial: " << std::scientific << std::setprecision( 6 )
+                  << final_l2_rel << "\n"
+                  << "  worst T min:                         " << std::scientific << std::setprecision( 3 )
+                  << t_min_worst << "\n"
+                  << "  worst T max:                         " << std::scientific << std::setprecision( 3 )
+                  << t_max_worst << "\n";
 
     // Assertion: trajectory must be physical.
     //   * No NaN/Inf in final field (caught by std::isfinite of L2 error).
@@ -369,8 +395,7 @@ int test( const int level )
     }
     if ( final_l2_rel > 0.5 )
     {
-        util::logroot << "FAIL: final L2 relative error = " << final_l2_rel
-                      << " exceeds 0.5 threshold\n";
+        util::logroot << "FAIL: final L2 relative error = " << final_l2_rel << " exceeds 0.5 threshold\n";
         return 1;
     }
     return 0;

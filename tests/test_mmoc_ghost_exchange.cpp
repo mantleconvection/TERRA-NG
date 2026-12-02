@@ -20,9 +20,8 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
-#include <vector>
-
 #include <mpi.h>
+#include <vector>
 
 #include "fe/wedge/sl/ghost_exchange.hpp"
 #include "fe/wedge/sl/ghosted_geometry.hpp"
@@ -36,11 +35,10 @@ using ScalarType = double;
 
 using fe::wedge::sl::GhostExchange;
 using fe::wedge::sl::IndexBounds;
-using fe::wedge::sl::WedgeCell;
 using fe::wedge::sl::to_ghosted_index;
+using fe::wedge::sl::WedgeCell;
 
-namespace
-{
+namespace {
 
 constexpr ScalarType kUnwritten = 1e30;
 
@@ -62,24 +60,28 @@ void check( const bool ok, const std::string& what )
 
 } // namespace
 
-void test( const int level, const int subdomain_level = 0, const ScalarType r_lo = 0.5,
-           const ScalarType r_hi = 1.0, const int ghost_width = fe::wedge::sl::default_ghost_width )
+void test(
+    const int        level,
+    const int        subdomain_level = 0,
+    const ScalarType r_lo            = 0.5,
+    const ScalarType r_hi            = 1.0,
+    const int        ghost_width     = fe::wedge::sl::default_ghost_width )
 {
     // subdomain_level > 0 splits every diamond into (2^k)^2 x 2^k subdomains, which is what the mantle
     // circulation app runs with -- and which creates many more interface corners than one subdomain per
     // diamond does.
-    const auto domain = grid::shell::DistributedDomain::create_uniform(
-        level, level, r_lo, r_hi, subdomain_level, subdomain_level );
+    const auto domain =
+        grid::shell::DistributedDomain::create_uniform( level, level, r_lo, r_hi, subdomain_level, subdomain_level );
 
     const GhostExchange exchange( domain, ghost_width );
     std::cout << "level " << level << ", subdomain level " << subdomain_level << ", ghost width " << ghost_width
               << std::endl;
 
-    const int num_sub  = exchange.num_subdomains();
-    const int n_lat    = exchange.num_nodes_lateral();
-    const int n_rad    = exchange.num_nodes_radial();
-    const int n_lat_g  = exchange.num_nodes_lateral_ghosted();
-    const int n_rad_g  = exchange.num_nodes_radial_ghosted();
+    const int num_sub = exchange.num_subdomains();
+    const int n_lat   = exchange.num_nodes_lateral();
+    const int n_rad   = exchange.num_nodes_radial();
+    const int n_lat_g = exchange.num_nodes_lateral_ghosted();
+    const int n_rad_g = exchange.num_nodes_radial_ghosted();
 
     const auto coords_owned = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
     const auto radii_owned  = grid::shell::subdomain_shell_radii< ScalarType >( domain );
@@ -89,12 +91,12 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
     // The unit-sphere directions do not vary radially; pin an owned radial layer for point location.
     const fe::wedge::sl::RadialSliceCoords< decltype( coords_g ) > lateral_g{ coords_g, ghost_width };
 
-    const auto lateral_valid = fe::wedge::sl::ghosted_lateral_validity< ScalarType >( exchange, coords_g );
-    const auto radii_g  = fe::wedge::sl::ghosted_shell_radii< ScalarType >( domain, exchange );
+    const auto lateral_valid  = fe::wedge::sl::ghosted_lateral_validity< ScalarType >( exchange, coords_g );
+    const auto radii_g        = fe::wedge::sl::ghosted_shell_radii< ScalarType >( domain, exchange );
     const auto [r_min, r_max] = fe::wedge::sl::shell_radius_bounds< ScalarType >( domain );
 
-    std::cout << "level=" << level << " sub_lvl=" << subdomain_level << "  subdomains=" << num_sub << "  nodes " << n_lat << "^2 x " << n_rad
-              << "  ghosted " << n_lat_g << "^2 x " << n_rad_g << std::endl;
+    std::cout << "level=" << level << " sub_lvl=" << subdomain_level << "  subdomains=" << num_sub << "  nodes "
+              << n_lat << "^2 x " << n_rad << "  ghosted " << n_lat_g << "^2 x " << n_rad_g << std::endl;
 
     // ---- a scalar field carrying a linear function of position -------------------------------------------
     grid::Grid4DDataScalar< ScalarType > f_owned( "f_owned", num_sub, n_lat, n_lat, n_rad );
@@ -115,17 +117,23 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
 
     // ---- 1 + 2: consistency and geometry of the ghost layer ----------------------------------------------
     {
-        long long num_ghost_written = 0;
-        long long num_ghost_total   = 0;
-        ScalarType max_consistency  = 0.0;
-        ScalarType max_norm_error   = 0.0;
+        long long  num_ghost_written = 0;
+        long long  num_ghost_total   = 0;
+        ScalarType max_consistency   = 0.0;
+        ScalarType max_norm_error    = 0.0;
 
         Kokkos::parallel_reduce(
             "ghost_consistency",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                        { num_sub, n_lat_g, n_lat_g, n_rad_g } ),
-            KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r, long long& written,
-                           long long& total, ScalarType& consistency, ScalarType& norm_err ) {
+            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { num_sub, n_lat_g, n_lat_g, n_rad_g } ),
+            KOKKOS_LAMBDA(
+                const int   sd,
+                const int   x,
+                const int   y,
+                const int   r,
+                long long&  written,
+                long long&  total,
+                ScalarType& consistency,
+                ScalarType& norm_err ) {
                 const bool interior = x >= ghost_width && x < n_lat_g - ghost_width && y >= ghost_width &&
                                       y < n_lat_g - ghost_width && r >= ghost_width && r < n_rad_g - ghost_width;
                 if ( interior )
@@ -144,7 +152,7 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                 norm_err = Kokkos::max( norm_err, Kokkos::abs( p.norm() - ScalarType( 1 ) ) );
 
                 const ScalarType expected = linear_field( p * radii_g( sd, r ) );
-                consistency = Kokkos::max( consistency, Kokkos::abs( f_g( sd, x, y, r ) - expected ) );
+                consistency               = Kokkos::max( consistency, Kokkos::abs( f_g( sd, x, y, r ) - expected ) );
             },
             num_ghost_written,
             num_ghost_total,
@@ -175,8 +183,15 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
         Kokkos::parallel_reduce(
             "locate_across_seams",
             Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { num_sub, n_lat, n_lat, n_rad } ),
-            KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r, long long& samples,
-                           long long& escaped, long long& clamped, ScalarType& err ) {
+            KOKKOS_LAMBDA(
+                const int   sd,
+                const int   x,
+                const int   y,
+                const int   r,
+                long long&  samples,
+                long long&  escaped,
+                long long&  clamped,
+                ScalarType& err ) {
                 const bool near_boundary = x <= 1 || y <= 1 || x >= n_lat - 2 || y >= n_lat - 2;
                 if ( !near_boundary )
                     return;
@@ -191,7 +206,7 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                 const auto X0 = p * radii_g( sd, gr );
 
                 // Local mesh width from an adjacent lateral node.
-                const int nx = ( x + 1 < n_lat ) ? x + 1 : x - 1;
+                const int                   nx = ( x + 1 < n_lat ) ? x + 1 : x - 1;
                 dense::Vec< ScalarType, 3 > q;
                 for ( int d = 0; d < 3; ++d )
                     q( d ) = coords_g( sd, to_ghosted_index( nx, ghost_width ), gy, gr, d );
@@ -203,18 +218,21 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                 dense::Vec< ScalarType, 3 > tmp{ ScalarType( 0 ), ScalarType( 0 ), ScalarType( 1 ) };
                 if ( Kokkos::abs( e_r( 2 ) ) > ScalarType( 0.9 ) )
                     tmp = dense::Vec< ScalarType, 3 >{ ScalarType( 1 ), ScalarType( 0 ), ScalarType( 0 ) };
-                dense::Vec< ScalarType, 3 > e1{ e_r( 1 ) * tmp( 2 ) - e_r( 2 ) * tmp( 1 ),
-                                                e_r( 2 ) * tmp( 0 ) - e_r( 0 ) * tmp( 2 ),
-                                                e_r( 0 ) * tmp( 1 ) - e_r( 1 ) * tmp( 0 ) };
+                dense::Vec< ScalarType, 3 > e1{
+                    e_r( 1 ) * tmp( 2 ) - e_r( 2 ) * tmp( 1 ),
+                    e_r( 2 ) * tmp( 0 ) - e_r( 0 ) * tmp( 2 ),
+                    e_r( 0 ) * tmp( 1 ) - e_r( 1 ) * tmp( 0 ) };
                 e1 = e1 * ( ScalarType( 1 ) / e1.norm() );
-                dense::Vec< ScalarType, 3 > e2{ e_r( 1 ) * e1( 2 ) - e_r( 2 ) * e1( 1 ),
-                                                e_r( 2 ) * e1( 0 ) - e_r( 0 ) * e1( 2 ),
-                                                e_r( 0 ) * e1( 1 ) - e_r( 1 ) * e1( 0 ) };
+                dense::Vec< ScalarType, 3 > e2{
+                    e_r( 1 ) * e1( 2 ) - e_r( 2 ) * e1( 1 ),
+                    e_r( 2 ) * e1( 0 ) - e_r( 0 ) * e1( 2 ),
+                    e_r( 0 ) * e1( 1 ) - e_r( 1 ) * e1( 0 ) };
 
-                const WedgeCell seed{ to_ghosted_index( Kokkos::min( x, n_lat - 2 ), ghost_width ),
-                                      to_ghosted_index( Kokkos::min( y, n_lat - 2 ), ghost_width ),
-                                      to_ghosted_index( Kokkos::min( r, n_rad - 2 ), ghost_width ),
-                                      0 };
+                const WedgeCell seed{
+                    to_ghosted_index( Kokkos::min( x, n_lat - 2 ), ghost_width ),
+                    to_ghosted_index( Kokkos::min( y, n_lat - 2 ), ghost_width ),
+                    to_ghosted_index( Kokkos::min( r, n_rad - 2 ), ghost_width ),
+                    0 };
 
                 for ( int k = 0; k < 8; ++k )
                 {
@@ -223,7 +241,17 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                     const auto       X     = X0 + dir * ( ScalarType( 0.75 ) * h );
 
                     const auto res = fe::wedge::sl::locate_point(
-                        X, sd, seed, lateral_g, radii_g, bounds, 8, ScalarType( 1e-12 ), true, r_min, r_max,
+                        X,
+                        sd,
+                        seed,
+                        lateral_g,
+                        radii_g,
+                        bounds,
+                        8,
+                        ScalarType( 1e-12 ),
+                        true,
+                        r_min,
+                        r_max,
                         lateral_valid );
 
                     samples += 1;
@@ -238,8 +266,8 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                         continue;
                     }
 
-                    const ScalarType interpolated = fe::wedge::sl::evaluate_q1_scalar(
-                        f_g, sd, res.cell, res.xi, res.eta, res.zeta );
+                    const ScalarType interpolated =
+                        fe::wedge::sl::evaluate_q1_scalar( f_g, sd, res.cell, res.xi, res.eta, res.zeta );
                     err = Kokkos::max( err, Kokkos::abs( interpolated - linear_field( X ) ) );
                 }
             },
@@ -251,8 +279,8 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
 
         std::cout << "  seam samples        : " << num_samples << std::endl;
         std::cout << "  escaped             : " << num_escaped << "  ("
-                  << ( 100.0 * static_cast< double >( num_escaped ) / static_cast< double >( num_samples ) )
-                  << "%)" << std::endl;
+                  << ( 100.0 * static_cast< double >( num_escaped ) / static_cast< double >( num_samples ) ) << "%)"
+                  << std::endl;
         std::cout << "  radially clamped    : " << num_clamped << std::endl;
         std::cout << "  max interp error    : " << max_error << std::endl;
 
@@ -266,20 +294,20 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
     // ghost to the owned node it diagonally extends, in units of the local mesh width: a correct corner sits at
     // about sqrt(2), a wrong one does not.
     {
-        const int last = n_lat_g - 1;
+        const int last          = n_lat_g - 1;
         const int corners[4][2] = { { 0, 0 }, { 0, last }, { last, 0 }, { last, last } };
         // Reference against the nearest *owned* diagonal node, which is ghost_width steps in; at width 1 that
         // is the immediate neighbour, as before.
-        const int     gw        = ghost_width;
-        const int     inner[4][2] = { { gw, gw }, { gw, last - gw }, { last - gw, gw }, { last - gw, last - gw } };
+        const int gw          = ghost_width;
+        const int inner[4][2] = { { gw, gw }, { gw, last - gw }, { last - gw, gw }, { last - gw, last - gw } };
 
         auto coords_h = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_g.comp_[0] );
         auto cy_h     = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_g.comp_[1] );
         auto cz_h     = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_g.comp_[2] );
 
         auto dir = [&]( int sd, int x, int y ) {
-            return dense::Vec< ScalarType, 3 >{ coords_h( sd, x, y, ghost_width ), cy_h( sd, x, y, ghost_width ),
-                                                cz_h( sd, x, y, ghost_width ) };
+            return dense::Vec< ScalarType, 3 >{
+                coords_h( sd, x, y, ghost_width ), cy_h( sd, x, y, ghost_width ), cz_h( sd, x, y, ghost_width ) };
         };
 
         int    num_bad = 0;
@@ -303,8 +331,7 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                     ++num_bad;
                     if ( num_bad <= 6 )
                         std::cout << "    corner ghost off: sd=" << sd << " corner(" << corners[k][0] << ","
-                                  << corners[k][1] << ")  d/h=" << d << " (expected ~" << expected << ")"
-                                  << std::endl;
+                                  << corners[k][1] << ")  d/h=" << d << " (expected ~" << expected << ")" << std::endl;
                 }
             }
         }
@@ -312,17 +339,16 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
         // signed area ratio against a reference owned wedge, alongside d/h.
         {
             auto det_ratio = [&]( int sd, int cx_, int cy_ ) {
-                auto tri_det = [&]( dense::Vec< ScalarType, 3 > a, dense::Vec< ScalarType, 3 > b,
-                                    dense::Vec< ScalarType, 3 > c ) {
-                    return dense::Mat< ScalarType, 3, 3 >::from_col_vecs( a, b, c ).det();
-                };
+                auto tri_det =
+                    [&]( dense::Vec< ScalarType, 3 > a, dense::Vec< ScalarType, 3 > b, dense::Vec< ScalarType, 3 > c ) {
+                        return dense::Mat< ScalarType, 3, 3 >::from_col_vecs( a, b, c ).det();
+                    };
                 const int  m   = n_lat_g / 2;
                 const auto ref = tri_det( dir( sd, m, m ), dir( sd, m + 1, m ), dir( sd, m, m + 1 ) );
                 // The hex cell whose far corner is this ghost corner.
-                const int  hx  = ( cx_ == 0 ) ? 0 : cx_ - 1;
-                const int  hy  = ( cy_ == 0 ) ? 0 : cy_ - 1;
-                const auto d0 =
-                    tri_det( dir( sd, hx, hy ), dir( sd, hx + 1, hy ), dir( sd, hx, hy + 1 ) ) / ref;
+                const int  hx = ( cx_ == 0 ) ? 0 : cx_ - 1;
+                const int  hy = ( cy_ == 0 ) ? 0 : cy_ - 1;
+                const auto d0 = tri_det( dir( sd, hx, hy ), dir( sd, hx + 1, hy ), dir( sd, hx, hy + 1 ) ) / ref;
                 const auto d1 =
                     tri_det( dir( sd, hx + 1, hy + 1 ), dir( sd, hx, hy + 1 ), dir( sd, hx + 1, hy ) ) / ref;
                 return std::min( d0, d1 );
@@ -353,8 +379,8 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
         // orientation -- so what is asserted here is structural: only diagonal corners may ever be rejected,
         // some must be (a mask that rejects nothing means the detection has silently stopped working), and the
         // rejected set must stay a vanishing fraction of the block.
-        const auto validity    = fe::wedge::sl::ghosted_lateral_validity< ScalarType >( exchange, coords_g );
-        int        num_invalid = 0;
+        const auto validity               = fe::wedge::sl::ghosted_lateral_validity< ScalarType >( exchange, coords_g );
+        int        num_invalid            = 0;
         int        num_non_corner_invalid = 0;
         Kokkos::parallel_reduce(
             "count_invalid",
@@ -365,10 +391,10 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                 acc += 1;
                 // The degenerate region is the ghost_width x ghost_width block at each corner: with a layer
                 // wider than one node every node of that block lies diagonally outside the subdomain.
-                const int     gw        = ghost_width;
-                const bool    corner_x  = ( x < gw ) || ( x >= n_lat_g - gw );
-                const bool    corner_y  = ( y < gw ) || ( y >= n_lat_g - gw );
-                const bool    is_corner = corner_x && corner_y;
+                const int  gw        = ghost_width;
+                const bool corner_x  = ( x < gw ) || ( x >= n_lat_g - gw );
+                const bool corner_y  = ( y < gw ) || ( y >= n_lat_g - gw );
+                const bool is_corner = corner_x && corner_y;
                 if ( !is_corner )
                     non_corner += 1;
             },
@@ -381,8 +407,9 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
 
         check( num_non_corner_invalid == 0, "validity mask rejected a node that is not a diagonal corner" );
         check( num_invalid > 0, "validity mask rejected nothing -- degenerate-corner detection is not firing" );
-        check( num_invalid <= 4 * ghost_width * ghost_width * num_sub,
-               "validity mask rejected more than the four corner blocks per subdomain" );
+        check(
+            num_invalid <= 4 * ghost_width * ghost_width * num_sub,
+            "validity mask rejected more than the four corner blocks per subdomain" );
     }
 
     // ---- 4: every owned node must be locatable from the transport's seed rule -----------------------------
@@ -391,9 +418,9 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
     {
         const IndexBounds bounds{ n_lat_g, n_lat_g, n_rad_g };
 
-        constexpr int                   max_reported = 16;
-        Kokkos::View< int* [4] >        failed_nodes( "failed_nodes", max_reported );
-        Kokkos::View< int >             num_reported( "num_reported" );
+        constexpr int            max_reported = 16;
+        Kokkos::View< int* [4] > failed_nodes( "failed_nodes", max_reported );
+        Kokkos::View< int >      num_reported( "num_reported" );
 
         long long num_failed = 0;
 
@@ -410,13 +437,24 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
                     p( d ) = coords_g( sd, gx, gy, gr, d );
                 const auto X = p * radii_g( sd, gr );
 
-                const WedgeCell seed{ to_ghosted_index( Kokkos::min( x, n_lat - 2 ), ghost_width ),
-                                      to_ghosted_index( Kokkos::min( y, n_lat - 2 ), ghost_width ),
-                                      to_ghosted_index( Kokkos::min( r, n_rad - 2 ), ghost_width ),
-                                      0 };
+                const WedgeCell seed{
+                    to_ghosted_index( Kokkos::min( x, n_lat - 2 ), ghost_width ),
+                    to_ghosted_index( Kokkos::min( y, n_lat - 2 ), ghost_width ),
+                    to_ghosted_index( Kokkos::min( r, n_rad - 2 ), ghost_width ),
+                    0 };
 
                 const auto res = fe::wedge::sl::locate_point(
-                    X, sd, seed, lateral_g, radii_g, bounds, 8, ScalarType( 1e-12 ), true, r_min, r_max,
+                    X,
+                    sd,
+                    seed,
+                    lateral_g,
+                    radii_g,
+                    bounds,
+                    8,
+                    ScalarType( 1e-12 ),
+                    true,
+                    r_min,
+                    r_max,
                     lateral_valid );
 
                 if ( !res.found )
@@ -439,9 +477,9 @@ void test( const int level, const int subdomain_level = 0, const ScalarType r_lo
         std::cout << "  self-location failures: " << num_failed << std::endl;
         for ( int i = 0; i < std::min< long long >( num_failed, max_reported ); ++i )
         {
-            std::cout << "    node cannot locate itself: sd=" << failed_h( i, 0 ) << " (" << failed_h( i, 1 )
-                      << "," << failed_h( i, 2 ) << "," << failed_h( i, 3 ) << ")  [n_lat=" << n_lat
-                      << ", n_rad=" << n_rad << "]" << std::endl;
+            std::cout << "    node cannot locate itself: sd=" << failed_h( i, 0 ) << " (" << failed_h( i, 1 ) << ","
+                      << failed_h( i, 2 ) << "," << failed_h( i, 3 ) << ")  [n_lat=" << n_lat << ", n_rad=" << n_rad
+                      << "]" << std::endl;
         }
 
         check( num_failed == 0, "some owned nodes cannot locate themselves" );
@@ -454,9 +492,9 @@ int main( int argc, char** argv )
 
     test( 3 );
     test( 4 );
-    test( 4, 1 );                  // the mantle circulation app's decomposition
-    test( 4, 1, 1.22, 2.22 );      // ... and its geometry
-    test( 4, 1, 1.22, 2.22, 1 );   // other ghost widths
+    test( 4, 1 );                // the mantle circulation app's decomposition
+    test( 4, 1, 1.22, 2.22 );    // ... and its geometry
+    test( 4, 1, 1.22, 2.22, 1 ); // other ghost widths
     test( 4, 1, 1.22, 2.22, 4 );
 
     int failures = g_failures;

@@ -57,7 +57,6 @@ using grid::shell::BoundaryConditionFlag::NEUMANN;
 using grid::shell::ShellBoundaryFlag::BOUNDARY;
 using grid::shell::ShellBoundaryFlag::CMB;
 using grid::shell::ShellBoundaryFlag::SURFACE;
-using terra::grid::shell::BoundaryConditions;
 using linalg::DiagonallyScaledOperator;
 using linalg::VectorW1IsoW2W1;
 using linalg::VectorW1Scalar;
@@ -65,6 +64,7 @@ using linalg::VectorW1Vec;
 using linalg::solvers::DiagonalSolver;
 using linalg::solvers::power_iteration;
 using linalg::solvers::TwoGridGCA;
+using terra::grid::shell::BoundaryConditions;
 
 struct SolutionVelocityInterpolator
 {
@@ -169,7 +169,7 @@ struct RHSVelocityInterpolator
     void operator()( const int local_subdomain_id, const int x, const int y, const int r ) const
     {
         const dense::Vec< double, 3 > coords = grid::shell::coords( local_subdomain_id, x, y, r, grid_, radii_ );
-        
+
         const double x0 = 4 * coords( 2 );
 
         data_( local_subdomain_id, x, y, r, 0 ) =
@@ -184,7 +184,7 @@ struct RHSVelocityInterpolator
             -8.0 * ( Kokkos::sin( coords( 2 ) ) + 2 ) * Kokkos::cos( 2 * coords( 1 ) ) +
             2 * Kokkos::sin( 4 * coords( 0 ) ) * Kokkos::sin( 8 * coords( 1 ) ) * Kokkos::cos( 2 * coords( 2 ) );
 
-/*        
+        /*        
         {
             const double x0  = Kokkos::pow( cy, 3 );
             const double x1  = Kokkos::pow( cx, 2 );
@@ -213,7 +213,7 @@ struct RHSVelocityInterpolator
                    2.0 * x3 * x4 + 2.0 * x4 * x7 * x8;
         }
         data_( local_subdomain_id, x, y, r, 2 ) = 0;
-     */   
+     */
     }
 };
 
@@ -518,11 +518,10 @@ std::tuple< double, double, int > test( int min_level, int max_level, const std:
         stok_vecs["f"], coords_shell[velocity_level], boundary_mask_data[velocity_level], CMB );
     fe::strong_algebraic_freeslip_enforcement_in_place(
         u, coords_shell[velocity_level], boundary_mask_data[velocity_level], CMB );
-    
+
     //terra::linalg::trafo::cartesian_to_normal_tangential_in_place< ScalarType, ScalarType >(
     //    u.block_1(), coords_shell[velocity_level], boundary_mask_data[velocity_level], CMB );
 
-  
     io::XDMFOutput xdmf(
         "out_eps", domains[velocity_level], coords_shell[velocity_level], coords_radii[velocity_level] );
     xdmf.add( stok_vecs["f"].block_1().grid_data() );

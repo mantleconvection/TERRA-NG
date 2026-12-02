@@ -43,12 +43,9 @@ struct VectorFieldInterpolator
     {
         const auto coords = grid::shell::coords( local_subdomain_id, x, y, r, grid_, radii_ );
 
-        data_( local_subdomain_id, x, y, r, 0 ) =
-            Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 1 ) =
-            Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
-        data_( local_subdomain_id, x, y, r, 2 ) =
-            Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 0 ) = Kokkos::sin( 2.0 * coords( 0 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 1 ) = Kokkos::sin( 3.0 * coords( 1 ) ) * Kokkos::sinh( coords( 1 ) );
+        data_( local_subdomain_id, x, y, r, 2 ) = Kokkos::sin( 4.0 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
     }
 };
 
@@ -74,8 +71,7 @@ struct ScalarCoeffInterpolator
         const auto rr     = radii_( local_subdomain_id, r );
 
         data_( local_subdomain_id, x, y, r ) =
-            1.0 + 0.1 * ( rr - 0.75 ) +
-            0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
+            1.0 + 0.1 * ( rr - 0.75 ) + 0.05 * Kokkos::cos( coords( 0 ) ) * Kokkos::cosh( 0.25 * coords( 1 ) );
     }
 };
 
@@ -115,10 +111,7 @@ void compare_hex_vs_default( int level, bool diagonal, int repeats = 5 )
     // Dirichlet/Dirichlet BCs select the FastDirichletNeumann path; the hex path
     // is an opt-in alternative under the same BC family but uses a different
     // quadrature (1-pt Gauss on the hex instead of 1x1 Felippa on 2 wedges).
-    BoundaryConditions bcs_dirichlet_dirichlet = {
-        { CMB, DIRICHLET },
-        { SURFACE, DIRICHLET }
-    };
+    BoundaryConditions bcs_dirichlet_dirichlet = { { CMB, DIRICHLET }, { SURFACE, DIRICHLET } };
 
     // Default DN operator (uses the thread-per-cell FastDirichletNeumann path).
     Op op_default(
@@ -150,7 +143,7 @@ void compare_hex_vs_default( int level, bool diagonal, int repeats = 5 )
 
     // Warmup
     linalg::apply( op_default, src, dst_default );
-    linalg::apply( op_hex,     src, dst_hex );
+    linalg::apply( op_hex, src, dst_hex );
     Kokkos::fence();
 
     // Timings
@@ -178,23 +171,23 @@ void compare_hex_vs_default( int level, bool diagonal, int repeats = 5 )
 
     const auto num_dofs = kernels::common::count_masked< long >( mask_data, grid::NodeOwnershipFlag::OWNED );
 
-    const auto l2_default      = std::sqrt( dot( dst_default, dst_default ) / num_dofs );
-    const auto l2_hex          = std::sqrt( dot( dst_hex, dst_hex ) / num_dofs );
-    const auto l2_err          = std::sqrt( dot( err_hex_vs_default, err_hex_vs_default ) / num_dofs );
-    const auto inf_err         = linalg::norm_inf( err_hex_vs_default );
-    const auto rel_l2          = ( l2_default > 0.0 ) ? ( l2_err / l2_default ) : 0.0;
+    const auto l2_default = std::sqrt( dot( dst_default, dst_default ) / num_dofs );
+    const auto l2_hex     = std::sqrt( dot( dst_hex, dst_hex ) / num_dofs );
+    const auto l2_err     = std::sqrt( dot( err_hex_vs_default, err_hex_vs_default ) / num_dofs );
+    const auto inf_err    = linalg::norm_inf( err_hex_vs_default );
+    const auto rel_l2     = ( l2_default > 0.0 ) ? ( l2_err / l2_default ) : 0.0;
 
     std::cout << "  repeats           = " << repeats << std::endl;
-    std::cout << "  default           = " << t_default << " s  (" << ( t_default / repeats ) << " s/apply)" << std::endl;
-    std::cout << "  hex               = " << t_hex     << " s  (" << ( t_hex     / repeats ) << " s/apply)" << std::endl;
+    std::cout << "  default           = " << t_default << " s  (" << ( t_default / repeats ) << " s/apply)"
+              << std::endl;
+    std::cout << "  hex               = " << t_hex << " s  (" << ( t_hex / repeats ) << " s/apply)" << std::endl;
     if ( t_hex > 0.0 )
     {
         std::cout << "  default/hex       = " << ( t_default / t_hex ) << "x" << std::endl;
     }
     std::cout << "  ||dst_default||_2 = " << l2_default << std::endl;
     std::cout << "  ||dst_hex||_2     = " << l2_hex << std::endl;
-    std::cout << "  [hex vs default] L2 = " << l2_err << ", inf = " << inf_err
-              << ",  rel L2 = " << rel_l2 << std::endl;
+    std::cout << "  [hex vs default] L2 = " << l2_err << ", inf = " << inf_err << ",  rel L2 = " << rel_l2 << std::endl;
 }
 
 int main( int argc, char** argv )

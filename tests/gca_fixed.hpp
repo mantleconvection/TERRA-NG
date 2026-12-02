@@ -227,9 +227,10 @@ class TwoGridGCA
                                            fine_hex_lidx == 4 || fine_hex_lidx == 5 || fine_hex_lidx == 6 ) ) or
                          ( wedge == 1 && ( fine_hex_lidx == 0 || fine_hex_lidx == 4 ) ) )
                         target_wedge = 0;
-                    else if ( ( wedge == 1 && ( fine_hex_lidx == 1 || fine_hex_lidx == 2 || fine_hex_lidx == 3 ||
-                                                fine_hex_lidx == 5 || fine_hex_lidx == 6 || fine_hex_lidx == 7 ) ) or
-                              ( wedge == 0 && ( fine_hex_lidx == 3 || fine_hex_lidx == 7 ) ) )
+                    else if (
+                        ( wedge == 1 && ( fine_hex_lidx == 1 || fine_hex_lidx == 2 || fine_hex_lidx == 3 ||
+                                          fine_hex_lidx == 5 || fine_hex_lidx == 6 || fine_hex_lidx == 7 ) ) or
+                        ( wedge == 0 && ( fine_hex_lidx == 3 || fine_hex_lidx == 7 ) ) )
                         target_wedge = 1;
                     else
                         Kokkos::abort( "Unexpected path." );
@@ -251,10 +252,11 @@ class TwoGridGCA
                         if ( fine_dof_idx( 1 ) % 2 == 0 && fine_dof_idx( 2 ) % 2 == 0 && fine_dof_idx( 3 ) % 2 == 0 )
                         {
                             // coarse DoF column = the coincident coarse node, indexed in target_wedge ordering
-                            const int col = coarse_local_index( fine_dof_idx( 1 ) / 2 - x_coarse_idx,
-                                                                fine_dof_idx( 2 ) / 2 - y_coarse_idx,
-                                                                fine_dof_idx( 3 ) / 2 - r_coarse_idx,
-                                                                target_wedge );
+                            const int col = coarse_local_index(
+                                fine_dof_idx( 1 ) / 2 - x_coarse_idx,
+                                fine_dof_idx( 2 ) / 2 - y_coarse_idx,
+                                fine_dof_idx( 3 ) / 2 - r_coarse_idx,
+                                target_wedge );
                             P( fine_dof_lidx, col ) = 1.0;
                             continue;
                         }
@@ -354,17 +356,25 @@ class TwoGridGCA
                         // Coarse DoF columns for the 4 plane nodes, indexed in target_wedge
                         // ordering: [0]=(x0,y0,bot) [1]=(x1,y1,bot) [2]=(x0,y0,top) [3]=(x1,y1,top).
                         coarse_dof_lindices[0] = coarse_local_index(
-                            x0_idx_coarse - x_coarse_idx, y0_idx_coarse - y_coarse_idx,
-                            r_idx_coarse_bot - r_coarse_idx, target_wedge );
+                            x0_idx_coarse - x_coarse_idx,
+                            y0_idx_coarse - y_coarse_idx,
+                            r_idx_coarse_bot - r_coarse_idx,
+                            target_wedge );
                         coarse_dof_lindices[1] = coarse_local_index(
-                            x1_idx_coarse - x_coarse_idx, y1_idx_coarse - y_coarse_idx,
-                            r_idx_coarse_bot - r_coarse_idx, target_wedge );
+                            x1_idx_coarse - x_coarse_idx,
+                            y1_idx_coarse - y_coarse_idx,
+                            r_idx_coarse_bot - r_coarse_idx,
+                            target_wedge );
                         coarse_dof_lindices[2] = coarse_local_index(
-                            x0_idx_coarse - x_coarse_idx, y0_idx_coarse - y_coarse_idx,
-                            r_idx_coarse_top - r_coarse_idx, target_wedge );
+                            x0_idx_coarse - x_coarse_idx,
+                            y0_idx_coarse - y_coarse_idx,
+                            r_idx_coarse_top - r_coarse_idx,
+                            target_wedge );
                         coarse_dof_lindices[3] = coarse_local_index(
-                            x1_idx_coarse - x_coarse_idx, y1_idx_coarse - y_coarse_idx,
-                            r_idx_coarse_top - r_coarse_idx, target_wedge );
+                            x1_idx_coarse - x_coarse_idx,
+                            y1_idx_coarse - y_coarse_idx,
+                            r_idx_coarse_top - r_coarse_idx,
+                            target_wedge );
 
                         if ( interpolation_mode_ == InterpolationMode::Linear )
                         {
@@ -379,33 +389,53 @@ class TwoGridGCA
                                 radii_fine_ );
 
                             // Guard col >= 0: skip zero-weight phantom nodes (offset outside wedge).
-                            if ( coarse_dof_lindices[0] >= 0 ) P( fine_dof_lidx, coarse_dof_lindices[0] ) = weights( 0 );
-                            if ( coarse_dof_lindices[1] >= 0 ) P( fine_dof_lidx, coarse_dof_lindices[1] ) = weights( 0 );
-                            if ( coarse_dof_lindices[2] >= 0 ) P( fine_dof_lidx, coarse_dof_lindices[2] ) = weights( 1 );
-                            if ( coarse_dof_lindices[3] >= 0 ) P( fine_dof_lidx, coarse_dof_lindices[3] ) = weights( 1 );
+                            if ( coarse_dof_lindices[0] >= 0 )
+                                P( fine_dof_lidx, coarse_dof_lindices[0] ) = weights( 0 );
+                            if ( coarse_dof_lindices[1] >= 0 )
+                                P( fine_dof_lidx, coarse_dof_lindices[1] ) = weights( 0 );
+                            if ( coarse_dof_lindices[2] >= 0 )
+                                P( fine_dof_lidx, coarse_dof_lindices[2] ) = weights( 1 );
+                            if ( coarse_dof_lindices[3] >= 0 )
+                                P( fine_dof_lidx, coarse_dof_lindices[3] ) = weights( 1 );
                         }
                         else if ( interpolation_mode_ == InterpolationMode::Constant )
                         {
                             if ( coarse_dof_lindices[0] >= 0 )
                                 P( fine_dof_lidx, coarse_dof_lindices[0] ) =
                                     terra::fe::wedge::shell::prolongation_constant_weight< ScalarType >(
-                                        fine_dof_idx( 1 ), fine_dof_idx( 2 ), fine_dof_idx( 3 ),
-                                        x0_idx_coarse, y0_idx_coarse, r_idx_coarse_bot );
+                                        fine_dof_idx( 1 ),
+                                        fine_dof_idx( 2 ),
+                                        fine_dof_idx( 3 ),
+                                        x0_idx_coarse,
+                                        y0_idx_coarse,
+                                        r_idx_coarse_bot );
                             if ( coarse_dof_lindices[1] >= 0 )
                                 P( fine_dof_lidx, coarse_dof_lindices[1] ) =
                                     terra::fe::wedge::shell::prolongation_constant_weight< ScalarType >(
-                                        fine_dof_idx( 1 ), fine_dof_idx( 2 ), fine_dof_idx( 3 ),
-                                        x1_idx_coarse, y1_idx_coarse, r_idx_coarse_bot );
+                                        fine_dof_idx( 1 ),
+                                        fine_dof_idx( 2 ),
+                                        fine_dof_idx( 3 ),
+                                        x1_idx_coarse,
+                                        y1_idx_coarse,
+                                        r_idx_coarse_bot );
                             if ( coarse_dof_lindices[2] >= 0 )
                                 P( fine_dof_lidx, coarse_dof_lindices[2] ) =
                                     terra::fe::wedge::shell::prolongation_constant_weight< ScalarType >(
-                                        fine_dof_idx( 1 ), fine_dof_idx( 2 ), fine_dof_idx( 3 ),
-                                        x0_idx_coarse, y0_idx_coarse, r_idx_coarse_top );
+                                        fine_dof_idx( 1 ),
+                                        fine_dof_idx( 2 ),
+                                        fine_dof_idx( 3 ),
+                                        x0_idx_coarse,
+                                        y0_idx_coarse,
+                                        r_idx_coarse_top );
                             if ( coarse_dof_lindices[3] >= 0 )
                                 P( fine_dof_lidx, coarse_dof_lindices[3] ) =
                                     terra::fe::wedge::shell::prolongation_constant_weight< ScalarType >(
-                                        fine_dof_idx( 1 ), fine_dof_idx( 2 ), fine_dof_idx( 3 ),
-                                        x1_idx_coarse, y1_idx_coarse, r_idx_coarse_top );
+                                        fine_dof_idx( 1 ),
+                                        fine_dof_idx( 2 ),
+                                        fine_dof_idx( 3 ),
+                                        x1_idx_coarse,
+                                        y1_idx_coarse,
+                                        r_idx_coarse_top );
                         }
                         else
                         {

@@ -26,10 +26,9 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <mpi.h>
 #include <random>
 #include <string>
-
-#include <mpi.h>
 
 #include "fe/wedge/sl/point_location.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
@@ -42,8 +41,7 @@ using ScalarType = double;
 using fe::wedge::sl::IndexBounds;
 using fe::wedge::sl::WedgeCell;
 
-namespace
-{
+namespace {
 
 ScalarType linear_field( const dense::Vec< ScalarType, 3 >& x )
 {
@@ -83,8 +81,8 @@ void test_random_shell_points( const int level, const int num_points )
     const ScalarType r_min = 0.5;
     const ScalarType r_max = 1.0;
 
-    const auto domain = grid::shell::DistributedDomain::create_uniform_single_subdomain_per_diamond(
-        level, level, r_min, r_max );
+    const auto domain =
+        grid::shell::DistributedDomain::create_uniform_single_subdomain_per_diamond( level, level, r_min, r_max );
 
     const auto coords_shell_d = grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
     const auto coords_radii_d = grid::shell::subdomain_shell_radii< ScalarType >( domain );
@@ -190,7 +188,7 @@ void test_random_shell_points( const int level, const int num_points )
         NUM_SLOTS    = 7
     };
 
-    Kokkos::View< int**** > flags_d( "loc_flags", num_points, num_subdomains, NUM_METHODS, NUM_SLOTS );
+    Kokkos::View< int**** >        flags_d( "loc_flags", num_points, num_subdomains, NUM_METHODS, NUM_SLOTS );
     Kokkos::View< ScalarType**** > ref_d( "loc_ref", num_points, num_subdomains, NUM_METHODS, 3 );
 
     auto flags_host = Kokkos::create_mirror_view( flags_d ); // filled by the host pass
@@ -206,12 +204,33 @@ void test_random_shell_points( const int level, const int num_points )
         for ( int sd = 0; sd < num_subdomains; ++sd )
         {
             const auto walked = fe::wedge::sl::locate_point(
-                X, sd, WedgeCell{ 0, 0, 0, 0 }, coords_shell, coords_radii, bounds, max_steps, eps,
-                /*clamp_radially=*/true, r_min, r_max, all_valid_h );
+                X,
+                sd,
+                WedgeCell{ 0, 0, 0, 0 },
+                coords_shell,
+                coords_radii,
+                bounds,
+                max_steps,
+                eps,
+                /*clamp_radially=*/true,
+                r_min,
+                r_max,
+                all_valid_h );
 
             const auto direct = fe::wedge::sl::locate_point_direct(
-                X, sd, coords_shell, coords_radii, box, bounds, direct_max_refinements, direct_max_walk_steps,
-                eps, /*clamp_radially=*/true, r_min, r_max, all_valid_h );
+                X,
+                sd,
+                coords_shell,
+                coords_radii,
+                box,
+                bounds,
+                direct_max_refinements,
+                direct_max_walk_steps,
+                eps,
+                /*clamp_radially=*/true,
+                r_min,
+                r_max,
+                all_valid_h );
 
             const fe::wedge::sl::LocateResult< ScalarType > res[NUM_METHODS] = { walked, direct };
             for ( int m = 0; m < NUM_METHODS; ++m )
@@ -247,8 +266,8 @@ void test_random_shell_points( const int level, const int num_points )
     const auto policy = Kokkos::MDRangePolicy< Kokkos::Rank< 2 > >( { 0, 0 }, { num_points, num_subdomains } );
 
     // Writes one method's LocateResult into the shared result views.
-    const auto store = KOKKOS_LAMBDA( const int p, const int sd, const int m,
-                                      const fe::wedge::sl::LocateResult< ScalarType >& res )
+    const auto store =
+        KOKKOS_LAMBDA( const int p, const int sd, const int m, const fe::wedge::sl::LocateResult< ScalarType >& res )
     {
         fl( p, sd, m, SLOT_FOUND )   = res.found ? 1 : 0;
         fl( p, sd, m, SLOT_X )       = res.cell.x;
@@ -277,9 +296,23 @@ void test_random_shell_points( const int level, const int num_points )
                 for ( int d = 0; d < 3; ++d )
                     X( d ) = pts( p, d );
 
-                store( p, sd, METHOD_WALK,
-                       fe::wedge::sl::locate_point( X, sd, WedgeCell{ 0, 0, 0, 0 }, cs, cr_, bounds, max_steps,
-                                                    eps, /*clamp_radially=*/true, r_min, r_max, all_valid ) );
+                store(
+                    p,
+                    sd,
+                    METHOD_WALK,
+                    fe::wedge::sl::locate_point(
+                        X,
+                        sd,
+                        WedgeCell{ 0, 0, 0, 0 },
+                        cs,
+                        cr_,
+                        bounds,
+                        max_steps,
+                        eps,
+                        /*clamp_radially=*/true,
+                        r_min,
+                        r_max,
+                        all_valid ) );
             } );
         Kokkos::fence();
         walk_seconds = timer.seconds();
@@ -292,10 +325,24 @@ void test_random_shell_points( const int level, const int num_points )
                 for ( int d = 0; d < 3; ++d )
                     X( d ) = pts( p, d );
 
-                store( p, sd, METHOD_DIRECT,
-                       fe::wedge::sl::locate_point_direct( X, sd, cs, cr_, box, bounds, direct_max_refinements,
-                                                           direct_max_walk_steps, eps, /*clamp_radially=*/true,
-                                                           r_min, r_max, all_valid ) );
+                store(
+                    p,
+                    sd,
+                    METHOD_DIRECT,
+                    fe::wedge::sl::locate_point_direct(
+                        X,
+                        sd,
+                        cs,
+                        cr_,
+                        box,
+                        bounds,
+                        direct_max_refinements,
+                        direct_max_walk_steps,
+                        eps,
+                        /*clamp_radially=*/true,
+                        r_min,
+                        r_max,
+                        all_valid ) );
             } );
         Kokkos::fence();
         direct_seconds = timer.seconds();
@@ -367,10 +414,11 @@ void test_random_shell_points( const int level, const int num_points )
                     if ( delta > device_ref_tol )
                     {
                         ++device_ref_outliers;
-                        check( false,
-                               std::string( "device reference coordinates differ from host beyond FMA "
-                                            "round-off (" ) +
-                                   method + "): " + where );
+                        check(
+                            false,
+                            std::string( "device reference coordinates differ from host beyond FMA "
+                                         "round-off (" ) +
+                                method + "): " + where );
                     }
                 }
             }
@@ -400,8 +448,8 @@ void test_random_shell_points( const int level, const int num_points )
 
             bool same_cell = true;
             for ( int slot = SLOT_X; slot <= SLOT_W; ++slot )
-                same_cell = same_cell && ( flags_host( p, sd, METHOD_WALK, slot ) ==
-                                           flags_host( p, sd, METHOD_DIRECT, slot ) );
+                same_cell =
+                    same_cell && ( flags_host( p, sd, METHOD_WALK, slot ) == flags_host( p, sd, METHOD_DIRECT, slot ) );
 
             if ( !same_cell )
             {
@@ -421,13 +469,13 @@ void test_random_shell_points( const int level, const int num_points )
             const ScalarType zeta = ref_host( p, sd, METHOD_DIRECT, 2 );
 
             // The reference coordinates must be a point of the wedge that was returned.
-            check( xi >= -tol && eta >= -tol && xi + eta <= 1.0 + tol && std::abs( zeta ) <= 1.0 + tol,
-                   "reference coordinates outside the reference wedge: " + where );
+            check(
+                xi >= -tol && eta >= -tol && xi + eta <= 1.0 + tol && std::abs( zeta ) <= 1.0 + tol,
+                "reference coordinates outside the reference wedge: " + where );
 
             // Self-consistency: mapping the located cell and reference coordinates forward has to return the
             // point they were found from.
-            const auto X_back =
-                fe::wedge::sl::wedge_forward_map( sd, cell, coords_shell, coords_radii, xi, eta, zeta );
+            const auto X_back = fe::wedge::sl::wedge_forward_map( sd, cell, coords_shell, coords_radii, xi, eta, zeta );
             const ScalarType err = ( X_back - X ).norm();
 
             if ( flags_host( p, sd, METHOD_DIRECT, SLOT_CLAMPED ) != 0 )
@@ -436,8 +484,9 @@ void test_random_shell_points( const int level, const int num_points )
                 // hold is that clamping only fired in the chord-sag band next to a radial boundary.
                 ++radially_clamped;
                 const ScalarType r = X.norm();
-                check( r > r_max * ( 1.0 - sag_band ) || r < r_min * ( 1.0 + sag_band ),
-                       "radial clamp fired away from a shell boundary: " + where );
+                check(
+                    r > r_max * ( 1.0 - sag_band ) || r < r_min * ( 1.0 + sag_band ),
+                    "radial clamp fired away from a shell boundary: " + where );
                 continue;
             }
 
@@ -460,8 +509,8 @@ void test_random_shell_points( const int level, const int num_points )
                     node( d ) = coords_shell( sd, nx[lateral], ny[lateral], d );
                 node = node * coords_radii( sd, cell.r + radial );
 
-                interpolated += linear_field( node ) * fe::wedge::shape_lat( j, xi, eta ) *
-                                fe::wedge::shape_rad( j, zeta );
+                interpolated +=
+                    linear_field( node ) * fe::wedge::shape_lat( j, xi, eta ) * fe::wedge::shape_rad( j, zeta );
             }
 
             const ScalarType interp_err = std::abs( interpolated - linear_field( X ) );
@@ -483,15 +532,15 @@ void test_random_shell_points( const int level, const int num_points )
     std::cout << std::scientific << std::setprecision( 4 );
     std::cout << "level=" << level << "  random points=" << num_points << " x " << num_subdomains
               << " subdomains x { walk, O(1) } x { host, device }" << std::endl;
-    std::cout << "  claim disagreements : " << claim_disagreements << "   cell disagreements: "
-              << cell_disagreements << std::endl;
+    std::cout << "  claim disagreements : " << claim_disagreements << "   cell disagreements: " << cell_disagreements
+              << std::endl;
     std::cout << "  device mismatches   : " << device_mismatches << " (discrete)   " << device_ref_outliers
               << " (ref coords beyond " << device_ref_tol << ")   max host-device delta: " << max_device_delta
               << std::endl;
     std::cout << "  unclaimed points    : " << unclaimed_points << "   on a shared edge: " << multi_claim_points
               << "   O(1) budget exhausted instead of escaping: " << budget_exhausted << std::endl;
-    std::cout << "  max |X_back - X|    : " << max_direct_error << "   max linear interp err: "
-              << max_interp_error << std::endl;
+    std::cout << "  max |X_back - X|    : " << max_direct_error << "   max linear interp err: " << max_interp_error
+              << std::endl;
     std::cout << "  radially clamped    : " << radially_clamped << " of " << num_points
               << "   (cone-radius sag band = " << sag_band << " of the shell radius)" << std::endl;
     std::cout << "  device kernels      : walk " << walk_seconds << " s   O(1) " << direct_seconds
@@ -501,8 +550,10 @@ void test_random_shell_points( const int level, const int num_points )
     check( cell_disagreements == 0, "walking and O(1) location disagree on the located wedge" );
     check( unclaimed_points == 0, "some random shell points were claimed by no subdomain" );
     check( device_mismatches == 0, "device location disagrees with the host location" );
-    check( device_ref_outliers == 0, "device reference coordinates drift further from the host than FMA "
-                                     "contraction accounts for" );
+    check(
+        device_ref_outliers == 0,
+        "device reference coordinates drift further from the host than FMA "
+        "contraction accounts for" );
 }
 
 int main( int argc, char** argv )

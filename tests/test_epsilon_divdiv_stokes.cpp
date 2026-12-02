@@ -240,16 +240,16 @@ struct KInterpolator
 // Test
 // -----------------------------------------------------------------------------
 
-std::tuple< double, double, int >
-test( double kmax,
-      int gca,
-      int min_level,
-      int max_level,
-      int level_subdomains,
-      int radial_extra_levels,
-      int lat_sdr_override,
-      int rad_sdr_override,
-      const std::shared_ptr< util::Table >& table )
+std::tuple< double, double, int > test(
+    double                                kmax,
+    int                                   gca,
+    int                                   min_level,
+    int                                   max_level,
+    int                                   level_subdomains,
+    int                                   radial_extra_levels,
+    int                                   lat_sdr_override,
+    int                                   rad_sdr_override,
+    const std::shared_ptr< util::Table >& table )
 {
     using ScalarType = double;
 
@@ -272,9 +272,7 @@ test( double kmax,
         const int lat_level = level;
         const int rad_level = level + radial_extra_levels;
 
-        domains.push_back(
-            DistributedDomain::create_uniform(
-                lat_level, rad_level, r_min, r_max, lat_sdr, rad_sdr ) );
+        domains.push_back( DistributedDomain::create_uniform( lat_level, rad_level, r_min, r_max, lat_sdr, rad_sdr ) );
 
         coords_shell.push_back( grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domains[idx] ) );
         coords_radii.push_back( grid::shell::subdomain_shell_radii< ScalarType >( domains[idx] ) );
@@ -784,7 +782,15 @@ int main( int argc, char** argv )
                         timer.reset();
 
                         const auto [l2_error_vel, l2_error_pre, iterations] = test(
-                            kmax, gca, minlevel, level, level_subdomains, radial_extra_levels, lat_sdr, rad_sdr, table );
+                            kmax,
+                            gca,
+                            minlevel,
+                            level,
+                            level_subdomains,
+                            radial_extra_levels,
+                            lat_sdr,
+                            rad_sdr,
+                            table );
 
                         const auto time_total = timer.seconds();
 

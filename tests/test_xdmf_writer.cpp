@@ -66,7 +66,7 @@ struct SomeVecInterpolator
         vec_data_( subdomain, x, y, r, 0 ) =
             ( 1.0 - radius * radius ) * coords( 0 ) + Kokkos::sin( M_PI * radius ) * ( -coords( 1 ) ) * t_;
         vec_data_( subdomain, x, y, r, 1 ) =
-            ( 1.0 - radius * radius ) * coords( 1 ) + Kokkos::sin( M_PI * radius ) * ( coords( 0 ) ) * t_;
+            ( 1.0 - radius * radius ) * coords( 1 ) + Kokkos::sin( M_PI * radius ) * (coords( 0 )) *t_;
         vec_data_( subdomain, x, y, r, 2 ) =
             ( 1.0 - radius * radius ) * coords( 2 ) + Kokkos::cos( M_PI * radius ) * coords( 2 ) * t_;
     }

@@ -113,10 +113,9 @@ double test( int level, const std::shared_ptr< util::Table >& table )
 
     using ScalarType = double;
 
-    const auto domain = DistributedDomain::create_uniform_single_subdomain_per_diamond(
-        level, level, 0.5, 1.0 );
+    const auto domain = DistributedDomain::create_uniform_single_subdomain_per_diamond( level, level, 0.5, 1.0 );
 
-    auto mask_data = grid::setup_node_ownership_mask_data( domain );
+    auto mask_data          = grid::setup_node_ownership_mask_data( domain );
     auto boundary_mask_data = grid::shell::setup_boundary_mask_data( domain );
 
     VectorW1Scalar< ScalarType > u( "u", domain, mask_data );
@@ -130,8 +129,9 @@ double test( int level, const std::shared_ptr< util::Table >& table )
 
     const auto num_dofs = kernels::common::count_masked< long >( mask_data, grid::NodeOwnershipFlag::OWNED );
 
-    const auto subdomain_shell_coords = terra::grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
-    const auto subdomain_radii        = terra::grid::shell::subdomain_shell_radii< ScalarType >( domain );
+    const auto subdomain_shell_coords =
+        terra::grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( domain );
+    const auto subdomain_radii = terra::grid::shell::subdomain_shell_radii< ScalarType >( domain );
 
     using Laplace = fe::wedge::operators::shell::Laplace< ScalarType >;
 

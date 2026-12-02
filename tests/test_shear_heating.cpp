@@ -35,11 +35,11 @@
 
 using namespace terra;
 
-using grid::Grid4DDataVec;
 using grid::Grid2DDataScalar;
 using grid::Grid3DDataScalar;
 using grid::Grid3DDataVec;
 using grid::Grid4DDataScalar;
+using grid::Grid4DDataVec;
 using grid::shell::DistributedDomain;
 using grid::shell::DomainInfo;
 using grid::shell::SubdomainInfo;
@@ -50,16 +50,16 @@ using uint_t = unsigned int;
 
 struct VelocityInterpolator
 {
-    Grid3DDataVec< double, 3 >                         grid_;
-    Grid2DDataScalar< double >                         radii_;
-    Grid4DDataVec< double, 3 >                         data_u_;
-    bool                                               only_boundary_;
+    Grid3DDataVec< double, 3 > grid_;
+    Grid2DDataScalar< double > radii_;
+    Grid4DDataVec< double, 3 > data_u_;
+    bool                       only_boundary_;
 
     VelocityInterpolator(
-        const Grid3DDataVec< double, 3 >&                         grid,
-        const Grid2DDataScalar< double >&                         radii,
-        const Grid4DDataVec< double, 3 >&                         data_u,
-        const bool                                                only_boundary )
+        const Grid3DDataVec< double, 3 >& grid,
+        const Grid2DDataScalar< double >& radii,
+        const Grid4DDataVec< double, 3 >& data_u,
+        const bool                        only_boundary )
     : grid_( grid )
     , radii_( radii )
     , data_u_( data_u )
@@ -107,13 +107,8 @@ struct ViscosityInterpolator
 
 struct ShearHeatingCoefficientTest
 {
-    KOKKOS_INLINE_FUNCTION double operator()(
-        const int                     ,
-        const int                     ,
-        const int                     ,
-        const int                     ,
-        const int                     ,
-        const dense::Vec< double, 3 >  ) const
+    KOKKOS_INLINE_FUNCTION double
+        operator()( const int, const int, const int, const int, const int, const dense::Vec< double, 3 > ) const
     {
         return 1.0;
     }
@@ -169,18 +164,13 @@ int main( int argc, char** argv )
     VectorW1Scalar< ScalarType > mu( "mu", domain, mask_data );
     VectorW1Scalar< ScalarType > f_dst( "f_dst", domain, mask_data );
 
-    VectorW1Vec< ScalarType, 3 > velocity("velocity", domain, mask_data);
+    VectorW1Vec< ScalarType, 3 > velocity( "velocity", domain, mask_data );
 
-    using ShearHeatingOperator = fe::wedge::linearforms::shell::ShearHeatingTerm< ScalarType, ShearHeatingCoefficientTest >;
+    using ShearHeatingOperator =
+        fe::wedge::linearforms::shell::ShearHeatingTerm< ScalarType, ShearHeatingCoefficientTest >;
 
     ShearHeatingOperator shear_heating_operator(
-        domain,
-        coords_shell,
-        coords_radii,
-        mu,
-        velocity,
-        ShearHeatingCoefficientTest()
-    );
+        domain, coords_shell, coords_radii, mu, velocity, ShearHeatingCoefficientTest() );
 
     Kokkos::parallel_for(
         "v_interpolation",
@@ -191,7 +181,7 @@ int main( int argc, char** argv )
         "mu_interpolation",
         local_domain_md_range_policy_nodes( domain ),
         ViscosityInterpolator( coords_shell, coords_radii, mu.grid_data(), false ) );
-   
+
     Kokkos::parallel_for(
         "ux_interpolation",
         local_domain_md_range_policy_nodes( domain ),

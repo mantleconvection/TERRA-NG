@@ -17,11 +17,10 @@
 // diagnostics for SUPG vs. FCT comparison).
 
 #include <cmath>
-#include <iostream>
-#include <mpi.h>
-
 #include <iomanip>
+#include <iostream>
 #include <limits>
+#include <mpi.h>
 
 #include "../src/terra/communication/shell/communication.hpp"
 #include "fe/strong_algebraic_dirichlet_enforcement.hpp"
@@ -65,8 +64,8 @@ struct VelocityInterpolator
     {
         const dense::Vec< ScalarType, 3 > c = grid::shell::coords( id, x, y, r, grid_, radii_ );
         data_( id, x, y, r, 0 )             = -c( 1 );
-        data_( id, x, y, r, 1 )             =  c( 0 );
-        data_( id, x, y, r, 2 )             =  0.0;
+        data_( id, x, y, r, 1 )             = c( 0 );
+        data_( id, x, y, r, 2 )             = 0.0;
     }
 };
 
@@ -83,7 +82,7 @@ struct InitialConditionInterpolator
     KOKKOS_INLINE_FUNCTION
     void operator()( const int id, const int x, const int y, const int r ) const
     {
-        const dense::Vec< ScalarType, 3 > c      = grid::shell::coords( id, x, y, r, grid_, radii_ );
+        const dense::Vec< ScalarType, 3 > c = grid::shell::coords( id, x, y, r, grid_, radii_ );
         const dense::Vec< ScalarType, 3 > center{ 0.75, 0.0, 0.0 };
         const ScalarType                  radius = 0.2;
         const ScalarType                  dist   = ( c - center ).norm();
@@ -100,8 +99,8 @@ struct InitialConditionInterpolator
 // ============================================================================
 
 ScalarType compute_l2_relative_error_nodes(
-    const Grid4DDataScalar< ScalarType >&                     T,
-    const Grid4DDataScalar< ScalarType >&                     T_ref,
+    const Grid4DDataScalar< ScalarType >&              T,
+    const Grid4DDataScalar< ScalarType >&              T_ref,
     const Grid4DDataScalar< grid::NodeOwnershipFlag >& mask )
 {
     ScalarType sum_sq_diff = 0;
@@ -109,8 +108,8 @@ ScalarType compute_l2_relative_error_nodes(
 
     Kokkos::parallel_reduce(
         "l2_err_num",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
         KOKKOS_LAMBDA( int id, int i, int j, int k, ScalarType& acc ) {
             if ( util::has_flag( mask( id, i, j, k ), grid::NodeOwnershipFlag::OWNED ) )
             {
@@ -122,8 +121,8 @@ ScalarType compute_l2_relative_error_nodes(
 
     Kokkos::parallel_reduce(
         "l2_err_den",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { T.extent( 0 ), T.extent( 1 ), T.extent( 2 ), T.extent( 3 ) } ),
         KOKKOS_LAMBDA( int id, int i, int j, int k, ScalarType& acc ) {
             if ( util::has_flag( mask( id, i, j, k ), grid::NodeOwnershipFlag::OWNED ) )
             {
@@ -151,8 +150,8 @@ ScalarType max_entry_nodes( const Grid4DDataScalar< ScalarType >& x )
     ScalarType max_val = std::numeric_limits< ScalarType >::lowest();
     Kokkos::parallel_reduce(
         "max_entry_nodes",
-        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 },
-                                                    { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
+        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
         KOKKOS_LAMBDA( int id, int i, int j, int k, ScalarType& lmax ) {
             lmax = Kokkos::max( lmax, x( id, i, j, k ) );
         },
@@ -184,9 +183,9 @@ void test( const int level )
 
     // Per-cell entropy viscosity ν_h.  Shape matches
     // local_domain_md_range_policy_cells (extents: n_sub × (N−1) × (N−1) × (N_r−1)).
-    const auto num_sub = static_cast< long long >( domain.subdomains().size() );
-    const auto nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
-    const auto nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
+    const auto                           num_sub = static_cast< long long >( domain.subdomains().size() );
+    const auto                           nx_c    = domain.domain_info().subdomain_num_nodes_per_side_laterally() - 1;
+    const auto                           nr_c    = domain.domain_info().subdomain_num_nodes_radially() - 1;
     grid::Grid4DDataScalar< ScalarType > nu_h( "nu_h", num_sub, nx_c, nx_c, nr_c );
 
     // Nodal projection of ν_h (for the DivKGrad RHS operator).
@@ -242,8 +241,15 @@ void test( const int level )
     // the first hybrid experiment: peak decayed 45% faster than the SUPG
     // baseline at t=1000).
     using AD = fe::wedge::operators::shell::UnsteadyAdvectionDiffusionSUPG< ScalarType >;
-    AD A( domain, coords_shell, coords_radii, boundary_mask_data, u, diffusivity, dt,
-          /*treat_boundary=*/true );
+    AD A(
+        domain,
+        coords_shell,
+        coords_radii,
+        boundary_mask_data,
+        u,
+        diffusivity,
+        dt,
+        /*treat_boundary=*/true );
     if constexpr ( ev_apply )
     {
         A.set_supg_enabled( false ); // pure Galerkin advection-diffusion on the LHS
@@ -260,14 +266,18 @@ void test( const int level )
     // interior integral.  diagonal=false: we want the full matvec, not a
     // diagonal preconditioner.
     using DivKGrad = fe::wedge::operators::shell::DivKGrad< ScalarType >;
-    DivKGrad A_ev( domain, coords_shell, coords_radii, boundary_mask_data,
-                   nu_h_nodal.grid_data(),
-                   /*treat_boundary=*/false,
-                   /*diagonal=*/false );
+    DivKGrad A_ev(
+        domain,
+        coords_shell,
+        coords_radii,
+        boundary_mask_data,
+        nu_h_nodal.grid_data(),
+        /*treat_boundary=*/false,
+        /*diagonal=*/false );
 
     // FGMRES(30) — 2*30 + 4 = 64 temporaries.
-    constexpr int restart = 30;
-    auto          table   = std::make_shared< util::Table >();
+    constexpr int                               restart = 30;
+    auto                                        table   = std::make_shared< util::Table >();
     std::vector< VectorW1Scalar< ScalarType > > fgmres_tmps;
     fgmres_tmps.reserve( 2 * restart + 4 );
     for ( int i = 0; i < 2 * restart + 4; ++i )
@@ -283,32 +293,28 @@ void test( const int level )
     fgmres.set_tag( "supg_fgmres" );
 
     // XDMF output.
-    constexpr int vtk_interval = 10;
+    constexpr int  vtk_interval = 10;
     io::XDMFOutput xdmf( "test_supg_rotation_out", domain, coords_shell, coords_radii );
     xdmf.add( T.grid_data() );
     xdmf.write( 0 ); // initial condition
 
     util::logroot << "Running SUPG rotation test"
-                  << "  level=" << level << "  dt=" << dt
-                  << "  steps=" << n_timesteps << "  T_end=" << T_end << "\n";
+                  << "  level=" << level << "  dt=" << dt << "  steps=" << n_timesteps << "  T_end=" << T_end << "\n";
 
     // Sanity: at t=0, T == T_ref so the L2-relative error should be zero.
     // Worst-case min/max over the simulation (initial cone has min=0, max=1).
     ScalarType t_min_worst = kernels::common::min_entry( T.grid_data() );
     ScalarType t_max_worst = max_entry_nodes( T.grid_data() );
-    util::logroot << "  ts=0  t=0  l2_rel_err=0  T_min=" << t_min_worst
-                  << "  T_max=" << t_max_worst << "\n";
+    util::logroot << "  ts=0  t=0  l2_rel_err=0  T_min=" << t_min_worst << "  T_max=" << t_max_worst << "\n";
 
     // Entropy-viscosity diagnostics (standalone; not yet fed back into the solve).
     // Computes T_min, T_max, T_m, E_avg, D once per step so we can verify the
     // values before wiring the per-cell ν_h kernel into the RHS.
     const fe::wedge::operators::shell::EntropyViscosityParameters< ScalarType > ev_params{};
     {
-        const auto stats =
-            fe::wedge::operators::shell::compute_entropy_stats( T, mask_data, ev_params );
+        const auto stats = fe::wedge::operators::shell::compute_entropy_stats( T, mask_data, ev_params );
         util::logroot << "  ev  ts=0  t=0"
-                      << "  T_min=" << stats.T_min << "  T_max=" << stats.T_max
-                      << "  T_m="   << stats.T_m
+                      << "  T_min=" << stats.T_min << "  T_max=" << stats.T_max << "  T_m=" << stats.T_m
                       << "  E_avg=" << stats.E_avg << "  D=" << stats.D << "\n";
     }
 
@@ -321,8 +327,7 @@ void test( const int level )
         // correct (T, T_prev) = (T^n, T^{n-1}).
         if constexpr ( ev_apply )
         {
-            const auto stats =
-                fe::wedge::operators::shell::compute_entropy_stats( T, mask_data, ev_params );
+            const auto stats = fe::wedge::operators::shell::compute_entropy_stats( T, mask_data, ev_params );
             fe::wedge::operators::shell::compute_nu_h(
                 nu_h, T, T_prev, u, domain, coords_shell, coords_radii, dt, stats, ev_params );
             fe::wedge::operators::shell::project_nu_h_to_nodes( nu_h_nodal, nu_h, domain );
@@ -371,13 +376,12 @@ void test( const int level )
         {
             ScalarType nu_min = kernels::common::min_entry( nu_h );
             ScalarType nu_max = kernels::common::max_abs_entry( nu_h );
-            util::logroot << "  ev  ts=" << ts << "  t=" << ts * dt
-                          << "  nu_h_min=" << nu_min << "  nu_h_max=" << nu_max << "\n";
+            util::logroot << "  ev  ts=" << ts << "  t=" << ts * dt << "  nu_h_min=" << nu_min
+                          << "  nu_h_max=" << nu_max << "\n";
         }
 
-        util::logroot << "  ts=" << ts << "  t=" << ts * dt
-                      << "  l2_rel_err=" << l2_rel_err
-                      << "  T_min=" << t_min_step << "  T_max=" << t_max_step << "\n";
+        util::logroot << "  ts=" << ts << "  t=" << ts * dt << "  l2_rel_err=" << l2_rel_err << "  T_min=" << t_min_step
+                      << "  T_max=" << t_max_step << "\n";
     }
 
     xdmf.write( ts ); // final state
@@ -389,12 +393,12 @@ void test( const int level )
     util::logroot << "\n================================================================\n"
                   << " SUPG rotation summary (level=" << level << ")\n"
                   << "================================================================\n"
-                  << "  final L2 relative error vs. initial condition: "
-                  << std::scientific << std::setprecision( 6 ) << final_l2_rel << "\n"
-                  << "  worst T min (exact range [0,1]):               "
-                  << std::scientific << std::setprecision( 3 ) << t_min_worst << "\n"
-                  << "  worst T max (exact range [0,1]):               "
-                  << std::scientific << std::setprecision( 3 ) << t_max_worst << std::endl;
+                  << "  final L2 relative error vs. initial condition: " << std::scientific << std::setprecision( 6 )
+                  << final_l2_rel << "\n"
+                  << "  worst T min (exact range [0,1]):               " << std::scientific << std::setprecision( 3 )
+                  << t_min_worst << "\n"
+                  << "  worst T max (exact range [0,1]):               " << std::scientific << std::setprecision( 3 )
+                  << t_max_worst << std::endl;
 }
 
 int main( int argc, char** argv )

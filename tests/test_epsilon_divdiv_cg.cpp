@@ -1,5 +1,9 @@
 
+#include <algorithm>
+#include <map>
+
 #include "../src/terra/communication/shell/communication.hpp"
+#include "fe/strong_algebraic_dirichlet_enforcement.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/operators/shell/epsilon.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv.hpp"
@@ -7,21 +11,17 @@
 #include "fe/wedge/operators/shell/epsilon_divdiv_simple.hpp"
 #include "fe/wedge/operators/shell/vector_laplace_simple.hpp"
 #include "fe/wedge/operators/shell/vector_mass.hpp"
+#include "grid/shell/bit_masks.hpp"
 #include "linalg/solvers/pcg.hpp"
 #include "linalg/solvers/richardson.hpp"
 #include "terra/dense/mat.hpp"
 #include "terra/fe/wedge/operators/shell/mass.hpp"
-#include "fe/strong_algebraic_dirichlet_enforcement.hpp"
-#include "grid/shell/bit_masks.hpp"
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
 #include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 #include "util/table.hpp"
-
-#include <map>
-#include <algorithm>
 
 using namespace terra;
 
@@ -30,33 +30,33 @@ using grid::Grid3DDataScalar;
 using grid::Grid3DDataVec;
 using grid::Grid4DDataScalar;
 using grid::Grid4DDataVec;
+using grid::shell::BoundaryConditions;
 using grid::shell::DistributedDomain;
 using grid::shell::DomainInfo;
 using grid::shell::SubdomainInfo;
-using linalg::VectorW1Scalar;
-using linalg::VectorW1Vec;
-using grid::shell::BoundaryConditions;
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
 using grid::shell::BoundaryConditionFlag::NEUMANN;
 using grid::shell::ShellBoundaryFlag::BOUNDARY;
 using grid::shell::ShellBoundaryFlag::CMB;
 using grid::shell::ShellBoundaryFlag::SURFACE;
+using linalg::VectorW1Scalar;
+using linalg::VectorW1Vec;
 
 struct SolutionInterpolator
 {
-    Grid3DDataVec< double, 3 > grid_;
-    Grid2DDataScalar< double > radii_;
-    Grid4DDataVec< double, 3 > data_;
+    Grid3DDataVec< double, 3 >                         grid_;
+    Grid2DDataScalar< double >                         radii_;
+    Grid4DDataVec< double, 3 >                         data_;
     Grid4DDataScalar< grid::shell::ShellBoundaryFlag > mask_;
-    bool                       only_boundary_;
+    bool                                               only_boundary_;
 
     SolutionInterpolator(
-        const Grid3DDataVec< double, 3 >& grid,
-        const Grid2DDataScalar< double >& radii,
-        const Grid4DDataVec< double, 3 >& data,
+        const Grid3DDataVec< double, 3 >&                         grid,
+        const Grid2DDataScalar< double >&                         radii,
+        const Grid4DDataVec< double, 3 >&                         data,
         const Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& mask,
-        bool                              only_boundary )
+        bool                                                      only_boundary )
     : grid_( grid )
     , radii_( radii )
     , data_( data )
@@ -69,11 +69,11 @@ struct SolutionInterpolator
     {
         const dense::Vec< double, 3 > coords = grid::shell::coords( local_subdomain_id, x, y, r, grid_, radii_ );
 
-          const bool on_boundary =
+        const bool on_boundary =
             util::has_flag( mask_( local_subdomain_id, x, y, r ), grid::shell::ShellBoundaryFlag::BOUNDARY );
 
-          if ( !only_boundary_ || on_boundary )
-            {
+        if ( !only_boundary_ || on_boundary )
+        {
             data_( local_subdomain_id, x, y, r, 0 ) =
                 Kokkos::sin( 2 * coords( 0 ) ) * Kokkos::sin( 2 * coords( 2 ) ) * Kokkos::sinh( coords( 1 ) );
             data_( local_subdomain_id, x, y, r, 1 ) =
@@ -235,8 +235,7 @@ double test( int level, int level_subdomains, const std::shared_ptr< util::Table
     using ScalarType = double;
 
     // CHANGED: allow varying number of subdomains (refinement level)
-    const auto domain =
-        DistributedDomain::create_uniform( level, level, 0.5, 1.0, level_subdomains, level_subdomains );
+    const auto domain = DistributedDomain::create_uniform( level, level, 0.5, 1.0, level_subdomains, level_subdomains );
 
     auto mask_data          = grid::setup_node_ownership_mask_data( domain );
     auto boundary_mask_data = grid::shell::setup_boundary_mask_data( domain );
@@ -281,7 +280,8 @@ double test( int level, int level_subdomains, const std::shared_ptr< util::Table
     Kokkos::parallel_for(
         "solution interpolation",
         local_domain_md_range_policy_nodes( domain ),
-        SolutionInterpolator( subdomain_shell_coords, subdomain_radii, solution.grid_data(), boundary_mask_data, false ) );
+        SolutionInterpolator(
+            subdomain_shell_coords, subdomain_radii, solution.grid_data(), boundary_mask_data, false ) );
 
     // Set up boundary data.
     Kokkos::parallel_for(
@@ -300,10 +300,10 @@ double test( int level, int level_subdomains, const std::shared_ptr< util::Table
 
     linalg::apply( M, tmp, b );
 
-   fe::strong_algebraic_dirichlet_enforcement_vectorlaplace_like(
+    fe::strong_algebraic_dirichlet_enforcement_vectorlaplace_like(
         A_neumann, A_neumann_diag, g, tmp, b, boundary_mask_data, grid::shell::ShellBoundaryFlag::BOUNDARY );
 
-     Kokkos::fence();
+    Kokkos::fence();
 
     linalg::solvers::IterativeSolverParameters solver_params{ 500, 1e-15, 1e-15 };
 
@@ -319,11 +319,12 @@ double test( int level, int level_subdomains, const std::shared_ptr< util::Table
     linalg::lincomb( error, { 1.0, -1.0 }, { u, solution } );
     const auto l2_error = std::sqrt( dot( error, error ) / num_dofs );
 
-    table->add_row( { { "level", level },
-                      { "level_subdomains", level_subdomains },
-                      { "dofs", num_dofs },
-                      { "l2_error", l2_error },
-                      { "time_solver", time_solver } } );
+    table->add_row(
+        { { "level", level },
+          { "level_subdomains", level_subdomains },
+          { "dofs", num_dofs },
+          { "l2_error", l2_error },
+          { "time_solver", time_solver } } );
 
     return l2_error;
 }
@@ -367,9 +368,8 @@ int main( int argc, char** argv )
                 }
             }
 
-            table->add_row( { { "level", level },
-                              { "level_subdomains", level_subdomains },
-                              { "time_total", time_total } } );
+            table->add_row(
+                { { "level", level }, { "level_subdomains", level_subdomains }, { "time_total", time_total } } );
         }
 
         // convergence order across levels (use any subdomain level; they should all match)

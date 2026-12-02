@@ -5,8 +5,8 @@
 #include "fe/wedge/operators/shell/stokes.hpp"
 #include "fe/wedge/operators/shell/vector_laplace_simple.hpp"
 #include "fe/wedge/operators/shell/vector_mass.hpp"
-#include "linalg/solvers/pcg.hpp"
 #include "grid/shell/bit_masks.hpp"
+#include "linalg/solvers/pcg.hpp"
 #include "linalg/solvers/pminres.hpp"
 #include "linalg/solvers/richardson.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
@@ -26,19 +26,19 @@ using grid::Grid3DDataScalar;
 using grid::Grid3DDataVec;
 using grid::Grid4DDataScalar;
 using grid::Grid4DDataVec;
+using grid::shell::BoundaryConditions;
 using grid::shell::DistributedDomain;
 using grid::shell::DomainInfo;
 using grid::shell::SubdomainInfo;
-using linalg::VectorW1IsoW2W1;
-using linalg::VectorW1Scalar;
-using linalg::VectorW1Vec;
-using grid::shell::BoundaryConditions;
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
 using grid::shell::BoundaryConditionFlag::NEUMANN;
 using grid::shell::ShellBoundaryFlag::BOUNDARY;
 using grid::shell::ShellBoundaryFlag::CMB;
 using grid::shell::ShellBoundaryFlag::SURFACE;
+using linalg::VectorW1IsoW2W1;
+using linalg::VectorW1Scalar;
+using linalg::VectorW1Vec;
 
 #define SOLUTION_TYPE 1
 
