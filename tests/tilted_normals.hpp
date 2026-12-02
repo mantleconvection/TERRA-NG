@@ -5,8 +5,9 @@
 ///        renormalised to unit length. `phase` changes the perturbation pattern, so the CMB and
 ///        surface fields can be made different (an operator that swaps them is then detected).
 
+#include <Kokkos_Core.hpp>
+
 #include "terra/grid/grid_types.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 
 namespace terra::test {
 

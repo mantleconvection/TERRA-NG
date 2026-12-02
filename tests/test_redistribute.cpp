@@ -14,6 +14,7 @@
 /// CLI: --lat-level L  --lat-sdr S  --rad-sdr R  --factor F
 /// Requires world_size % factor == 0.
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -27,7 +28,6 @@
 #include "grid/shell/agglomerated_distribution.hpp"
 #include "grid/shell/spherical_shell.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/mpi/level_comms.hpp"
 #include "util/init.hpp"
 

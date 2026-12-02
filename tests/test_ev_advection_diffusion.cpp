@@ -19,6 +19,7 @@
 // Assertion: final scaled L2 error must be finite and below a generous bound,
 // and T must stay near [0, 1] (no large over/undershoot).
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -35,7 +36,6 @@
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/xdmf.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 #include "util/table.hpp"
 

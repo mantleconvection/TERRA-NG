@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+#include <Kokkos_Random.hpp>
+
 #include "grid/grid_types.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "mpi/mpi.hpp"
 #include "terra/grid/bit_masks.hpp"
 #include "terra/util/bit_masking.hpp"

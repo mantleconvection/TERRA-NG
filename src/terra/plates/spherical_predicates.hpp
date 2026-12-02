@@ -19,8 +19,9 @@
 ///
 /// The inside test itself is NOT the prototype's. See the note on pointInSphericalPolygon().
 
+#include <Kokkos_Core.hpp>
+
 #include "terra/dense/vec.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 
 namespace terra {
 namespace plates {

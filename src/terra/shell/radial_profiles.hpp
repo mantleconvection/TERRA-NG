@@ -1,10 +1,10 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <numeric>
 #include <string>
 
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/vector_w1.hpp"
 #include "util/interpolation.hpp"
 #include "util/result.hpp"

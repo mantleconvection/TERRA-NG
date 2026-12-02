@@ -7,6 +7,7 @@
 /// Mirror of test_divergence_fast_vs_slow.cpp. Gradient is the transpose of
 /// Divergence: src is scalar (coarse pressure), dst is vec3 (fine velocity).
 
+#include <Kokkos_Core.hpp>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -21,7 +22,6 @@
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

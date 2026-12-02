@@ -1,4 +1,4 @@
-
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -8,7 +8,6 @@
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/lookup_table_2d_reader.hpp"
 #include "terra/io/xdmf.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/cli11_helper.hpp"
 #include "util/cli11_wrapper.hpp"
 #include "util/init.hpp"
@@ -121,10 +120,9 @@ int main( int argc, char** argv )
 {
     terra::util::terra_initialize( &argc, &argv );
 
-    const auto description =
-        "Reads a 2D scalar lookup table from a columnar data file, evaluates it\n"
-        "on a spherical shell mesh by mapping node positions to (pressure, temperature)\n"
-        "via a chosen source function, and writes the result as XDMF.";
+    const auto description = "Reads a 2D scalar lookup table from a columnar data file, evaluates it\n"
+                             "on a spherical shell mesh by mapping node positions to (pressure, temperature)\n"
+                             "via a chosen source function, and writes the result as XDMF.";
 
     CLI::App app{ description };
 
@@ -178,7 +176,6 @@ int main( int argc, char** argv )
         "                temperature linear in colatitude θ ∈ [0, π]\n"
         "                (θ = arccos(z/r), 0 at north pole, π at south pole)" )
         ->check( CLI::IsMember( { "cartesian", "radial" } ) );
-
 
     // ── source function zoom window ──────────────────────────────────────────
     // These are optional. When omitted the full table axis range is used.
@@ -259,8 +256,7 @@ int main( int argc, char** argv )
     }
 
     // ── resolve source mode ──────────────────────────────────────────────────
-    const SourceMode source_mode =
-        ( p.source_mode == "radial" ) ? SourceMode::radial : SourceMode::cartesian;
+    const SourceMode source_mode = ( p.source_mode == "radial" ) ? SourceMode::radial : SourceMode::cartesian;
 
     // ── read lookup tables ───────────────────────────────────────────────────
     logroot << "Reading lookup table from: " << p.table_file << "\n";
@@ -268,16 +264,14 @@ int main( int argc, char** argv )
     for ( int c : p.columns )
         logroot << c << " ";
     logroot << "\n";
-    logroot << "  Grid: nx=" << p.nx << "  ny=" << p.ny
-            << "  x_min=" << p.x_min << "  dx=" << p.dx
+    logroot << "  Grid: nx=" << p.nx << "  ny=" << p.ny << "  x_min=" << p.x_min << "  dx=" << p.dx
             << "  y_min=" << p.y_min << "  dy=" << p.dy << "\n";
     logroot << "  Stride mode: " << p.stride_mode << "\n\n";
 
     std::vector< terra::io::ScalarLookupTable2D< double > > tables;
     try
     {
-        tables = terra::io::read_lookup_tables_2d< double >(
-            p.table_file, p.columns, layout, "lookup" );
+        tables = terra::io::read_lookup_tables_2d< double >( p.table_file, p.columns, layout, "lookup" );
     }
     catch ( const std::exception& e )
     {
@@ -287,9 +281,8 @@ int main( int argc, char** argv )
 
     // ── build mesh ───────────────────────────────────────────────────────────
     logroot << "Building spherical shell mesh "
-            << "(lateral=" << p.lateral_refinement_level
-            << ", radial=" << p.radial_refinement_level
-            << ", r=[" << p.r_min << ", " << p.r_max << "])...\n";
+            << "(lateral=" << p.lateral_refinement_level << ", radial=" << p.radial_refinement_level << ", r=["
+            << p.r_min << ", " << p.r_max << "])...\n";
 
     const auto domain = terra::grid::shell::DistributedDomain::create_uniform(
         p.lateral_refinement_level,
@@ -307,13 +300,13 @@ int main( int argc, char** argv )
     // These scalars are captured by value into the KOKKOS_LAMBDA below.
     // Pressure/temperature range: use the user-supplied value if given,
     // otherwise fall back to the table's own axis extent.
-    constexpr double pi   = 3.141592653589793;
-    const double r_min    = p.r_min;
-    const double r_max    = p.r_max;
-    const double pres_min = std::isnan( p.pressure_min )    ? p.x_min                        : p.pressure_min;
-    const double pres_max = std::isnan( p.pressure_max )    ? p.x_min + ( p.nx - 1 ) * p.dx : p.pressure_max;
-    const double temp_min = std::isnan( p.temperature_min ) ? p.y_min                        : p.temperature_min;
-    const double temp_max = std::isnan( p.temperature_max ) ? p.y_min + ( p.ny - 1 ) * p.dy : p.temperature_max;
+    constexpr double pi       = 3.141592653589793;
+    const double     r_min    = p.r_min;
+    const double     r_max    = p.r_max;
+    const double     pres_min = std::isnan( p.pressure_min ) ? p.x_min : p.pressure_min;
+    const double     pres_max = std::isnan( p.pressure_max ) ? p.x_min + ( p.nx - 1 ) * p.dx : p.pressure_max;
+    const double     temp_min = std::isnan( p.temperature_min ) ? p.y_min : p.temperature_min;
+    const double     temp_max = std::isnan( p.temperature_max ) ? p.y_min + ( p.ny - 1 ) * p.dy : p.temperature_max;
 
     // ── XDMF output ──────────────────────────────────────────────────────────
     terra::io::XDMFOutput xdmf( p.output_directory, domain, shell_coords, shell_radii );
@@ -388,8 +381,8 @@ int main( int argc, char** argv )
                 }
                 else // radial
                 {
-                    pres            = pres_min + ( pres_max - pres_min ) * ( rad - r_min ) / ( r_max - r_min );
-                    const double ct = pz / rad;
+                    pres                    = pres_min + ( pres_max - pres_min ) * ( rad - r_min ) / ( r_max - r_min );
+                    const double ct         = pz / rad;
                     const double ct_clamped = ct < -1.0 ? -1.0 : ( ct > 1.0 ? 1.0 : ct );
                     const double theta      = Kokkos::acos( ct_clamped );
                     temp                    = temp_min + ( temp_max - temp_min ) * theta / pi;

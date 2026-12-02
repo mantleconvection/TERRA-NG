@@ -1,5 +1,9 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+
+#include "terra/grid/grid_types.hpp"
+
 namespace terra::fe::wedge {
 
 constexpr int num_wedges_per_hex_cell     = 2;
@@ -613,9 +617,8 @@ enum class DoFOrdering
     DIMENSIONWISE,
 };
 
-
-template < typename ScalarT > KOKKOS_INLINE_FUNCTION
-constexpr void
+template < typename ScalarT >
+KOKKOS_INLINE_FUNCTION constexpr void
     reorder_local_dofs( const DoFOrdering doo_from, const DoFOrdering doo_to, dense::Vec< ScalarT, 18 >& dofs )
 {
     if ( doo_from == doo_to )
@@ -624,29 +627,30 @@ constexpr void
     }
 
     dense::Vec< ScalarT, 18 > tmp_dofs;
-    if ( (doo_from == DoFOrdering::NODEWISE) && (doo_to == DoFOrdering::DIMENSIONWISE) )
+    if ( ( doo_from == DoFOrdering::NODEWISE ) && ( doo_to == DoFOrdering::DIMENSIONWISE ) )
     {
         for ( int dim = 0; dim < 3; ++dim )
         {
             for ( int node_idx = 0; node_idx < num_nodes_per_wedge; node_idx++ )
             {
-                tmp_dofs(node_idx + dim * num_nodes_per_wedge) = dofs(node_idx * 3 + dim);
+                tmp_dofs( node_idx + dim * num_nodes_per_wedge ) = dofs( node_idx * 3 + dim );
             }
         }
     }
-    else if ( (doo_from == DoFOrdering::DIMENSIONWISE) && (doo_to == DoFOrdering::NODEWISE) )
+    else if ( ( doo_from == DoFOrdering::DIMENSIONWISE ) && ( doo_to == DoFOrdering::NODEWISE ) )
     {
         for ( int dim = 0; dim < 3; ++dim )
         {
             for ( int node_idx = 0; node_idx < num_nodes_per_wedge; node_idx++ )
             {
-                tmp_dofs(node_idx * 3 + dim) = dofs(node_idx + dim * num_nodes_per_wedge);
+                tmp_dofs( node_idx * 3 + dim ) = dofs( node_idx + dim * num_nodes_per_wedge );
             }
         }
     }
 
-    for (int i = 0; i < 18; ++i) {
-        dofs(i) = tmp_dofs(i);
+    for ( int i = 0; i < 18; ++i )
+    {
+        dofs( i ) = tmp_dofs( i );
     }
 }
 

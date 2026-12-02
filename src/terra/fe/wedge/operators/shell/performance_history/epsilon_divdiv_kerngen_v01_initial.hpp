@@ -493,8 +493,8 @@ class EpsilonDivDivKerngenV01Initial
                                     double tmpcse_symgrad_test_0 = 0.5 * E_grad_test[0][1] + 0.5 * E_grad_test[1][0];
                                     double tmpcse_symgrad_test_1 = 0.5 * E_grad_test[0][2] + 0.5 * E_grad_test[2][0];
                                     double tmpcse_symgrad_test_2 = 0.5 * E_grad_test[1][2] + 0.5 * E_grad_test[2][1];
-                                    double tmpcse_pairing_0 = 4 * src_local_hex[dimj][w][node_idx];
-                                    double tmpcse_pairing_1 = 2.0 * src_local_hex[dimj][w][node_idx];
+                                    double tmpcse_pairing_0      = 4 * src_local_hex[dimj][w][node_idx];
+                                    double tmpcse_pairing_1      = 2.0 * src_local_hex[dimj][w][node_idx];
                                     dst_array[dimi][w][node_idx] =
                                         k_eval *
                                             ( tmpcse_pairing_0 * pow( tmpcse_symgrad_test_0, 2 ) +

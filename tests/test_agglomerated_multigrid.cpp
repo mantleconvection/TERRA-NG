@@ -18,6 +18,7 @@
 
 // #define TERRA_MG_AGGLOM_DEBUG 1  // enable to trace V-cycle phases on rank 0
 
+#include <Kokkos_Core.hpp>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -39,7 +40,6 @@
 #include "linalg/solvers/multigrid.hpp"
 #include "linalg/solvers/pcg.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/mpi/level_comms.hpp"
 #include "util/init.hpp"
 #include "util/table.hpp"

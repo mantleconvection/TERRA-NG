@@ -1,12 +1,12 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+
 #include "dense/mat.hpp"
 #include "dense/vec.hpp"
-#include "grid/grid_types.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
-
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
+#include "grid/grid_types.hpp"
 
 /// @file
 ///
@@ -68,15 +68,21 @@ KOKKOS_INLINE_FUNCTION void wedge_lateral_node_indices( const WedgeCell& c, int 
 {
     if ( c.w == 0 )
     {
-        nx[0] = c.x;     ny[0] = c.y;
-        nx[1] = c.x + 1; ny[1] = c.y;
-        nx[2] = c.x;     ny[2] = c.y + 1;
+        nx[0] = c.x;
+        ny[0] = c.y;
+        nx[1] = c.x + 1;
+        ny[1] = c.y;
+        nx[2] = c.x;
+        ny[2] = c.y + 1;
     }
     else
     {
-        nx[0] = c.x + 1; ny[0] = c.y + 1;
-        nx[1] = c.x;     ny[1] = c.y + 1;
-        nx[2] = c.x + 1; ny[2] = c.y;
+        nx[0] = c.x + 1;
+        ny[0] = c.y + 1;
+        nx[1] = c.x;
+        ny[1] = c.y + 1;
+        nx[2] = c.x + 1;
+        ny[2] = c.y;
     }
 }
 
@@ -110,11 +116,8 @@ KOKKOS_INLINE_FUNCTION WedgeCell wedge_edge_neighbor( const WedgeCell& c, const 
 
 /// @brief Unit-sphere position of one lateral node.
 template < typename T, typename CoordsShellType >
-KOKKOS_INLINE_FUNCTION dense::Vec< T, 3 > lateral_node_position(
-    const int              subdomain,
-    const int              x,
-    const int              y,
-    const CoordsShellType& coords_shell )
+KOKKOS_INLINE_FUNCTION dense::Vec< T, 3 >
+    lateral_node_position( const int subdomain, const int x, const int y, const CoordsShellType& coords_shell )
 {
     dense::Vec< T, 3 > p;
     for ( int d = 0; d < 3; ++d )
@@ -201,10 +204,8 @@ struct RadialSliceCoords
 /// See \ref terra::fe::wedge::sl::ghosted_lateral_validity: a handful of diagonal ghost corners are degenerate
 /// at the pentagonal points of the icosahedral grid, and the wedges touching them must not be used.
 template < typename LateralValidityType >
-KOKKOS_INLINE_FUNCTION bool wedge_lateral_nodes_valid(
-    const WedgeCell&           cell,
-    const int                  subdomain,
-    const LateralValidityType& lateral_valid )
+KOKKOS_INLINE_FUNCTION bool
+    wedge_lateral_nodes_valid( const WedgeCell& cell, const int subdomain, const LateralValidityType& lateral_valid )
 {
     int nx[3], ny[3];
     wedge_lateral_node_indices( cell, nx, ny );
@@ -301,17 +302,17 @@ KOKKOS_INLINE_FUNCTION void clamp_to_wedge(
 /// these are not the array ends.
 template < typename T, typename CoordsShellType, typename CoordsRadiiType, typename LateralValidityType >
 KOKKOS_INLINE_FUNCTION LocateResult< T > locate_point(
-    const dense::Vec< T, 3 >& X,
-    const int                 subdomain,
-    const WedgeCell&          seed,
-    const CoordsShellType&    coords_shell,
-    const CoordsRadiiType&    coords_radii,
-    const IndexBounds&        bounds,
-    const int                 max_lateral_steps,
-    const T                   eps,
-    const bool                clamp_radially,
-    const T                   rho_clamp_min,
-    const T                   rho_clamp_max,
+    const dense::Vec< T, 3 >&  X,
+    const int                  subdomain,
+    const WedgeCell&           seed,
+    const CoordsShellType&     coords_shell,
+    const CoordsRadiiType&     coords_radii,
+    const IndexBounds&         bounds,
+    const int                  max_lateral_steps,
+    const T                    eps,
+    const bool                 clamp_radially,
+    const T                    rho_clamp_min,
+    const T                    rho_clamp_max,
     const LateralValidityType& lateral_valid )
 {
     LocateResult< T > result;
@@ -419,7 +420,7 @@ KOKKOS_INLINE_FUNCTION LocateResult< T > locate_point(
             result.cell = cell;
             return result;
         }
-        rho                      = r_inner;
+        rho                     = r_inner;
         result.clamped_radially = true;
     }
     else if ( rho > r_outer )
@@ -429,7 +430,7 @@ KOKKOS_INLINE_FUNCTION LocateResult< T > locate_point(
             result.cell = cell;
             return result;
         }
-        rho                      = r_outer;
+        rho                     = r_outer;
         result.clamped_radially = true;
     }
 
@@ -683,18 +684,18 @@ KOKKOS_INLINE_FUNCTION CellPrediction< T > predict_lateral_cell(
 /// diameter of the subdomain. All other arguments have the same meaning as in \ref locate_point.
 template < typename T, typename CoordsShellType, typename CoordsRadiiType, typename LateralValidityType >
 KOKKOS_INLINE_FUNCTION LocateResult< T > locate_point_direct(
-    const dense::Vec< T, 3 >& X,
-    const int                 subdomain,
-    const CoordsShellType&    coords_shell,
-    const CoordsRadiiType&    coords_radii,
-    const LateralCornerBox&   box,
-    const IndexBounds&        bounds,
-    const int                 max_refinements,
-    const int                 max_walk_steps,
-    const T                   eps,
-    const bool                clamp_radially,
-    const T                   rho_clamp_min,
-    const T                   rho_clamp_max,
+    const dense::Vec< T, 3 >&  X,
+    const int                  subdomain,
+    const CoordsShellType&     coords_shell,
+    const CoordsRadiiType&     coords_radii,
+    const LateralCornerBox&    box,
+    const IndexBounds&         bounds,
+    const int                  max_refinements,
+    const int                  max_walk_steps,
+    const T                    eps,
+    const bool                 clamp_radially,
+    const T                    rho_clamp_min,
+    const T                    rho_clamp_max,
     const LateralValidityType& lateral_valid )
 {
     const T tol = eps * X.norm();
@@ -745,8 +746,18 @@ KOKKOS_INLINE_FUNCTION LocateResult< T > locate_point_direct(
     }
 
     return locate_point(
-        X, subdomain, cell, coords_shell, coords_radii, bounds, max_walk_steps, eps, clamp_radially,
-        rho_clamp_min, rho_clamp_max, lateral_valid );
+        X,
+        subdomain,
+        cell,
+        coords_shell,
+        coords_radii,
+        bounds,
+        max_walk_steps,
+        eps,
+        clamp_radially,
+        rho_clamp_min,
+        rho_clamp_max,
+        lateral_valid );
 }
 
 /// @brief Evaluates a Q1 scalar wedge field at reference coordinates inside a wedge cell.
@@ -844,9 +855,7 @@ struct StencilBounds
 /// @brief Stencil bounds spanning a whole index space, with no direction trimmed.
 KOKKOS_INLINE_FUNCTION StencilBounds full_stencil_bounds( const IndexBounds& bounds )
 {
-    return StencilBounds{ { 0, bounds.num_nodes_x - 1 },
-                          { 0, bounds.num_nodes_y - 1 },
-                          { 0, bounds.num_nodes_r - 1 } };
+    return StencilBounds{ { 0, bounds.num_nodes_x - 1 }, { 0, bounds.num_nodes_y - 1 }, { 0, bounds.num_nodes_r - 1 } };
 }
 
 /// @brief Places an interpolation stencil of up to \ref cubic_stencil_size nodes around a cell.
@@ -863,7 +872,7 @@ KOKKOS_INLINE_FUNCTION int cubic_stencil_window( const int cell_index, const Ste
     const int available = range.hi - range.lo + 1;
     // Compared rather than passed to Kokkos::min: binding a namespace-scope constexpr to a reference odr-uses
     // it, which nvcc rejects in device code.
-    const int n         = ( available < cubic_stencil_size ) ? available : cubic_stencil_size;
+    const int n = ( available < cubic_stencil_size ) ? available : cubic_stencil_size;
 
     base = Kokkos::clamp( ( n >= 3 ) ? cell_index - 1 : cell_index, range.lo, range.hi - n + 1 );
     return n;
@@ -876,10 +885,10 @@ KOKKOS_INLINE_FUNCTION int cubic_stencil_window( const int cell_index, const Ste
 /// neighbours qualify.
 struct LateralSubdomainLinks
 {
-    Kokkos::View< int* [4] > link;              ///< (local subdomain, face) -> local subdomain, or -1 if not resident
-    Kokkos::View< int* [4] > same_diamond;      ///< (local subdomain, face) -> 1 if the neighbour shares the diamond
-    int                      owned_nodes = 0;   ///< owned nodes per lateral side, i.e. num_nodes_ghosted - 2*ghost
-    int                      ghost       = 1;   ///< ghost layer width the exchange fills
+    Kokkos::View< int* [4] > link;            ///< (local subdomain, face) -> local subdomain, or -1 if not resident
+    Kokkos::View< int* [4] > same_diamond;    ///< (local subdomain, face) -> 1 if the neighbour shares the diamond
+    int                      owned_nodes = 0; ///< owned nodes per lateral side, i.e. num_nodes_ghosted - 2*ghost
+    int                      ghost       = 1; ///< ghost layer width the exchange fills
 
     KOKKOS_INLINE_FUNCTION bool valid() const { return link.extent( 0 ) > 0; }
 };
@@ -911,10 +920,11 @@ struct LateralSubdomainLinks
 ///       - **A neighbour on another rank**, whose interior is not in this device's memory at all. No walk can
 ///         reach it; only a wider ghost layer would.
 template < typename T >
-KOKKOS_INLINE_FUNCTION bool canonicalise_lateral_cell( int&                         subdomain,
-                                                       WedgeCell&                   cell,
-                                                       const LateralSubdomainLinks& links,
-                                                       const IndexBounds&           bounds )
+KOKKOS_INLINE_FUNCTION bool canonicalise_lateral_cell(
+    int&                         subdomain,
+    WedgeCell&                   cell,
+    const LateralSubdomainLinks& links,
+    const IndexBounds&           bounds )
 {
     if ( !links.valid() )
         return false;
@@ -967,8 +977,8 @@ KOKKOS_INLINE_FUNCTION bool canonicalise_lateral_cell( int&                     
 /// level 5, 12% at level 6, plus the outermost two radial layers.
 ///
 /// @return the number of stencil nodes, `base .. base + n - 1`.
-KOKKOS_INLINE_FUNCTION int stencil_window( const int cell_index, const StencilRange& range, const int preferred,
-                                           int& base )
+KOKKOS_INLINE_FUNCTION int
+    stencil_window( const int cell_index, const StencilRange& range, const int preferred, int& base )
 {
     for ( int n = preferred; n > cubic_stencil_size; n -= 2 )
     {
@@ -989,9 +999,8 @@ KOKKOS_INLINE_FUNCTION int stencil_window( const int cell_index, const StencilRa
 /// decomposition -- so a stencil may cross it, and with the ghost layer filled the nodes are there to read.
 /// Without this the reduced-order band scales with the number of subdomains rather than with the geometry,
 /// which is what made the result depend on how the mesh was partitioned.
-KOKKOS_INLINE_FUNCTION StencilBounds widen_across_internal_seams( StencilBounds                bounds,
-                                                                  const int                    subdomain,
-                                                                  const LateralSubdomainLinks& links )
+KOKKOS_INLINE_FUNCTION StencilBounds
+    widen_across_internal_seams( StencilBounds bounds, const int subdomain, const LateralSubdomainLinks& links )
 {
     if ( !links.valid() )
         return bounds;
@@ -1107,7 +1116,7 @@ KOKKOS_INLINE_FUNCTION T pchip_interpolate_1d( const T* xs, const T* fs, const i
             {
                 // dl and dr share a sign here, and m[k] now shares it too, so one clamp suffices.
                 const T limit = T( 3 ) * Kokkos::min( Kokkos::abs( dl ), Kokkos::abs( dr ) );
-                m[k] = ( dl > T( 0 ) ) ? Kokkos::min( m[k], limit ) : Kokkos::max( m[k], -limit );
+                m[k]          = ( dl > T( 0 ) ) ? Kokkos::min( m[k], limit ) : Kokkos::max( m[k], -limit );
             }
         }
     }
@@ -1134,12 +1143,7 @@ KOKKOS_INLINE_FUNCTION T pchip_interpolate_1d( const T* xs, const T* fs, const i
 /// triangulation inside the hex cell is irrelevant to where the point is — which is exactly what lets a
 /// structured stencil be laid over the lateral index space.
 template < typename T >
-KOKKOS_INLINE_FUNCTION void wedge_lateral_index_coords(
-    const WedgeCell& cell,
-    const T          xi,
-    const T          eta,
-    T&               u,
-    T&               v )
+KOKKOS_INLINE_FUNCTION void wedge_lateral_index_coords( const WedgeCell& cell, const T xi, const T eta, T& u, T& v )
 {
     u = ( cell.w == 0 ) ? static_cast< T >( cell.x ) + xi : static_cast< T >( cell.x + 1 ) - xi;
     v = ( cell.w == 0 ) ? static_cast< T >( cell.y ) + eta : static_cast< T >( cell.y + 1 ) - eta;
@@ -1190,12 +1194,8 @@ KOKKOS_INLINE_FUNCTION bool cubic_stencil_lateral_valid(
 /// The local bound for a semi-Lagrangian limiter: the departure point lies inside this cell, so a transported
 /// value outside the range of its corners is a new extremum invented by the reconstruction.
 template < typename T, typename FieldViewType >
-KOKKOS_INLINE_FUNCTION void cell_value_range(
-    const FieldViewType& field,
-    const int            subdomain,
-    const WedgeCell&     cell,
-    T&                   lo,
-    T&                   hi )
+KOKKOS_INLINE_FUNCTION void
+    cell_value_range( const FieldViewType& field, const int subdomain, const WedgeCell& cell, T& lo, T& hi )
 {
     lo = field( subdomain, cell.x, cell.y, cell.r );
     hi = lo;
@@ -1300,7 +1300,7 @@ KOKKOS_INLINE_FUNCTION T evaluate_high_order_scalar(
     T u = T( 0 ), v = T( 0 );
     wedge_lateral_index_coords( cell, xi, eta, u, v );
     const T rho = wedge_radius_from_zeta( subdomain, cell, coords_radii, zeta );
-    
+
     T us[max_stencil_size], vs[max_stencil_size], rs[max_stencil_size];
     for ( int i = 0; i < nu; ++i )
         us[i] = static_cast< T >( bx + i );
@@ -1319,15 +1319,15 @@ KOKKOS_INLINE_FUNCTION T evaluate_high_order_scalar(
             for ( int i = 0; i < nu; ++i )
                 f_u[i] = field( subdomain, bx + i, by + j, br + k );
 
-            f_v[j] = ( nu > cubic_stencil_size ) ? lagrange_interpolate_1d( us, f_u, nu, u )
-                                                : pchip_interpolate_1d( us, f_u, nu, u, limit_slopes );
+            f_v[j] = ( nu > cubic_stencil_size ) ? lagrange_interpolate_1d( us, f_u, nu, u ) :
+                                                   pchip_interpolate_1d( us, f_u, nu, u, limit_slopes );
         }
-        f_r[k] = ( nv > cubic_stencil_size ) ? lagrange_interpolate_1d( vs, f_v, nv, v )
-                                             : pchip_interpolate_1d( vs, f_v, nv, v, limit_slopes );
+        f_r[k] = ( nv > cubic_stencil_size ) ? lagrange_interpolate_1d( vs, f_v, nv, v ) :
+                                               pchip_interpolate_1d( vs, f_v, nv, v, limit_slopes );
     }
 
-    const T value = ( nr > cubic_stencil_size ) ? lagrange_interpolate_1d( rs, f_r, nr, rho )
-                                                : pchip_interpolate_1d( rs, f_r, nr, rho, limit_slopes );
+    const T value = ( nr > cubic_stencil_size ) ? lagrange_interpolate_1d( rs, f_r, nr, rho ) :
+                                                  pchip_interpolate_1d( rs, f_r, nr, rho, limit_slopes );
 
     if ( limiter == CellRangeLimiter::None )
         return value;
@@ -1400,14 +1400,14 @@ KOKKOS_INLINE_FUNCTION dense::Vec< T, VecDim > evaluate_high_order_vec(
                 for ( int i = 0; i < nu; ++i )
                     f_u[i] = field( subdomain, bx + i, by + j, br + k, d );
 
-                f_v[j] = ( nu > cubic_stencil_size ) ? lagrange_interpolate_1d( us, f_u, nu, u )
-                                                    : pchip_interpolate_1d( us, f_u, nu, u, monotone );
+                f_v[j] = ( nu > cubic_stencil_size ) ? lagrange_interpolate_1d( us, f_u, nu, u ) :
+                                                       pchip_interpolate_1d( us, f_u, nu, u, monotone );
             }
-            f_r[k] = ( nv > cubic_stencil_size ) ? lagrange_interpolate_1d( vs, f_v, nv, v )
-                                                 : pchip_interpolate_1d( vs, f_v, nv, v, monotone );
+            f_r[k] = ( nv > cubic_stencil_size ) ? lagrange_interpolate_1d( vs, f_v, nv, v ) :
+                                                   pchip_interpolate_1d( vs, f_v, nv, v, monotone );
         }
-        value( d ) = ( nr > cubic_stencil_size ) ? lagrange_interpolate_1d( rs, f_r, nr, rho )
-                                                 : pchip_interpolate_1d( rs, f_r, nr, rho, monotone );
+        value( d ) = ( nr > cubic_stencil_size ) ? lagrange_interpolate_1d( rs, f_r, nr, rho ) :
+                                                   pchip_interpolate_1d( rs, f_r, nr, rho, monotone );
     }
     return value;
 }
@@ -1438,14 +1438,7 @@ KOKKOS_INLINE_FUNCTION dense::Vec< T, 3 > wedge_forward_map(
     }
 
     return forward_map(
-        p[0],
-        p[1],
-        p[2],
-        coords_radii( subdomain, cell.r ),
-        coords_radii( subdomain, cell.r + 1 ),
-        xi,
-        eta,
-        zeta );
+        p[0], p[1], p[2], coords_radii( subdomain, cell.r ), coords_radii( subdomain, cell.r + 1 ), xi, eta, zeta );
 }
 
 } // namespace terra::fe::wedge::sl

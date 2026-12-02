@@ -19,6 +19,7 @@
 // Random sampling, the subdomain search, and the host-versus-GPU comparison live in
 // test_mmoc_point_location_random.
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <cstdio>
 #include <iomanip>
@@ -29,7 +30,6 @@
 
 #include "fe/wedge/sl/point_location.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

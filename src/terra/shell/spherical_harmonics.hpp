@@ -1,8 +1,9 @@
-
 #pragma once
+
+#include <Kokkos_Core.hpp>
+
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 
 namespace terra::shell {
 
@@ -313,7 +314,7 @@ grid::Grid3DDataScalar< ScalarTypeCoeff > spherical_harmonics_coefficients_grid(
         coords_shell.extent( 1 ),
         coords_shell.extent( 2 ) );
 
-    auto sph_coeffs_host = Kokkos::create_mirror_view( Kokkos::HostSpace{}, sph_coeffs );
+    auto sph_coeffs_host   = Kokkos::create_mirror_view( Kokkos::HostSpace{}, sph_coeffs );
     auto coords_shell_host = Kokkos::create_mirror_view( Kokkos::HostSpace{}, coords_shell );
     Kokkos::deep_copy( coords_shell_host, coords_shell );
 

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+#include <Kokkos_Random.hpp>
+
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "parameters.hpp"
 #include "util/bit_masking.hpp"
 

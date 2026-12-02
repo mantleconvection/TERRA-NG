@@ -22,12 +22,12 @@
 ///
 /// The struct is a POD of Views and is captured by value into a kernel.
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
 
 #include "terra/dense/vec.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/plates/functions_for_plates.hpp"
 #include "terra/plates/plate_rotation_provider.hpp"
 #include "terra/plates/plate_storage.hpp"

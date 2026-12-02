@@ -1,7 +1,8 @@
-
 #pragma once
+
 #include <iostream>
 #include <mpi.h>
+
 #ifdef TERRANEO_USE_NESMIK
 #include <nesmik/nesmik.hpp>
 #endif

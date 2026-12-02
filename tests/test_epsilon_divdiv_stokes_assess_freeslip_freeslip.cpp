@@ -12,6 +12,7 @@
 //   u = curl(r x grad(P))
 // The coefficients A,B,C,D,E for Pl(r) and G,H,K for pressure are pre-computed by assess.
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -52,7 +53,6 @@
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/linalg/diagonally_scaled_operator.hpp"
 #include "terra/linalg/solvers/chebyshev.hpp"
 #include "terra/linalg/solvers/diagonal_solver.hpp"

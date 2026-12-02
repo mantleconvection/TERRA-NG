@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,7 +12,6 @@
 #include "fe/wedge/sl/ghosted_geometry.hpp"
 #include "fe/wedge/sl/point_location.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/vector_w1.hpp"
 #include "mpi/mpi.hpp"
 #include "util/timer.hpp"
@@ -47,8 +47,7 @@
 ///
 /// Diffusion is not part of this operator; combine it with an implicit diffusion solve by operator splitting.
 
-namespace terra::fe::wedge::operators::shell
-{
+namespace terra::fe::wedge::operators::shell {
 
 /// @brief Explicit Runge-Kutta scheme used to trace the characteristics.
 enum class TimeSteppingScheme
@@ -69,10 +68,10 @@ struct ButcherTableau
 {
     static constexpr int max_stages = 4;
 
-    int        stages                       = 1;
-    ScalarType A[max_stages][max_stages]    = {};
-    ScalarType b[max_stages]                = {};
-    ScalarType c[max_stages]                = {};
+    int        stages                    = 1;
+    ScalarType A[max_stages][max_stages] = {};
+    ScalarType b[max_stages]             = {};
+    ScalarType c[max_stages]             = {};
 };
 
 template < typename ScalarType >
@@ -163,13 +162,14 @@ class MMOCTransport
     using Vec3 = dense::Vec< ScalarType, 3 >;
 
     MMOCTransport(
-        const grid::shell::DistributedDomain&       domain,
+        const grid::shell::DistributedDomain&                    domain,
         const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >& ownership_mask,
-        const TimeSteppingScheme                    scheme = TimeSteppingScheme::RK4,
-        const int                                   interpolation_width = sl::quintic_stencil_size )
-    : MMOCTransport( domain,
-                     ownership_mask,
-                     MMOCTransportOptions{ .scheme = scheme, .interpolation_width = interpolation_width } )
+        const TimeSteppingScheme                                 scheme              = TimeSteppingScheme::RK4,
+        const int                                                interpolation_width = sl::quintic_stencil_size )
+    : MMOCTransport(
+          domain,
+          ownership_mask,
+          MMOCTransportOptions{ .scheme = scheme, .interpolation_width = interpolation_width } )
     {}
 
     MMOCTransport(
@@ -184,11 +184,11 @@ class MMOCTransport
     , vel_interp_width_( options.velocity_interpolation_width )
     , limiter_( options.limiter )
     {
-        links_          = build_lateral_links( domain, exchange_.ghost_width() );
-        multiplicity_   = build_multiplicity( domain, ownership_mask );
-        coords_g_       = sl::ghosted_unit_sphere_coords< ScalarType >( domain, exchange_ );
-        radii_g_        = sl::ghosted_shell_radii< ScalarType >( domain, exchange_ );
-        lateral_valid_  = sl::ghosted_lateral_validity< ScalarType >( exchange_, coords_g_ );
+        links_         = build_lateral_links( domain, exchange_.ghost_width() );
+        multiplicity_  = build_multiplicity( domain, ownership_mask );
+        coords_g_      = sl::ghosted_unit_sphere_coords< ScalarType >( domain, exchange_ );
+        radii_g_       = sl::ghosted_shell_radii< ScalarType >( domain, exchange_ );
+        lateral_valid_ = sl::ghosted_lateral_validity< ScalarType >( exchange_, coords_g_ );
 
         // Tolerance of the cone-coordinate containment test in locate_point, relative to |X|. mu = A^{-1} X is
         // formed through the adjugate of A = [p1 p2 p3]: its 2x2 minors cancel from O(1) operands down to
@@ -284,12 +284,12 @@ class MMOCTransport
     /// @param substeps      number of substeps; see \ref substeps_for_accuracy
     /// @param global_limiter clip the interpolated value to the global range of T^n
     void step(
-        linalg::VectorW1Scalar< ScalarType >&          T,
-        const linalg::VectorW1Vec< ScalarType, 3 >&    u,
-        const linalg::VectorW1Vec< ScalarType, 3 >&    u_old,
-        const ScalarType                               dt,
-        const int                                      substeps,
-        const bool                                     global_limiter = true )
+        linalg::VectorW1Scalar< ScalarType >&       T,
+        const linalg::VectorW1Vec< ScalarType, 3 >& u,
+        const linalg::VectorW1Vec< ScalarType, 3 >& u_old,
+        const ScalarType                            dt,
+        const int                                   substeps,
+        const bool                                  global_limiter = true )
     {
         util::Timer timer( "mmoc_transport" );
 
@@ -306,8 +306,7 @@ class MMOCTransport
             Kokkos::parallel_reduce(
                 "mmoc_global_range",
                 grid::shell::local_domain_md_range_policy_nodes( *domain_ ),
-                KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r, ScalarType& lo,
-                               ScalarType& hi ) {
+                KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r, ScalarType& lo, ScalarType& hi ) {
                     lo = Kokkos::min( lo, T_data( sd, x, y, r ) );
                     hi = Kokkos::max( hi, T_data( sd, x, y, r ) );
                 },
@@ -363,16 +362,19 @@ class MMOCTransport
     /// Assembled by summing a field of ones through the same additive exchange the transport uses, so the count
     /// is exactly the number of contributions a shared node receives there.
     static grid::Grid4DDataScalar< ScalarType > build_multiplicity(
-        const grid::shell::DistributedDomain&                          domain,
-        const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&       ownership_mask )
+        const grid::shell::DistributedDomain&                    domain,
+        const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >& ownership_mask )
     {
         linalg::VectorW1Scalar< ScalarType > ones( "sl_multiplicity", domain, ownership_mask );
         linalg::assign( ones, ScalarType( 1 ) );
         communication::shell::send_recv( domain, ones.grid_data(), communication::CommunicationReduction::SUM );
 
-        grid::Grid4DDataScalar< ScalarType > m( "sl_multiplicity_data", ones.grid_data().extent( 0 ),
-                                                ones.grid_data().extent( 1 ), ones.grid_data().extent( 2 ),
-                                                ones.grid_data().extent( 3 ) );
+        grid::Grid4DDataScalar< ScalarType > m(
+            "sl_multiplicity_data",
+            ones.grid_data().extent( 0 ),
+            ones.grid_data().extent( 1 ),
+            ones.grid_data().extent( 2 ),
+            ones.grid_data().extent( 3 ) );
         Kokkos::deep_copy( m, ones.grid_data() );
         return m;
     }
@@ -384,12 +386,12 @@ class MMOCTransport
         const auto& subdomains = domain.subdomains();
 
         sl::LateralSubdomainLinks links;
-        links.owned_nodes = domain.domain_info().subdomain_num_nodes_per_side_laterally();
-        links.ghost       = ghost_width;
+        links.owned_nodes  = domain.domain_info().subdomain_num_nodes_per_side_laterally();
+        links.ghost        = ghost_width;
         links.link         = Kokkos::View< int* [4] >( "sl_lateral_links", subdomains.size() );
         links.same_diamond = Kokkos::View< int* [4] >( "sl_same_diamond", subdomains.size() );
 
-        auto host = Kokkos::create_mirror_view( links.link );
+        auto host    = Kokkos::create_mirror_view( links.link );
         auto host_sd = Kokkos::create_mirror_view( links.same_diamond );
         for ( size_t i = 0; i < subdomains.size(); ++i )
             for ( int f = 0; f < 4; ++f )
@@ -410,8 +412,8 @@ class MMOCTransport
             const int dy[4] = { 0, 0, -1, 1 };
             for ( int f = 0; f < 4; ++f )
             {
-                const grid::shell::SubdomainInfo probe( info.diamond_id(), info.subdomain_x() + dx[f],
-                                                        info.subdomain_y() + dy[f], info.subdomain_r() );
+                const grid::shell::SubdomainInfo probe(
+                    info.diamond_id(), info.subdomain_x() + dx[f], info.subdomain_y() + dy[f], info.subdomain_r() );
                 // Whether a same-diamond neighbour *exists* is a property of the decomposition, not of who
                 // owns it: the ghost exchange fills the ring across ranks just the same.
                 const bool in_diamond = probe.subdomain_x() >= 0 && probe.subdomain_x() < per_side &&
@@ -465,9 +467,10 @@ class MMOCTransport
         const ScalarType                            t_max,
         long long&                                  escapes )
     {
-        const sl::IndexBounds bounds{ exchange_.num_nodes_lateral_ghosted(),
-                                      exchange_.num_nodes_lateral_ghosted(),
-                                      exchange_.num_nodes_radial_ghosted() };
+        const sl::IndexBounds bounds{
+            exchange_.num_nodes_lateral_ghosted(),
+            exchange_.num_nodes_lateral_ghosted(),
+            exchange_.num_nodes_radial_ghosted() };
 
         const int gw = exchange_.ghost_width();
 
@@ -485,19 +488,19 @@ class MMOCTransport
         const int  n_rad_g     = exchange_.num_nodes_radial_ghosted();
         const int  n_lat_owned = exchange_.num_nodes_lateral();
         const int  n_rad_owned = exchange_.num_nodes_radial();
-        const auto r_min   = r_min_;
-        const auto r_max   = r_max_;
+        const auto r_min       = r_min_;
+        const auto r_max       = r_max_;
 
         const int        interp_width     = interp_width_;
         const int        vel_interp_width = vel_interp_width_;
         const auto       limiter          = limiter_;
-        const ScalarType h        = dt / static_cast< ScalarType >( substeps );
-        const ScalarType inv_M    = ScalarType( 1 ) / static_cast< ScalarType >( substeps );
-        const int        max_walk = 4 * gw + 4;
-        const ScalarType eps      = locate_eps_;
+        const ScalarType h                = dt / static_cast< ScalarType >( substeps );
+        const ScalarType inv_M            = ScalarType( 1 ) / static_cast< ScalarType >( substeps );
+        const int        max_walk         = 4 * gw + 4;
+        const ScalarType eps              = locate_eps_;
 
-        const auto T_old         = T.grid_data();
-        const auto lateral_valid = lateral_valid_;
+        const auto T_old          = T.grid_data();
+        const auto lateral_valid  = lateral_valid_;
         const auto escape_loc     = escape_locations_;
         const auto links          = links_;
         const auto escape_loc_num = num_escape_locations_;
@@ -524,9 +527,7 @@ class MMOCTransport
                 // no field data at all, so trim them off too. In both directions the window then slides
                 // inwards near the edge (one-sided but never extrapolating), and a foot point that lands
                 // outside the range altogether falls back to the Q1 evaluation.
-                sl::StencilBounds stencil{ { gw, n_lat_g - 1 - gw },
-                                           { gw, n_lat_g - 1 - gw },
-                                           { 0, n_rad_g - 1 } };
+                sl::StencilBounds stencil{ { gw, n_lat_g - 1 - gw }, { gw, n_lat_g - 1 - gw }, { 0, n_rad_g - 1 } };
                 {
                     const ScalarType r_tol = ScalarType( 1e-12 ) * r_max;
                     while ( stencil.r.lo < stencil.r.hi && radii_g( sd, stencil.r.lo ) < r_min - r_tol )
@@ -537,16 +538,17 @@ class MMOCTransport
 
                 // Seed with a cell all of whose nodes are owned: it always contains this node as a vertex,
                 // and it can never be one of the degenerate ghost-corner wedges.
-                sl::WedgeCell cell{ sl::to_ghosted_index( Kokkos::min( x, n_lat_owned - 2 ), gw ),
-                                    sl::to_ghosted_index( Kokkos::min( y, n_lat_owned - 2 ), gw ),
-                                    sl::to_ghosted_index( Kokkos::min( r, n_rad_owned - 2 ), gw ),
-                                    0 };
+                sl::WedgeCell cell{
+                    sl::to_ghosted_index( Kokkos::min( x, n_lat_owned - 2 ), gw ),
+                    sl::to_ghosted_index( Kokkos::min( y, n_lat_owned - 2 ), gw ),
+                    sl::to_ghosted_index( Kokkos::min( r, n_rad_owned - 2 ), gw ),
+                    0 };
 
                 bool escaped = false;
 
                 for ( int m = 0; m < substeps && !escaped; ++m )
                 {
-                    Vec3 kv[ButcherTableau< ScalarType >::max_stages];
+                    Vec3       kv[ButcherTableau< ScalarType >::max_stages];
                     const Vec3 X_start = X;
 
                     for ( int s = 0; s < tableau.stages; ++s )
@@ -556,8 +558,18 @@ class MMOCTransport
                             Y = Y + kv[l] * ( h * tableau.A[s][l] );
 
                         const auto res = sl::locate_point(
-                            Y, sd, cell, lateral, radii_g, bounds, max_walk, eps,
-                            /*clamp_radially=*/true, r_min, r_max, lateral_valid );
+                            Y,
+                            sd,
+                            cell,
+                            lateral,
+                            radii_g,
+                            bounds,
+                            max_walk,
+                            eps,
+                            /*clamp_radially=*/true,
+                            r_min,
+                            r_max,
+                            lateral_valid );
 
                         if ( !res.found )
                         {
@@ -570,11 +582,29 @@ class MMOCTransport
                         // just as directly as an error in T itself, but in the rotation test the high-order
                         // reconstruction is indistinguishable while Q1 is an order of magnitude cheaper.
                         const auto u_new_s = sl::evaluate_high_order_vec< ScalarType, 3 >(
-                            u_g, sd, res.cell, res.xi, res.eta, res.zeta, radii_g, stencil, lateral_valid,
-                            /*monotone=*/false, vel_interp_width );
+                            u_g,
+                            sd,
+                            res.cell,
+                            res.xi,
+                            res.eta,
+                            res.zeta,
+                            radii_g,
+                            stencil,
+                            lateral_valid,
+                            /*monotone=*/false,
+                            vel_interp_width );
                         const auto u_old_s = sl::evaluate_high_order_vec< ScalarType, 3 >(
-                            u_old_g, sd, res.cell, res.xi, res.eta, res.zeta, radii_g, stencil, lateral_valid,
-                            /*monotone=*/false, vel_interp_width );
+                            u_old_g,
+                            sd,
+                            res.cell,
+                            res.xi,
+                            res.eta,
+                            res.zeta,
+                            radii_g,
+                            stencil,
+                            lateral_valid,
+                            /*monotone=*/false,
+                            vel_interp_width );
 
                         // Global pseudo-time of this stage, in [0, 1] across the whole timestep.
                         const ScalarType tau = ( static_cast< ScalarType >( m ) + tableau.c[s] ) * inv_M;
@@ -595,8 +625,18 @@ class MMOCTransport
                 if ( !escaped )
                 {
                     const auto res = sl::locate_point(
-                        X, sd, cell, lateral, radii_g, bounds, max_walk, eps,
-                        /*clamp_radially=*/true, r_min, r_max, lateral_valid );
+                        X,
+                        sd,
+                        cell,
+                        lateral,
+                        radii_g,
+                        bounds,
+                        max_walk,
+                        eps,
+                        /*clamp_radially=*/true,
+                        r_min,
+                        r_max,
+                        lateral_valid );
 
                     if ( res.found )
                     {
@@ -612,12 +652,22 @@ class MMOCTransport
                         sl::canonicalise_lateral_cell< ScalarType >( ev_sd, ev_cell, links, bounds );
                         sl::canonicalise_lateral_cell< ScalarType >( ev_sd, ev_cell, links, bounds );
                         const auto ev_stencil = sl::widen_across_internal_seams( stencil, ev_sd, links );
-                        sl::radial_coords_from_radius( ev_sd, X.norm(), radii_g, n_rad_g - 1, r_min, r_max,
-                                                       ev_cell.r, ev_zeta );
+                        sl::radial_coords_from_radius(
+                            ev_sd, X.norm(), radii_g, n_rad_g - 1, r_min, r_max, ev_cell.r, ev_zeta );
 
                         const ScalarType value = sl::evaluate_high_order_scalar(
-                            T_g, ev_sd, ev_cell, res.xi, res.eta, ev_zeta, radii_g, ev_stencil, lateral_valid,
-                            limiter, /*limit_slopes=*/false, interp_width );
+                            T_g,
+                            ev_sd,
+                            ev_cell,
+                            res.xi,
+                            res.eta,
+                            ev_zeta,
+                            radii_g,
+                            ev_stencil,
+                            lateral_valid,
+                            limiter,
+                            /*limit_slopes=*/false,
+                            interp_width );
                         T_new( sd, x, y, r ) = Kokkos::clamp( value, t_min, t_max );
                         return;
                     }
@@ -632,13 +682,22 @@ class MMOCTransport
                     sl::clamp_to_wedge( X, sd, cell, lateral, radii_g, xi, eta, zeta );
 
                     sl::WedgeCell ev_cell = cell;
-                    sl::radial_coords_from_radius( sd, X.norm(), radii_g, n_rad_g - 1, r_min, r_max,
-                                                   ev_cell.r, zeta );
+                    sl::radial_coords_from_radius( sd, X.norm(), radii_g, n_rad_g - 1, r_min, r_max, ev_cell.r, zeta );
 
                     const ScalarType value = sl::evaluate_high_order_scalar(
-                        T_g, sd, ev_cell, xi, eta, zeta, radii_g, stencil, lateral_valid,
-                        limiter, /*limit_slopes=*/false, interp_width );
-                    T_new( sd, x, y, r )   = Kokkos::clamp( value, t_min, t_max );
+                        T_g,
+                        sd,
+                        ev_cell,
+                        xi,
+                        eta,
+                        zeta,
+                        radii_g,
+                        stencil,
+                        lateral_valid,
+                        limiter,
+                        /*limit_slopes=*/false,
+                        interp_width );
+                    T_new( sd, x, y, r ) = Kokkos::clamp( value, t_min, t_max );
                 }
                 esc += 1;
 
@@ -656,18 +715,18 @@ class MMOCTransport
     }
 
   private:
-    const grid::shell::DistributedDomain*                    domain_ = nullptr;
-    grid::Grid4DDataScalar< grid::NodeOwnershipFlag >        ownership_mask_;
-    sl::GhostExchange                                        exchange_;
-    ButcherTableau< ScalarType >                             tableau_;
+    const grid::shell::DistributedDomain*             domain_ = nullptr;
+    grid::Grid4DDataScalar< grid::NodeOwnershipFlag > ownership_mask_;
+    sl::GhostExchange                                 exchange_;
+    ButcherTableau< ScalarType >                      tableau_;
 
-    grid::Grid4DDataVec< ScalarType, 3 >    coords_g_;
-    grid::Grid2DDataScalar< ScalarType >    radii_g_;
-    Kokkos::View< uint8_t*** >              lateral_valid_;
-    ScalarType                              r_min_ = 0;
-    ScalarType                              r_max_ = 0;
+    grid::Grid4DDataVec< ScalarType, 3 > coords_g_;
+    grid::Grid2DDataScalar< ScalarType > radii_g_;
+    Kokkos::View< uint8_t*** >           lateral_valid_;
+    ScalarType                           r_min_ = 0;
+    ScalarType                           r_max_ = 0;
     /// Containment tolerance of the lateral point location, relative to |X|; see the constructor.
-    ScalarType                              locate_eps_ = ScalarType( 1e-12 );
+    ScalarType locate_eps_ = ScalarType( 1e-12 );
 
     grid::Grid4DDataScalar< ScalarType > T_g_;
     grid::Grid4DDataVec< ScalarType, 3 > u_g_;
@@ -692,9 +751,9 @@ class MMOCTransport
     /// Subdomains sharing each node; see build_multiplicity.
     grid::Grid4DDataScalar< ScalarType > multiplicity_;
 
-    static constexpr int          max_escape_locations = 16;
-    Kokkos::View< int* [4] >      escape_locations_{ "mmoc_escape_locations", max_escape_locations };
-    Kokkos::View< int >           num_escape_locations_{ "mmoc_num_escape_locations" };
+    static constexpr int     max_escape_locations = 16;
+    Kokkos::View< int* [4] > escape_locations_{ "mmoc_escape_locations", max_escape_locations };
+    Kokkos::View< int >      num_escape_locations_{ "mmoc_num_escape_locations" };
 };
 
 } // namespace terra::fe::wedge::operators::shell

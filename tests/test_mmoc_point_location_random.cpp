@@ -23,6 +23,7 @@
 // out to the chord plane of the spherical triangle, which sags inside the sphere, so a point close to the
 // surface can have a cone radius beyond r_max. Clamping is expected there and asserted to happen nowhere else.
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -32,7 +33,6 @@
 
 #include "fe/wedge/sl/point_location.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/init.hpp"
 
 using namespace terra;

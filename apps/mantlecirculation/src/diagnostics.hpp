@@ -1,10 +1,11 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
 #include "mpi/mpi.hpp"
 #include "parameters.hpp"

@@ -1,12 +1,12 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <utility>
 
 #include "communication/shell/communication.hpp"
 #include "grid/grid_types.hpp"
-#include "grid/shell/spherical_shell.hpp"
 #include "grid/shell/bit_masks.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
+#include "grid/shell/spherical_shell.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector_w1.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
@@ -18,12 +18,12 @@ namespace terra::fe {
 /// The velocity block is Bᵀ·1 (with K's boundary treatment), the pressure block B·0.
 template < typename ScalarType, typename StokesOperator >
 void apply_to_constant_pressure(
-    StokesOperator&                                           K,
-    const grid::shell::DistributedDomain&                     domain_u,
-    const grid::shell::DistributedDomain&                     domain_p,
-    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&  mask_u,
-    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&  mask_p,
-    linalg::VectorW1IsoW2W1< ScalarType >&                    dst )
+    StokesOperator&                                          K,
+    const grid::shell::DistributedDomain&                    domain_u,
+    const grid::shell::DistributedDomain&                    domain_p,
+    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >& mask_u,
+    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >& mask_p,
+    linalg::VectorW1IsoW2W1< ScalarType >&                   dst )
 {
     linalg::VectorW1IsoW2W1< ScalarType > src( "constant_pressure_src", domain_u, domain_p, mask_u, mask_p );
     linalg::assign( src.block_1(), ScalarType( 0 ) );
@@ -84,22 +84,22 @@ grid::Grid3DDataVec< ScalarType, 3 > layer_normals(
 /// itself, no copy).
 template < typename ScalarType, typename StokesOperator >
 std::pair< grid::Grid3DDataVec< ScalarType, 3 >, grid::Grid3DDataVec< ScalarType, 3 > > consistent_freeslip_normals(
-    StokesOperator&                                                   K_neumann,
-    const grid::shell::DistributedDomain&                             domain_u,
-    const grid::shell::DistributedDomain&                             domain_p,
-    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&          mask_u,
-    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&          mask_p,
-    const grid::Grid3DDataVec< ScalarType, 3 >&                       coords,
-    const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >&   boundary_mask,
-    const grid::shell::BoundaryConditions&                            bcs )
+    StokesOperator&                                                 K_neumann,
+    const grid::shell::DistributedDomain&                           domain_u,
+    const grid::shell::DistributedDomain&                           domain_p,
+    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        mask_u,
+    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        mask_p,
+    const grid::Grid3DDataVec< ScalarType, 3 >&                     coords,
+    const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
+    const grid::shell::BoundaryConditions&                          bcs )
 {
     using grid::shell::BoundaryConditionFlag;
     using grid::shell::ShellBoundaryFlag;
 
-    const bool fs_cmb  = grid::shell::get_boundary_condition_flag( bcs, ShellBoundaryFlag::CMB ) ==
-                        BoundaryConditionFlag::FREESLIP;
-    const bool fs_surf = grid::shell::get_boundary_condition_flag( bcs, ShellBoundaryFlag::SURFACE ) ==
-                         BoundaryConditionFlag::FREESLIP;
+    const bool fs_cmb =
+        grid::shell::get_boundary_condition_flag( bcs, ShellBoundaryFlag::CMB ) == BoundaryConditionFlag::FREESLIP;
+    const bool fs_surf =
+        grid::shell::get_boundary_condition_flag( bcs, ShellBoundaryFlag::SURFACE ) == BoundaryConditionFlag::FREESLIP;
     if ( !fs_cmb && !fs_surf )
         return { coords, coords };
 
@@ -109,12 +109,13 @@ std::pair< grid::Grid3DDataVec< ScalarType, 3 >, grid::Grid3DDataVec< ScalarType
     const auto g     = dst.block_1().grid_data();
     const int  r_top = static_cast< int >( g.extent( 3 ) ) - 1;
 
-    const auto n_cmb = fs_cmb ? detail::layer_normals( g, coords, boundary_mask, 0, ShellBoundaryFlag::CMB,
-                                                       "freeslip_normals_cmb" ) :
-                                coords;
-    const auto n_surf = fs_surf ? detail::layer_normals( g, coords, boundary_mask, r_top, ShellBoundaryFlag::SURFACE,
-                                                         "freeslip_normals_surface" ) :
-                                  coords;
+    const auto n_cmb =
+        fs_cmb ? detail::layer_normals( g, coords, boundary_mask, 0, ShellBoundaryFlag::CMB, "freeslip_normals_cmb" ) :
+                 coords;
+    const auto n_surf =
+        fs_surf ? detail::layer_normals(
+                      g, coords, boundary_mask, r_top, ShellBoundaryFlag::SURFACE, "freeslip_normals_surface" ) :
+                  coords;
     return { n_cmb, n_surf };
 }
 

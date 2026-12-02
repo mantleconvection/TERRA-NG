@@ -1,5 +1,7 @@
 #pragma once
 
+#include <impl/Kokkos_Profiling.hpp>
+
 #include "../../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
 #include "communication/shell/communication_plan.hpp"
@@ -7,7 +9,6 @@
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "impl/Kokkos_Profiling.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/solvers/gca/local_matrix_storage.hpp"
 #include "linalg/trafo/local_basis_trafo_normal_tangential.hpp"
@@ -71,11 +72,11 @@ class EpsilonDivDivKerngenV09SeparateScatter
 
     // Domain and geometry / coefficients
     grid::shell::DistributedDomain                           domain_;
-    grid::Grid3DDataVec< ScalarT, 3 >                        grid_;   ///< Lateral shell geometry (unit sphere coords)
-    grid::Grid2DDataScalar< ScalarT >                        radii_;  ///< Radial coordinates per local subdomain
-    grid::Grid4DDataScalar< ScalarType >                     k_;      ///< Scalar coefficient field
-    grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag > mask_;   ///< Boundary flags per cell/node
-    BoundaryConditions                                       bcs_;    ///< CMB and SURFACE boundary conditions
+    grid::Grid3DDataVec< ScalarT, 3 >                        grid_;  ///< Lateral shell geometry (unit sphere coords)
+    grid::Grid2DDataScalar< ScalarT >                        radii_; ///< Radial coordinates per local subdomain
+    grid::Grid4DDataScalar< ScalarType >                     k_;     ///< Scalar coefficient field
+    grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag > mask_;  ///< Boundary flags per cell/node
+    BoundaryConditions                                       bcs_;   ///< CMB and SURFACE boundary conditions
 
     bool diagonal_; ///< If true, apply diagonal-only action
 
@@ -269,9 +270,9 @@ class EpsilonDivDivKerngenV09SeparateScatter
         update_kernel_path_flag_host_only();
 
         util::logroot << "[EpsilonDivDiv] (set_stored_matrix_mode) kernel path = "
-                      << (( kernel_path_ == KernelPath::Slow ) ? "slow" :
-                          ( kernel_path_ == KernelPath::FastFreeslip ) ? "fast-freeslip" :
-                                                                         "fast-dirichlet-neumann")
+                      << ( ( kernel_path_ == KernelPath::Slow )         ? "slow" :
+                           ( kernel_path_ == KernelPath::FastFreeslip ) ? "fast-freeslip" :
+                                                                          "fast-dirichlet-neumann" )
                       << std::endl;
     }
 
@@ -356,18 +357,14 @@ class EpsilonDivDivKerngenV09SeparateScatter
             if ( diagonal_ )
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_fs_diag",
-                    policy,
-                    KOKKOS_CLASS_LAMBDA( const Team& team ) {
+                    "epsilon_divdiv_apply_kernel_fast_fs_diag", policy, KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_freeslip< true >( team );
                     } );
             }
             else
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_fs_matvec",
-                    policy,
-                    KOKKOS_CLASS_LAMBDA( const Team& team ) {
+                    "epsilon_divdiv_apply_kernel_fast_fs_matvec", policy, KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_freeslip< false >( team );
                     } );
             }
@@ -379,18 +376,14 @@ class EpsilonDivDivKerngenV09SeparateScatter
             if ( diagonal_ )
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_dn_diag",
-                    dn_policy,
-                    KOKKOS_CLASS_LAMBDA( const Team& team ) {
+                    "epsilon_divdiv_apply_kernel_fast_dn_diag", dn_policy, KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_dirichlet_neumann< true >( team );
                     } );
             }
             else
             {
                 Kokkos::parallel_for(
-                    "epsilon_divdiv_apply_kernel_fast_dn_matvec",
-                    dn_policy,
-                    KOKKOS_CLASS_LAMBDA( const Team& team ) {
+                    "epsilon_divdiv_apply_kernel_fast_dn_matvec", dn_policy, KOKKOS_CLASS_LAMBDA( const Team& team ) {
                         this->template run_team_fast_dirichlet_neumann< false >( team );
                     } );
             }
@@ -469,8 +462,8 @@ class EpsilonDivDivKerngenV09SeparateScatter
         const int nxy  = n * n;
 
         // coords_sh(nxy,3) + normals_sh(nxy,3) + src_sh(nxy,3,nlev) + k_sh(nxy,nlev) + r_sh(nlev) + 1
-        const size_t nscalars =
-            size_t( nxy ) * 3 + size_t( nxy ) * 3 + size_t( nxy ) * 3 * nlev + size_t( nxy ) * nlev + size_t( nlev ) + 1;
+        const size_t nscalars = size_t( nxy ) * 3 + size_t( nxy ) * 3 + size_t( nxy ) * 3 * nlev +
+                                size_t( nxy ) * nlev + size_t( nlev ) + 1;
 
         return sizeof( ScalarType ) * nscalars;
     }
@@ -483,8 +476,7 @@ class EpsilonDivDivKerngenV09SeparateScatter
         const int nxy  = n * n;
 
         // coords_sh(nxy,3) + src_sh(nxy,3,nlev) + k_sh(nxy,nlev) + r_sh(nlev)
-        const size_t nscalars =
-            size_t( nxy ) * 3 + size_t( nxy ) * 3 * nlev + size_t( nxy ) * nlev + size_t( nlev );
+        const size_t nscalars = size_t( nxy ) * 3 + size_t( nxy ) * 3 * nlev + size_t( nxy ) * nlev + size_t( nlev );
 
         return sizeof( ScalarType ) * nscalars;
     }
@@ -575,8 +567,7 @@ class EpsilonDivDivKerngenV09SeparateScatter
      * unused matvec or diagonal-only path, reducing register pressure.
      */
     template < bool Diagonal >
-    KOKKOS_INLINE_FUNCTION
-    void run_team_fast_dirichlet_neumann( const Team& team ) const
+    KOKKOS_INLINE_FUNCTION void run_team_fast_dirichlet_neumann( const Team& team ) const
     {
         int local_subdomain_id, x0, y0, r0, tx, ty, tr, x_cell, y_cell, r_cell;
         decode_team_indices( team, local_subdomain_id, x0, y0, r0, tx, ty, tr, x_cell, y_cell, r_cell );
@@ -595,8 +586,7 @@ class EpsilonDivDivKerngenV09SeparateScatter
      * unused matvec or diagonal-only path, reducing register pressure.
      */
     template < bool Diagonal >
-    KOKKOS_INLINE_FUNCTION
-    void run_team_fast_freeslip( const Team& team ) const
+    KOKKOS_INLINE_FUNCTION void run_team_fast_freeslip( const Team& team ) const
     {
         int local_subdomain_id, x0, y0, r0, tx, ty, tr, x_cell, y_cell, r_cell;
         decode_team_indices( team, local_subdomain_id, x0, y0, r0, tx, ty, tr, x_cell, y_cell, r_cell );
@@ -845,8 +835,7 @@ class EpsilonDivDivKerngenV09SeparateScatter
 
     // ===================== FAST DIRICHLET/NEUMANN PATH =====================
     template < bool Diagonal >
-    KOKKOS_INLINE_FUNCTION
-    void operator_fast_dirichlet_neumann_path(
+    KOKKOS_INLINE_FUNCTION void operator_fast_dirichlet_neumann_path(
         const Team& team,
         const int   local_subdomain_id,
         const int   x0,
@@ -1027,9 +1016,8 @@ class EpsilonDivDivKerngenV09SeparateScatter
                     const double J_2_2 =
                         half_dr * ( ONE_THIRD * ( coords_sh( v0, 2 ) + coords_sh( v1, 2 ) + coords_sh( v2, 2 ) ) );
 
-                    const double J_det = J_0_0 * J_1_1 * J_2_2 - J_0_0 * J_1_2 * J_2_1 -
-                                         J_0_1 * J_1_0 * J_2_2 + J_0_1 * J_1_2 * J_2_0 +
-                                         J_0_2 * J_1_0 * J_2_1 - J_0_2 * J_1_1 * J_2_0;
+                    const double J_det = J_0_0 * J_1_1 * J_2_2 - J_0_0 * J_1_2 * J_2_1 - J_0_1 * J_1_0 * J_2_2 +
+                                         J_0_1 * J_1_2 * J_2_0 + J_0_2 * J_1_0 * J_2_1 - J_0_2 * J_1_1 * J_2_0;
 
                     kwJ = k_eval * Kokkos::abs( J_det );
 
@@ -1067,12 +1055,12 @@ class EpsilonDivDivKerngenV09SeparateScatter
                             const double s1 = src_sh( nid, 1, lvl );
                             const double s2 = src_sh( nid, 2, lvl );
 
-                            gu00  += g0 * s0;
-                            gu11  += g1 * s1;
-                            gu22  += g2 * s2;
-                            gu10  += 0.5 * ( g1 * s0 + g0 * s1 );
-                            gu20  += 0.5 * ( g2 * s0 + g0 * s2 );
-                            gu21  += 0.5 * ( g2 * s1 + g1 * s2 );
+                            gu00 += g0 * s0;
+                            gu11 += g1 * s1;
+                            gu22 += g2 * s2;
+                            gu10 += 0.5 * ( g1 * s0 + g0 * s1 );
+                            gu20 += 0.5 * ( g2 * s0 + g0 * s2 );
+                            gu21 += 0.5 * ( g2 * s1 + g1 * s2 );
                             div_u += g0 * s0 + g1 * s1 + g2 * s2;
                         }
                     }
@@ -1099,9 +1087,8 @@ class EpsilonDivDivKerngenV09SeparateScatter
                     const double J_2_2 =
                         half_dr * ( ONE_THIRD * ( coords_sh( v0, 2 ) + coords_sh( v1, 2 ) + coords_sh( v2, 2 ) ) );
 
-                    const double J_det = J_0_0 * J_1_1 * J_2_2 - J_0_0 * J_1_2 * J_2_1 -
-                                         J_0_1 * J_1_0 * J_2_2 + J_0_1 * J_1_2 * J_2_0 +
-                                         J_0_2 * J_1_0 * J_2_1 - J_0_2 * J_1_1 * J_2_0;
+                    const double J_det = J_0_0 * J_1_1 * J_2_2 - J_0_0 * J_1_2 * J_2_1 - J_0_1 * J_1_0 * J_2_2 +
+                                         J_0_1 * J_1_2 * J_2_0 + J_0_2 * J_1_0 * J_2_1 - J_0_2 * J_1_1 * J_2_0;
 
                     const double inv_det = 1.0 / J_det;
 
@@ -1133,16 +1120,13 @@ class EpsilonDivDivKerngenV09SeparateScatter
                             const int ddr = WEDGE_NODE_OFF[w][n][2];
                             Kokkos::atomic_add(
                                 &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 0 ),
-                                kwJ * ( 2.0 * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) +
-                                        NEG_TWO_THIRDS * g0 * div_u ) );
+                                kwJ * ( 2.0 * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) + NEG_TWO_THIRDS * g0 * div_u ) );
                             Kokkos::atomic_add(
                                 &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 1 ),
-                                kwJ * ( 2.0 * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) +
-                                        NEG_TWO_THIRDS * g1 * div_u ) );
+                                kwJ * ( 2.0 * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) + NEG_TWO_THIRDS * g1 * div_u ) );
                             Kokkos::atomic_add(
                                 &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 2 ),
-                                kwJ * ( 2.0 * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) +
-                                        NEG_TWO_THIRDS * g2 * div_u ) );
+                                kwJ * ( 2.0 * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) + NEG_TWO_THIRDS * g2 * div_u ) );
                         }
                     }
 
@@ -1216,8 +1200,7 @@ class EpsilonDivDivKerngenV09SeparateScatter
     }
 
     template < bool Diagonal >
-    KOKKOS_INLINE_FUNCTION
-    void operator_fast_freeslip_path(
+    KOKKOS_INLINE_FUNCTION void operator_fast_freeslip_path(
         const Team& team,
         const int   local_subdomain_id,
         const int   x0,
@@ -1273,9 +1256,9 @@ class EpsilonDivDivKerngenV09SeparateScatter
 
             if ( xi <= hex_lat_ && yi <= hex_lat_ )
             {
-                const double cx = grid_( local_subdomain_id, xi, yi, 0 );
-                const double cy = grid_( local_subdomain_id, xi, yi, 1 );
-                const double cz = grid_( local_subdomain_id, xi, yi, 2 );
+                const double cx   = grid_( local_subdomain_id, xi, yi, 0 );
+                const double cy   = grid_( local_subdomain_id, xi, yi, 1 );
+                const double cz   = grid_( local_subdomain_id, xi, yi, 2 );
                 coords_sh( n, 0 ) = cx;
                 coords_sh( n, 1 ) = cy;
                 coords_sh( n, 2 ) = cz;
@@ -1283,7 +1266,7 @@ class EpsilonDivDivKerngenV09SeparateScatter
                 const double n2 = cx * cx + cy * cy + cz * cz;
                 if ( n2 > 0.0 )
                 {
-                    const double invn = 1.0 / Kokkos::sqrt( n2 );
+                    const double invn  = 1.0 / Kokkos::sqrt( n2 );
                     normals_sh( n, 0 ) = cx * invn;
                     normals_sh( n, 1 ) = cy * invn;
                     normals_sh( n, 2 ) = cz * invn;
@@ -1355,10 +1338,7 @@ class EpsilonDivDivKerngenV09SeparateScatter
             { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } },
             { { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, 0 }, { 1, 1, 1 }, { 0, 1, 1 }, { 1, 0, 1 } } };
 
-        static constexpr int WEDGE_TO_UNIQUE[2][6] = {
-            { 0, 1, 2, 3, 4, 5 },
-            { 6, 2, 1, 7, 5, 4 }
-        };
+        static constexpr int WEDGE_TO_UNIQUE[2][6] = { { 0, 1, 2, 3, 4, 5 }, { 6, 2, 1, 7, 5, 4 } };
 
         constexpr double ONE_THIRD      = 1.0 / 3.0;
         constexpr double ONE_SIXTH      = 1.0 / 6.0;
@@ -1421,15 +1401,18 @@ class EpsilonDivDivKerngenV09SeparateScatter
 
                 const double J_0_0 = r_mid * ( -coords_sh( v0, 0 ) + coords_sh( v1, 0 ) );
                 const double J_0_1 = r_mid * ( -coords_sh( v0, 0 ) + coords_sh( v2, 0 ) );
-                const double J_0_2 = half_dr * ( ONE_THIRD * ( coords_sh( v0, 0 ) + coords_sh( v1, 0 ) + coords_sh( v2, 0 ) ) );
+                const double J_0_2 =
+                    half_dr * ( ONE_THIRD * ( coords_sh( v0, 0 ) + coords_sh( v1, 0 ) + coords_sh( v2, 0 ) ) );
 
                 const double J_1_0 = r_mid * ( -coords_sh( v0, 1 ) + coords_sh( v1, 1 ) );
                 const double J_1_1 = r_mid * ( -coords_sh( v0, 1 ) + coords_sh( v2, 1 ) );
-                const double J_1_2 = half_dr * ( ONE_THIRD * ( coords_sh( v0, 1 ) + coords_sh( v1, 1 ) + coords_sh( v2, 1 ) ) );
+                const double J_1_2 =
+                    half_dr * ( ONE_THIRD * ( coords_sh( v0, 1 ) + coords_sh( v1, 1 ) + coords_sh( v2, 1 ) ) );
 
                 const double J_2_0 = r_mid * ( -coords_sh( v0, 2 ) + coords_sh( v1, 2 ) );
                 const double J_2_1 = r_mid * ( -coords_sh( v0, 2 ) + coords_sh( v2, 2 ) );
-                const double J_2_2 = half_dr * ( ONE_THIRD * ( coords_sh( v0, 2 ) + coords_sh( v1, 2 ) + coords_sh( v2, 2 ) ) );
+                const double J_2_2 =
+                    half_dr * ( ONE_THIRD * ( coords_sh( v0, 2 ) + coords_sh( v1, 2 ) + coords_sh( v2, 2 ) ) );
 
                 const double J_det = J_0_0 * J_1_1 * J_2_2 - J_0_0 * J_1_2 * J_2_1 - J_0_1 * J_1_0 * J_2_2 +
                                      J_0_1 * J_1_2 * J_2_0 + J_0_2 * J_1_0 * J_2_1 - J_0_2 * J_1_1 * J_2_0;
@@ -1504,12 +1487,12 @@ class EpsilonDivDivKerngenV09SeparateScatter
                         s2 -= dot * nz;
                     }
 
-                    gu00  += g0 * s0;
-                    gu11  += g1 * s1;
-                    gu22  += g2 * s2;
-                    gu10  += 0.5 * ( g1 * s0 + g0 * s1 );
-                    gu20  += 0.5 * ( g2 * s0 + g0 * s2 );
-                    gu21  += 0.5 * ( g2 * s1 + g1 * s2 );
+                    gu00 += g0 * s0;
+                    gu11 += g1 * s1;
+                    gu22 += g2 * s2;
+                    gu10 += 0.5 * ( g1 * s0 + g0 * s1 );
+                    gu20 += 0.5 * ( g2 * s0 + g0 * s2 );
+                    gu21 += 0.5 * ( g2 * s1 + g1 * s2 );
                     div_u += g0 * s0 + g1 * s1 + g2 * s2;
                 }
 
@@ -1526,12 +1509,9 @@ class EpsilonDivDivKerngenV09SeparateScatter
                     const double g2 = i20 * gx + i21 * gy + i22 * gz;
 
                     const int uid = WEDGE_TO_UNIQUE[w][n];
-                    dst8[0][uid] +=
-                        kwJ * ( 2.0 * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) + NEG_TWO_THIRDS * g0 * div_u );
-                    dst8[1][uid] +=
-                        kwJ * ( 2.0 * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) + NEG_TWO_THIRDS * g1 * div_u );
-                    dst8[2][uid] +=
-                        kwJ * ( 2.0 * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) + NEG_TWO_THIRDS * g2 * div_u );
+                    dst8[0][uid] += kwJ * ( 2.0 * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) + NEG_TWO_THIRDS * g0 * div_u );
+                    dst8[1][uid] += kwJ * ( 2.0 * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) + NEG_TWO_THIRDS * g1 * div_u );
+                    dst8[2][uid] += kwJ * ( 2.0 * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) + NEG_TWO_THIRDS * g2 * div_u );
 
                     // Accumulate Ann for freeslip CMB nodes (n < 3) and surface nodes (n >= 3).
                     if ( cmb_freeslip && n < 3 )
@@ -1597,51 +1577,50 @@ class EpsilonDivDivKerngenV09SeparateScatter
                 {
                     static constexpr int FS_CORNER_MAP[2][3] = { { 0, 1, 2 }, { 3, 2, 1 } };
 
-                    auto apply_rotated_diag =
-                        [&]( const int ni, const int node_idx, const int src_lvl ) {
-                            const int    corner = FS_CORNER_MAP[w][ni];
-                            const int    cn     = corner_node[corner];
-                            const double nxu    = normals_sh( cn, 0 );
-                            const double nyu    = normals_sh( cn, 1 );
-                            const double nzu    = normals_sh( cn, 2 );
-                            const int    u      = WEDGE_TO_UNIQUE[w][node_idx];
+                    auto apply_rotated_diag = [&]( const int ni, const int node_idx, const int src_lvl ) {
+                        const int    corner = FS_CORNER_MAP[w][ni];
+                        const int    cn     = corner_node[corner];
+                        const double nxu    = normals_sh( cn, 0 );
+                        const double nyu    = normals_sh( cn, 1 );
+                        const double nzu    = normals_sh( cn, 2 );
+                        const int    u      = WEDGE_TO_UNIQUE[w][node_idx];
 
-                            const double gx = dN_ref[node_idx][0];
-                            const double gy = dN_ref[node_idx][1];
-                            const double gz = dN_ref[node_idx][2];
+                        const double gx = dN_ref[node_idx][0];
+                        const double gy = dN_ref[node_idx][1];
+                        const double gz = dN_ref[node_idx][2];
 
-                            const double g0     = i00 * gx + i01 * gy + i02 * gz;
-                            const double g1     = i10 * gx + i11 * gy + i12 * gz;
-                            const double g2     = i20 * gx + i21 * gy + i22 * gz;
-                            const double gg_loc = g0 * g0 + g1 * g1 + g2 * g2;
+                        const double g0     = i00 * gx + i01 * gy + i02 * gz;
+                        const double g1     = i10 * gx + i11 * gy + i12 * gz;
+                        const double g2     = i20 * gx + i21 * gy + i22 * gz;
+                        const double gg_loc = g0 * g0 + g1 * g1 + g2 * g2;
 
-                            dense::Vec< double, 3 > n_vec;
-                            n_vec( 0 )      = nxu;
-                            n_vec( 1 )      = nyu;
-                            n_vec( 2 )      = nzu;
-                            const auto R_rot = trafo_mat_cartesian_to_normal_tangential< double >( n_vec );
+                        dense::Vec< double, 3 > n_vec;
+                        n_vec( 0 )       = nxu;
+                        n_vec( 1 )       = nyu;
+                        n_vec( 2 )       = nzu;
+                        const auto R_rot = trafo_mat_cartesian_to_normal_tangential< double >( n_vec );
 
-                            // Read original (unprojected) src directly from shared memory.
-                            // (Previously: projected src8 + u_n*n = original, now simplified.)
-                            const double s0 = src_sh( cn, 0, src_lvl );
-                            const double s1 = src_sh( cn, 1, src_lvl );
-                            const double s2 = src_sh( cn, 2, src_lvl );
+                        // Read original (unprojected) src directly from shared memory.
+                        // (Previously: projected src8 + u_n*n = original, now simplified.)
+                        const double s0 = src_sh( cn, 0, src_lvl );
+                        const double s1 = src_sh( cn, 1, src_lvl );
+                        const double s2 = src_sh( cn, 2, src_lvl );
 
-                            const double Rg0 = R_rot( 0, 0 ) * g0 + R_rot( 0, 1 ) * g1 + R_rot( 0, 2 ) * g2;
-                            const double Rg1 = R_rot( 1, 0 ) * g0 + R_rot( 1, 1 ) * g1 + R_rot( 1, 2 ) * g2;
-                            const double Rg2 = R_rot( 2, 0 ) * g0 + R_rot( 2, 1 ) * g1 + R_rot( 2, 2 ) * g2;
-                            const double Rs0 = R_rot( 0, 0 ) * s0 + R_rot( 0, 1 ) * s1 + R_rot( 0, 2 ) * s2;
-                            const double Rs1 = R_rot( 1, 0 ) * s0 + R_rot( 1, 1 ) * s1 + R_rot( 1, 2 ) * s2;
-                            const double Rs2 = R_rot( 2, 0 ) * s0 + R_rot( 2, 1 ) * s1 + R_rot( 2, 2 ) * s2;
+                        const double Rg0 = R_rot( 0, 0 ) * g0 + R_rot( 0, 1 ) * g1 + R_rot( 0, 2 ) * g2;
+                        const double Rg1 = R_rot( 1, 0 ) * g0 + R_rot( 1, 1 ) * g1 + R_rot( 1, 2 ) * g2;
+                        const double Rg2 = R_rot( 2, 0 ) * g0 + R_rot( 2, 1 ) * g1 + R_rot( 2, 2 ) * g2;
+                        const double Rs0 = R_rot( 0, 0 ) * s0 + R_rot( 0, 1 ) * s1 + R_rot( 0, 2 ) * s2;
+                        const double Rs1 = R_rot( 1, 0 ) * s0 + R_rot( 1, 1 ) * s1 + R_rot( 1, 2 ) * s2;
+                        const double Rs2 = R_rot( 2, 0 ) * s0 + R_rot( 2, 1 ) * s1 + R_rot( 2, 2 ) * s2;
 
-                            const double v0 = kwJ * ( gg_loc + ONE_THIRD * Rg0 * Rg0 ) * Rs0;
-                            const double v1 = kwJ * ( gg_loc + ONE_THIRD * Rg1 * Rg1 ) * Rs1;
-                            const double v2 = kwJ * ( gg_loc + ONE_THIRD * Rg2 * Rg2 ) * Rs2;
+                        const double v0 = kwJ * ( gg_loc + ONE_THIRD * Rg0 * Rg0 ) * Rs0;
+                        const double v1 = kwJ * ( gg_loc + ONE_THIRD * Rg1 * Rg1 ) * Rs1;
+                        const double v2 = kwJ * ( gg_loc + ONE_THIRD * Rg2 * Rg2 ) * Rs2;
 
-                            dst8[0][u] += R_rot( 0, 0 ) * v0 + R_rot( 1, 0 ) * v1 + R_rot( 2, 0 ) * v2;
-                            dst8[1][u] += R_rot( 0, 1 ) * v0 + R_rot( 1, 1 ) * v1 + R_rot( 2, 1 ) * v2;
-                            dst8[2][u] += R_rot( 0, 2 ) * v0 + R_rot( 1, 2 ) * v1 + R_rot( 2, 2 ) * v2;
-                        };
+                        dst8[0][u] += R_rot( 0, 0 ) * v0 + R_rot( 1, 0 ) * v1 + R_rot( 2, 0 ) * v2;
+                        dst8[1][u] += R_rot( 0, 1 ) * v0 + R_rot( 1, 1 ) * v1 + R_rot( 2, 1 ) * v2;
+                        dst8[2][u] += R_rot( 0, 2 ) * v0 + R_rot( 1, 2 ) * v1 + R_rot( 2, 2 ) * v2;
+                    };
 
                     if ( cmb_freeslip )
                     {
@@ -1662,10 +1641,10 @@ class EpsilonDivDivKerngenV09SeparateScatter
         {
             for ( int c = 0; c < 4; ++c )
             {
-                const double nx = normals_sh( corner_node[c], 0 );
-                const double ny = normals_sh( corner_node[c], 1 );
-                const double nz = normals_sh( corner_node[c], 2 );
-                const int    u  = CMB_CORNER_TO_UNIQUE[c];
+                const double nx  = normals_sh( corner_node[c], 0 );
+                const double ny  = normals_sh( corner_node[c], 1 );
+                const double nz  = normals_sh( corner_node[c], 2 );
+                const int    u   = CMB_CORNER_TO_UNIQUE[c];
                 const double dot = nx * dst8[0][u] + ny * dst8[1][u] + nz * dst8[2][u];
                 dst8[0][u] -= dot * nx;
                 dst8[1][u] -= dot * ny;
@@ -1676,10 +1655,10 @@ class EpsilonDivDivKerngenV09SeparateScatter
         {
             for ( int c = 0; c < 4; ++c )
             {
-                const double nx = normals_sh( corner_node[c], 0 );
-                const double ny = normals_sh( corner_node[c], 1 );
-                const double nz = normals_sh( corner_node[c], 2 );
-                const int    u  = SURF_CORNER_TO_UNIQUE[c];
+                const double nx  = normals_sh( corner_node[c], 0 );
+                const double ny  = normals_sh( corner_node[c], 1 );
+                const double nz  = normals_sh( corner_node[c], 2 );
+                const int    u   = SURF_CORNER_TO_UNIQUE[c];
                 const double dot = nx * dst8[0][u] + ny * dst8[1][u] + nz * dst8[2][u];
                 dst8[0][u] -= dot * nx;
                 dst8[1][u] -= dot * ny;
@@ -1693,13 +1672,13 @@ class EpsilonDivDivKerngenV09SeparateScatter
         {
             for ( int c = 0; c < 4; ++c )
             {
-                const int    cn  = corner_node[c];
-                const double nx  = normals_sh( cn, 0 );
-                const double ny  = normals_sh( cn, 1 );
-                const double nz  = normals_sh( cn, 2 );
-                const double os0 = src_sh( cn, 0, lvl0 );
-                const double os1 = src_sh( cn, 1, lvl0 );
-                const double os2 = src_sh( cn, 2, lvl0 );
+                const int    cn      = corner_node[c];
+                const double nx      = normals_sh( cn, 0 );
+                const double ny      = normals_sh( cn, 1 );
+                const double nz      = normals_sh( cn, 2 );
+                const double os0     = src_sh( cn, 0, lvl0 );
+                const double os1     = src_sh( cn, 1, lvl0 );
+                const double os2     = src_sh( cn, 2, lvl0 );
                 const double u_n_val = nx * os0 + ny * os1 + nz * os2;
                 const double corr    = Ann_acc_cmb[c] * u_n_val;
                 const int    u       = CMB_CORNER_TO_UNIQUE[c];
@@ -1712,13 +1691,13 @@ class EpsilonDivDivKerngenV09SeparateScatter
         {
             for ( int c = 0; c < 4; ++c )
             {
-                const int    cn  = corner_node[c];
-                const double nx  = normals_sh( cn, 0 );
-                const double ny  = normals_sh( cn, 1 );
-                const double nz  = normals_sh( cn, 2 );
-                const double os0 = src_sh( cn, 0, lvl0 + 1 );
-                const double os1 = src_sh( cn, 1, lvl0 + 1 );
-                const double os2 = src_sh( cn, 2, lvl0 + 1 );
+                const int    cn      = corner_node[c];
+                const double nx      = normals_sh( cn, 0 );
+                const double ny      = normals_sh( cn, 1 );
+                const double nz      = normals_sh( cn, 2 );
+                const double os0     = src_sh( cn, 0, lvl0 + 1 );
+                const double os1     = src_sh( cn, 1, lvl0 + 1 );
+                const double os2     = src_sh( cn, 2, lvl0 + 1 );
                 const double u_n_val = nx * os0 + ny * os1 + nz * os2;
                 const double corr    = Ann_acc_surf[c] * u_n_val;
                 const int    u       = SURF_CORNER_TO_UNIQUE[c];

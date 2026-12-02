@@ -18,6 +18,7 @@
 ///        angle_deg (angle between them), all zero away from the two boundaries, and the velocity
 ///        blocks K_p1_rhat, K_p1_consistent. Usage: test_freeslip_normals [level=5]
 
+#include <Kokkos_Core.hpp>
 #include <cstdlib>
 #include <iostream>
 #include <mpi.h>
@@ -29,7 +30,6 @@
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/xdmf.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "util/filesystem.hpp"
 #include "util/init.hpp"
 

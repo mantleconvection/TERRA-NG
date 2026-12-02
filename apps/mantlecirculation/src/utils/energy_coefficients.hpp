@@ -1,9 +1,10 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
+
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "grid/grid_types.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
 
 namespace terra::mantlecirculation {
@@ -70,7 +71,7 @@ struct InternalHeatingCoefficient
         const int                     wedge,
         const dense::Vec< double, 3 > qp ) const
     {
-        if( internal_heating )
+        if ( internal_heating )
         {
             const double r_1 = radii_( local_subdomain_id, r_cell );
             const double r_2 = radii_( local_subdomain_id, r_cell + 1 );
@@ -109,7 +110,7 @@ struct AdiabaticCoefficient
         const int                     wedge,
         const dense::Vec< double, 3 > qp ) const
     {
-        if( adiabatic_heating )
+        if ( adiabatic_heating )
         {
             const double r_1 = radii_( local_subdomain_id, r_cell );
             const double r_2 = radii_( local_subdomain_id, r_cell + 1 );
@@ -157,7 +158,7 @@ struct ShearHeatingCoefficient
         const int                     wedge,
         const dense::Vec< double, 3 > qp ) const
     {
-        if( shear_heating )
+        if ( shear_heating )
         {
             const double r_1 = radii_( local_subdomain_id, r_cell );
             const double r_2 = radii_( local_subdomain_id, r_cell + 1 );
@@ -179,7 +180,7 @@ struct ShearHeatingCoefficient
 
             double cp_val = cp_q;
 
-            return (Di * Pe / Ra) * (1.0 / (density_val * cp_val));
+            return ( Di * Pe / Ra ) * ( 1.0 / ( density_val * cp_val ) );
         }
         else
         {

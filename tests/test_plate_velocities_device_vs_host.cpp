@@ -23,6 +23,7 @@
 /// Needs the plate reconstruction data, which is not in the repository. Pass a directory holding one .geojson
 /// and one .rot, or the two files explicitly, or set TERRA_PLATE_DATA_DIR; without it the test skips (77).
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -37,7 +38,6 @@
 #include "grid/shell/spherical_shell.hpp"
 #include "linalg/vector_w1.hpp"
 #include "terra/io/xdmf.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/plates/local_averaging_point_weight_provider.hpp"
 #include "terra/plates/plate_velocity_calculator.hpp"
 #include "terra/plates/plate_velocity_provider.hpp"

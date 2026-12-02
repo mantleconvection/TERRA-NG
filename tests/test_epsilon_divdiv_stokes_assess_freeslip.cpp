@@ -39,6 +39,7 @@
 //                           2.12/1.97/1.97, pre order 2.02/2.03/1.99. The second-order hydrostatic
 //                           pressure error dominates and masks the lower-order Y22 part above.
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -82,7 +83,6 @@
 #include "terra/grid/grid_types.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/kernels/common/grid_operations.hpp"
-#include "terra/kokkos/kokkos_wrapper.hpp"
 #include "terra/linalg/diagonally_scaled_operator.hpp"
 #include "terra/linalg/solvers/chebyshev.hpp"
 #include "terra/linalg/solvers/diagonal_solver.hpp"

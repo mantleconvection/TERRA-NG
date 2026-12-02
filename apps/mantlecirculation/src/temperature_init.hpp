@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <random>
 #include <string>
@@ -9,7 +10,6 @@
 #include "grid/shell/spherical_shell.hpp"
 #include "interpolators.hpp"
 #include "io.hpp"
-#include "kokkos/kokkos_wrapper.hpp"
 #include "linalg/vector_w1.hpp"
 #include "mpi/mpi.hpp"
 #include "parameters.hpp"
@@ -118,12 +118,13 @@ void initialize_temperature_fields(
 
         // Read and populate reference temperature profile
         T_ref = shell::interpolate_radial_profile_into_subdomains_from_csv(
-            init_temp.Tref_profile_csv_path,
-            prm.physics_parameters.radial_profiles_radii_key,
-            init_temp.Tref_profile_value_key,
-            coords_radii,
-            ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / prm.boundary_parameters.delta_T_K ).unwrap();
+                    init_temp.Tref_profile_csv_path,
+                    prm.physics_parameters.radial_profiles_radii_key,
+                    init_temp.Tref_profile_value_key,
+                    coords_radii,
+                    ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
+                    ScalarType( 1 ) / prm.boundary_parameters.delta_T_K )
+                    .unwrap();
     }
 
     else if ( init_temp.profile == InitialTemperatureProfile::CONDUCTIVE )
@@ -295,12 +296,13 @@ void radial_profile_init(
     if ( !phys.density_profile_csv_path.empty() )
     {
         rho_profile = shell::interpolate_radial_profile_into_subdomains_from_csv(
-            phys.density_profile_csv_path,
-            phys.radial_profiles_radii_key,
-            phys.density_profile_value_key,
-            coords_radii,
-            ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / phys.reference_density ).unwrap();
+                          phys.density_profile_csv_path,
+                          phys.radial_profiles_radii_key,
+                          phys.density_profile_value_key,
+                          coords_radii,
+                          ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
+                          ScalarType( 1 ) / phys.reference_density )
+                          .unwrap();
     }
     else if ( phys.compressible )
     {
@@ -329,12 +331,13 @@ void radial_profile_init(
     if ( !phys.alpha_profile_csv_path.empty() )
     {
         alpha_profile = shell::interpolate_radial_profile_into_subdomains_from_csv(
-            phys.alpha_profile_csv_path,
-            phys.radial_profiles_radii_key,
-            phys.alpha_profile_value_key,
-            coords_radii,
-            ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / phys.thermal_expansivity ).unwrap();
+                            phys.alpha_profile_csv_path,
+                            phys.radial_profiles_radii_key,
+                            phys.alpha_profile_value_key,
+                            coords_radii,
+                            ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
+                            ScalarType( 1 ) / phys.thermal_expansivity )
+                            .unwrap();
     }
     else // Fill with ones
     {
@@ -345,12 +348,13 @@ void radial_profile_init(
     if ( !phys.cp_profile_csv_path.empty() )
     {
         cp_profile = shell::interpolate_radial_profile_into_subdomains_from_csv(
-            phys.cp_profile_csv_path,
-            phys.radial_profiles_radii_key,
-            phys.cp_profile_value_key,
-            coords_radii,
-            ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
-            ScalarType( 1 ) / phys.specific_heat_capacity ).unwrap();
+                         phys.cp_profile_csv_path,
+                         phys.radial_profiles_radii_key,
+                         phys.cp_profile_value_key,
+                         coords_radii,
+                         ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
+                         ScalarType( 1 ) / phys.specific_heat_capacity )
+                         .unwrap();
     }
     else // Fill with ones
     {

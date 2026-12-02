@@ -3,8 +3,6 @@
 #include <cmath>
 #include <iostream>
 
-#include "kokkos/kokkos_wrapper.hpp"
-
 namespace terra::shell {
 
 // Auxiliary routines for spherical harmonics calculations
