@@ -8,6 +8,7 @@
 
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
+#include "grid_hierarchy.hpp"
 #include "interpolators.hpp"
 #include "io.hpp"
 #include "linalg/vector_w1.hpp"
@@ -100,14 +101,10 @@ grid::Grid3DDataScalar< ScalarType > random_sph_superposition(
 ///   * FROM_FILE: Reading custom temperature profile from csv file.
 template < typename ScalarType >
 void initialize_temperature_fields(
-    linalg::VectorW1Scalar< ScalarType >&                           T,
-    const grid::Grid2DDataScalar< ScalarType >&                     T_ref,
-    const grid::shell::DistributedDomain&                           domain,
-    const grid::Grid3DDataVec< ScalarType, 3 >&                     coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >&                     coords_radii,
-    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        ownership_mask,
-    const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
-    const Parameters&                                               prm )
+    linalg::VectorW1Scalar< ScalarType >& T,
+    grid::Grid2DDataScalar< ScalarType >& T_ref,
+    const GridLevel< ScalarType >& grid_level,
+    const Parameters&              prm )
 {
     using util::logroot;
 
@@ -116,7 +113,7 @@ void initialize_temperature_fields(
     // Broadcast reference temperature profile to W1 nodes
     Kokkos::parallel_for(
         "RadialProfileToW1",
-        grid::shell::local_domain_md_range_policy_nodes( domain ),
+        grid::shell::local_domain_md_range_policy_nodes( grid_level.get_domain() ),
         RadialProfileToW1{ T.grid_data(), T_ref } );
     Kokkos::fence();
 
@@ -128,7 +125,7 @@ void initialize_temperature_fields(
         // Add noise
         Kokkos::parallel_for(
             "noise to W1 temperature",
-            grid::shell::local_domain_md_range_policy_nodes( domain ),
+            grid::shell::local_domain_md_range_policy_nodes( grid_level.get_domain() ),
             NoiseAdder{
                 init_temp.perturbation_amplitude,
                 prm.boundary_parameters.temperature_min,
@@ -136,14 +133,15 @@ void initialize_temperature_fields(
                 prm.mesh_parameters.radius_min,
                 prm.mesh_parameters.radius_max,
                 true, /* taper_near_boundaries */
-                coords_shell,
-                coords_radii,
+                grid_level.coords_shell,
+                grid_level.coords_radii,
                 T.grid_data(),
-                ownership_mask } );
+                grid_level.ownership_mask } );
         Kokkos::fence();
 
         // Communicate to ghost nodes
-        communication::shell::send_recv( domain, T.grid_data(), communication::CommunicationReduction::MAX );
+        communication::shell::send_recv(
+            grid_level.get_domain(), T.grid_data(), communication::CommunicationReduction::MAX );
     }
 
     else if (
@@ -162,16 +160,17 @@ void initialize_temperature_fields(
                           << std::endl;
 
             grid::Grid3DDataScalar< ScalarType > sph_coeffs =
-                superpose ? random_sph_superposition( init_temp.sph_degree_l, init_temp.sph_order_m, coords_shell ) :
-                            shell::spherical_harmonics_coefficients_grid< ScalarType, ScalarType >(
-                                init_temp.sph_degree_l, init_temp.sph_order_m, coords_shell );
+                superpose ?
+                    random_sph_superposition( init_temp.sph_degree_l, init_temp.sph_order_m, grid_level.coords_shell ) :
+                    shell::spherical_harmonics_coefficients_grid< ScalarType, ScalarType >(
+                        init_temp.sph_degree_l, init_temp.sph_order_m, grid_level.coords_shell );
 
             if ( sph_2 )
             {
                 grid::Grid3DDataScalar< ScalarType > sph_coeffs_2;
 
                 sph_coeffs_2 = shell::spherical_harmonics_coefficients_grid< ScalarType, ScalarType >(
-                    init_temp.sph_degree_l_2, init_temp.sph_order_m_2, coords_shell );
+                    init_temp.sph_degree_l_2, init_temp.sph_order_m_2, grid_level.coords_shell );
                 const ScalarType factor_2 = static_cast< ScalarType >( init_temp.sph_factor_2 );
 
                 // Combine spherical harmonics
@@ -214,7 +213,7 @@ void initialize_temperature_fields(
             // Add spherical harmonic perturbation
             Kokkos::parallel_for(
                 "SphericalHarmonicPerturbationAdder",
-                grid::shell::local_domain_md_range_policy_nodes( domain ),
+                grid::shell::local_domain_md_range_policy_nodes( grid_level.get_domain() ),
                 SphericalHarmonicPerturbationAdder{
                     init_temp.perturbation_amplitude,
                     prm.boundary_parameters.temperature_min,
@@ -222,14 +221,15 @@ void initialize_temperature_fields(
                     prm.mesh_parameters.radius_min,
                     prm.mesh_parameters.radius_max,
                     true, /*taper_near_boundaries*/
-                    coords_radii,
+                    grid_level.coords_radii,
                     sph_coeffs,
                     T.grid_data(),
-                    ownership_mask } );
+                    grid_level.ownership_mask } );
             Kokkos::fence();
 
             // Communicate to ghost nodes
-            communication::shell::send_recv( domain, T.grid_data(), communication::CommunicationReduction::MAX );
+            communication::shell::send_recv(
+                grid_level.get_domain(), T.grid_data(), communication::CommunicationReduction::MAX );
         }
     }
 }
