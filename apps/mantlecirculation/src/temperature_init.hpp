@@ -103,8 +103,8 @@ template < typename ScalarType >
 void initialize_temperature_fields(
     linalg::VectorW1Scalar< ScalarType >& T,
     grid::Grid2DDataScalar< ScalarType >& T_ref,
-    const GridLevel< ScalarType >& grid_level,
-    const Parameters&              prm )
+    const GridLevel< ScalarType >&        grid_level,
+    const Parameters&                     prm )
 {
     using util::logroot;
 
@@ -238,17 +238,19 @@ void initialize_temperature_fields(
 // Fill radially constant otherwise.
 template < typename ScalarType >
 void radial_profile_init(
-    grid::Grid2DDataScalar< ScalarType >&       temperature_profile,
-    grid::Grid2DDataScalar< ScalarType >&       rho_profile,
-    grid::Grid2DDataScalar< ScalarType >&       alpha_profile,
-    grid::Grid2DDataScalar< ScalarType >&       cp_profile,
-    const grid::shell::DistributedDomain&       domain,
-    const grid::Grid2DDataScalar< ScalarType >& coords_radii,
-    const Parameters&                           prm )
+    grid::Grid2DDataScalar< ScalarType >&   temperature_profile,
+    grid::Grid2DDataScalar< ScalarType >&   rho_profile,
+    grid::Grid2DDataScalar< ScalarType >&   alpha_profile,
+    grid::Grid2DDataScalar< ScalarType >&   cp_profile,
+    const GridLevel< ScalarType >&          grid_level,
+    const Parameters&                       prm )
 {
     const auto& phys      = prm.physics_parameters;
     const auto& init_temp = prm.physics_parameters.initial_temperature;
 
+    const auto& domain       = grid_level.get_domain();
+    const auto& coords_radii = grid_level.coords_radii;
+    
     // Reference temperature profile
     if ( init_temp.profile == InitialTemperatureProfile::FROM_FILE )
     {
@@ -295,6 +297,7 @@ void radial_profile_init(
                 coords_radii,
                 temperature_profile } );
     }
+
 
     // Density
     if ( !phys.density_profile_csv_path.empty() )
@@ -385,12 +388,14 @@ void subtract_radial_profile(
 /// added to XDMF output for visualisation.
 template < typename ScalarType >
 void compute_reference_conductive_profile(
-    linalg::VectorW1Scalar< ScalarType >&       T_cond,
-    const grid::shell::DistributedDomain&       domain,
-    const grid::Grid3DDataVec< ScalarType, 3 >& coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >& coords_radii,
-    const Parameters&                           prm )
+    linalg::VectorW1Scalar< ScalarType >& T_cond,
+    const GridLevel< ScalarType >&        grid_level,
+    const Parameters&                     prm )
 {
+    const auto& domain       = grid_level.get_domain();
+    const auto& coords_shell = grid_level.coords_shell;
+    const auto& coords_radii = grid_level.coords_radii;
+
     Kokkos::parallel_for(
         "conductive profile T_cond",
         grid::shell::local_domain_md_range_policy_nodes( domain ),

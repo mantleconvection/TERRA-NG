@@ -19,14 +19,12 @@ using grid::Grid3DDataVec;
 using grid::Grid4DDataVec;
 
 void extract_plate_velocities(
-    ScalarType                            plate_age,
-    Grid4DDataVec< ScalarType, 3 >&       plate_velocities,
-    plates::PlateVelocityProvider&        oracle,
-    const Grid3DDataVec< ScalarType, 3 >& coords_shell,
-    const Grid2DDataScalar< ScalarType >& coords_radii,
-    const bool                            interpolate_in_time,
-    const ScalarType                      scale_factor,
-    const grid::shell::DistributedDomain& domain )
+    ScalarType                      plate_age,
+    Grid4DDataVec< ScalarType, 3 >& plate_velocities,
+    plates::PlateVelocityProvider&  oracle,
+    const GridLevel< ScalarType >&  grid_level,
+    const bool                      interpolate_in_time,
+    const ScalarType                scale_factor )
 {
     util::Timer timer_plates( "plate_velocities" );
 
@@ -34,6 +32,10 @@ void extract_plate_velocities(
 
     const plates::UniformCirclesPointWeightProvider weights( { { 1.0 / 100.0, 6 } }, 1e-1 );
     const auto                                      stencil = plates::make_averaging_stencil( weights );
+
+    const auto& domain       = grid_level.get_domain();
+    const auto& coords_shell = grid_level.coords_shell;
+    const auto& coords_radii = grid_level.coords_radii;
 
     // Set plate_age to the ceiling integer value if no interpolation in time
     // is wanted. Holds only as long as plate data is defined in 1 Ma steps.

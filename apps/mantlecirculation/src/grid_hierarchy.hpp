@@ -89,7 +89,7 @@ class GridHierarchy
     // Access a level by its zero-based vector index.
     Level level( std::size_t idx ) const;
 
-    // Access a level by its actual refinement level.
+    // Access a level by its actual refinement level instead of index.
     Level refinement_level( int level ) const;
 
     int num_levels() const { return static_cast< int >( domains_.size() ); }

@@ -697,6 +697,24 @@ class StokesContext
             log_hbm( "stokes: ctor end (delta = MG hierarchy + operators + coarse + preconditioner)" );
     }
 
+    /// Overload to initialize with GridHierarchy
+    StokesContext(
+        const GridHierarchy< ScalarType >& terra_grid,
+        grid::shell::BoundaryConditions&   bcs,
+        const Parameters&                  prm,
+        std::shared_ptr< util::Table >     table )
+    : StokesContext(
+          terra_grid.domains(),
+          terra_grid.coords_shell(),
+          terra_grid.coords_radii(),
+          terra_grid.ownership_masks(),
+          terra_grid.boundary_masks(),
+          bcs,
+          terra_grid.agglom(),
+          prm,
+          std::move( table ) )
+    {}
+
     // Public accessors needed by the rest of the app.
 
     linalg::VectorW1IsoW2W1< ScalarType >& solution() { return stok_vecs_["u"]; }
@@ -1040,24 +1058,6 @@ class StokesContext
             }
         }
     }
-
-    /// Overload to initialize with GridHierarchy
-    StokesContext(
-        const GridHierarchy< ScalarType >& terra_grid,
-        grid::shell::BoundaryConditions&   bcs,
-        const Parameters&                  prm,
-        std::shared_ptr< util::Table >     table )
-    : StokesContext(
-          terra_grid.domains(),
-          terra_grid.coords_shell(),
-          terra_grid.coords_radii(),
-          terra_grid.ownership_masks(),
-          terra_grid.boundary_masks(),
-          bcs,
-          terra_grid.agglom(),
-          prm,
-          std::move( table ) )
-    {}
 
   private:
     // Inputs stored BY VALUE so this context owns its dependencies and isn't
