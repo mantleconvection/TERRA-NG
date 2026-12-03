@@ -163,13 +163,7 @@ Result<> run( const Parameters& prm )
     logroot << "------------------------------------------\n" << std::endl;
 
     // Fill radial profile arrays
-    radial_profile_init(
-        rho_profile,
-        alpha_profile,
-        cp_profile,
-        terra_grid[velocity_level].get_domain(),
-        terra_grid[velocity_level].coords_radii,
-        prm );
+    radial_profile_init( rho_profile, alpha_profile, cp_profile, terra_grid[velocity_level], prm );
 
     // Initialise density W1 field from radial profile -- before Stokes solver setup
     if ( pda_form )
@@ -232,12 +226,8 @@ Result<> run( const Parameters& prm )
     // Reference conductive temperature profile (also used for the Nusselt number).
     VectorW1Scalar< ScalarType > T_cond(
         "T_cond", terra_grid[velocity_level].get_domain(), terra_grid[velocity_level].ownership_mask );
-    compute_reference_conductive_profile(
-        T_cond,
-        terra_grid[velocity_level].get_domain(),
-        terra_grid[velocity_level].coords_shell,
-        terra_grid[velocity_level].coords_radii,
-        prm );
+
+    compute_reference_conductive_profile( T_cond, terra_grid[velocity_level], prm );
 
     // Setting up XDMF output (serves for both checkpointing and visualization).
 
@@ -309,13 +299,7 @@ Result<> run( const Parameters& prm )
     // Loading checkpoint
     if ( prm.io_parameters.load_checkpoint )
     {
-        load_temperature_checkpoint(
-            u.block_1(),
-            T,
-            terra_grid[velocity_level].get_domain(),
-            terra_grid[velocity_level].coords_shell,
-            terra_grid[velocity_level].coords_radii,
-            prm );
+        load_temperature_checkpoint( u.block_1(), T, terra_grid[velocity_level], prm );
     }
 
     // Update Tdev
@@ -382,11 +366,9 @@ Result<> run( const Parameters& prm )
             plate_age_Ma,
             plate_velocities->block_1().grid_data(),
             *oracle,
-            terra_grid[velocity_level].coords_shell,
-            terra_grid[velocity_level].coords_radii,
+            terra_grid[velocity_level],
             prm.boundary_parameters.plate_parameters.interpolate_plates_in_time,
-            plate_velocity_nondim_scale,
-            terra_grid[velocity_level].get_domain() );
+            plate_velocity_nondim_scale );
     }
 
     // ----- Initial Stokes solve -----
@@ -435,17 +417,8 @@ Result<> run( const Parameters& prm )
     switch ( prm.energy_solver_parameters.energy_solver )
     {
     case EnergySolverType::SUPG:
-        energy = std::make_unique< SUPGSolver< ScalarType > >(
-            terra_grid[velocity_level].domain,
-            terra_grid[velocity_level].coords_shell,
-            terra_grid[velocity_level].coords_radii,
-            terra_grid[velocity_level].boundary_mask,
-            terra_grid[velocity_level].ownership_mask,
-            u.block_1(),
-            T,
-            h,
-            prm,
-            table );
+        energy =
+            std::make_unique< SUPGSolver< ScalarType > >( terra_grid[velocity_level], u.block_1(), T, h, prm, table );
         break;
     case EnergySolverType::ENTROPY_VISCOSITY: {
         using EnergyEqnCoeffT = EnergyEquationCoeffT<
@@ -480,11 +453,7 @@ Result<> run( const Parameters& prm )
             terra_grid[velocity_level].coords_radii );
 
         energy = std::make_unique< EVSolver< ScalarType, EnergyEqnCoeffT > >(
-            terra_grid[velocity_level].domain,
-            terra_grid[velocity_level].coords_shell,
-            terra_grid[velocity_level].coords_radii,
-            terra_grid[velocity_level].boundary_mask,
-            terra_grid[velocity_level].ownership_mask,
+            terra_grid[velocity_level],
             stokes.eta_fine(),
             u.block_1(),
             T,
@@ -506,20 +475,20 @@ Result<> run( const Parameters& prm )
             ShearHeatingCoefficient >;
 
         const auto diffusion_coefficient = DiffusionCoefficient(
-            prm.physics_parameters.peclet_number, rho_profile, cp_profile, coords_radii[velocity_level] );
+            prm.physics_parameters.peclet_number, rho_profile, cp_profile, terra_grid[velocity_level].coords_radii );
 
         const auto internal_heating_coefficient = InternalHeatingCoefficient(
             prm.physics_parameters.internal_heating,
             prm.physics_parameters.h_number,
             cp_profile,
-            coords_radii[velocity_level] );
+            terra_grid[velocity_level].coords_radii );
 
         const auto adiabatic_heating_coefficient = AdiabaticCoefficient(
             prm.physics_parameters.compressible,
             prm.physics_parameters.dissipation_number,
             alpha_profile,
             cp_profile,
-            coords_radii[velocity_level] );
+            terra_grid[velocity_level].coords_radii );
 
         const auto shear_heating_coefficient = ShearHeatingCoefficient(
             prm.physics_parameters.shear_heating,
@@ -528,14 +497,10 @@ Result<> run( const Parameters& prm )
             prm.physics_parameters.rayleigh_number,
             rho_profile,
             cp_profile,
-            coords_radii[velocity_level] );
+            terra_grid[velocity_level].coords_radii );
 
         energy = std::make_unique< MMOCSolver< ScalarType, EnergyEqnCoeffT > >(
-            domains[velocity_level],
-            coords_shell[velocity_level],
-            coords_radii[velocity_level],
-            boundary_mask_data[velocity_level],
-            ownership_mask_data[velocity_level],
+            terra_grid[velocity_level],
             stokes.eta_fine(),
             u.block_1(),
             T,
@@ -621,7 +586,7 @@ Result<> run( const Parameters& prm )
             u.block_1(),
             terra_grid[velocity_level].coords_shell,
             subdomain_shell_idx,
-            ( terra_grid[velocity_level].get_domain() ),
+            terra_grid[velocity_level].get_domain(),
             radial_coords,
             terra_grid[velocity_level].ownership_mask,
             prm,
@@ -644,13 +609,7 @@ Result<> run( const Parameters& prm )
     }
 
     // Heatflow at timestep 0
-    const auto [heatflow_surface_0, heatflow_cmb_0] = compute_heatflow(
-        terra_grid[velocity_level].get_domain(),
-        T,
-        terra_grid[velocity_level].coords_shell,
-        terra_grid[velocity_level].coords_radii,
-        terra_grid[velocity_level].boundary_mask,
-        terra_grid[velocity_level].ownership_mask );
+    const auto [heatflow_surface_0, heatflow_cmb_0] = compute_heatflow( terra_grid[velocity_level], T );
 
     log_heatflow(
         heatflow_surface_0,
@@ -659,24 +618,14 @@ Result<> run( const Parameters& prm )
         prm.physics_parameters.calc_heatflow_TW );
 
     // Constant heatflow from T_cond for Nusselt computation
-    const auto [heatflow_surface_ref, heatflow_cmb_ref] = compute_heatflow(
-        terra_grid[velocity_level].get_domain(),
-        T_cond,
-        terra_grid[velocity_level].coords_shell,
-        terra_grid[velocity_level].coords_radii,
-        terra_grid[velocity_level].boundary_mask,
-        terra_grid[velocity_level].ownership_mask );
+    const auto [heatflow_surface_ref, heatflow_cmb_ref] = compute_heatflow( terra_grid[velocity_level], T_cond );
 
     // Compute Nusselt at timestep 0 for diagnostics.
     if ( prm.devel_parameters.extended_diagnostics )
     {
         const auto Nu_top_0 = std::abs( heatflow_surface_0 ) / std::abs( heatflow_surface_ref );
 
-        const auto V_rms_0 = compute_v_rms(
-            terra_grid[velocity_level].get_domain(),
-            u.block_1(),
-            terra_grid[velocity_level].coords_shell,
-            terra_grid[velocity_level].coords_radii );
+        const auto V_rms_0 = compute_v_rms( terra_grid[velocity_level], u.block_1() );
         logroot << "Nu_top (W1) = " << Nu_top_0 << ", V_rms = " << V_rms_0 << "  [timestep 0, before time stepping]"
                 << std::endl;
     }
@@ -747,11 +696,9 @@ Result<> run( const Parameters& prm )
                     plate_age_Ma,
                     plate_velocities->block_1().grid_data(),
                     *oracle,
-                    terra_grid[velocity_level].coords_shell,
-                    terra_grid[velocity_level].coords_radii,
+                    terra_grid[velocity_level],
                     prm.boundary_parameters.plate_parameters.interpolate_plates_in_time,
-                    plate_velocity_nondim_scale,
-                    terra_grid[velocity_level].get_domain() );
+                    plate_velocity_nondim_scale );
             }
         }
 
@@ -876,13 +823,7 @@ Result<> run( const Parameters& prm )
         }
 
         // Heatflow computation
-        const auto [heatflow_surface, heatflow_cmb] = compute_heatflow(
-            terra_grid[velocity_level].get_domain(),
-            T,
-            terra_grid[velocity_level].coords_shell,
-            terra_grid[velocity_level].coords_radii,
-            terra_grid[velocity_level].boundary_mask,
-            terra_grid[velocity_level].ownership_mask );
+        const auto [heatflow_surface, heatflow_cmb] = compute_heatflow( terra_grid[velocity_level], T );
 
         log_heatflow(
             heatflow_surface,
@@ -896,11 +837,7 @@ Result<> run( const Parameters& prm )
         {
             const auto Nu_top = std::abs( heatflow_surface ) / std::abs( heatflow_surface_ref );
 
-            const auto V_rms = compute_v_rms(
-                terra_grid[velocity_level].get_domain(),
-                u.block_1(),
-                terra_grid[velocity_level].coords_shell,
-                terra_grid[velocity_level].coords_radii );
+            const auto V_rms = compute_v_rms( terra_grid[velocity_level], u.block_1() );
             if ( timestep % 10 == 0 )
             {
                 logroot << "Nu_top (W1) = " << Nu_top << ", V_rms = " << V_rms << std::endl;
