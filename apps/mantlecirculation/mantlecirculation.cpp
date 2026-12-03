@@ -523,6 +523,13 @@ Result<> run( const Parameters& prm )
     // Construct before the initial XDMF write so that EV's optional
     // nu_h_nodal_view() can be registered with the XDMF output.
 
+    // Threshold radii for shear heating modifier.
+    // shear_heating_r_off: Radius above which shear heating is set to 0.
+    // shear_heating_r_on: Radius below which shear heating is unscaled.
+    // Smoothstep transition between r_off and r_on.
+    const double shear_heating_r_off = prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth / 2.0;
+    const double shear_heating_r_on = prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth;
+    
     std::unique_ptr< EnergySolver< ScalarType > > energy;
     switch ( prm.energy_solver_parameters.energy_solver )
     {
@@ -569,7 +576,9 @@ Result<> run( const Parameters& prm )
             prm.physics_parameters.rayleigh_number,
             rho_profile,
             cp_profile,
-            coords_radii[velocity_level] );
+            coords_radii[velocity_level],
+            shear_heating_r_on,
+            shear_heating_r_off );
 
         energy = std::make_unique< EVSolver< ScalarType, EnergyEqnCoeffT > >(
             domains[velocity_level],
@@ -620,7 +629,9 @@ Result<> run( const Parameters& prm )
             prm.physics_parameters.rayleigh_number,
             rho_profile,
             cp_profile,
-            coords_radii[velocity_level] );
+            coords_radii[velocity_level],
+            shear_heating_r_on,
+            shear_heating_r_off );
 
         energy = std::make_unique< MMOCSolver< ScalarType, EnergyEqnCoeffT > >(
             domains[velocity_level],
@@ -668,7 +679,6 @@ Result<> run( const Parameters& prm )
     {
         logroot << "Writing initial XDMF ..." << std::endl;
 
-        logroot << age_tag << out_tag << std::endl;
         // Write to xdmf
         auto fields = collect_xdmf_fields();
         write_xdmf(

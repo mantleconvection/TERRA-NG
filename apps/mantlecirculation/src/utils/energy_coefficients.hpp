@@ -10,8 +10,11 @@
 namespace terra::mantlecirculation {
 
 template < typename T >
-concept CoefficientC = requires( T t, int id, int x, int y, int r, int w, dense::Vec< double, 3 > q ) {
-    { t( id, x, y, r, w, q ) } -> std::convertible_to< double >;
+concept CoefficientC = requires( T t, int id, int x, int y, int r, int w, dense::Vec< double, 3 > q )
+{
+    {
+        t( id, x, y, r, w, q )
+        } -> std::convertible_to< double >;
 };
 
 struct DiffusionCoefficient
@@ -140,15 +143,41 @@ struct AdiabaticCoefficient
 
 struct ShearHeatingCoefficient
 {
-    bool shear_heating;
+    bool shear_heating_;
 
-    double Di;
-    double Pe;
-    double Ra;
+    double Di_;
+    double Pe_;
+    double Ra_;
 
     grid::Grid2DDataScalar< double > density_;
     grid::Grid2DDataScalar< double > cp_;
     grid::Grid2DDataScalar< double > radii_;
+
+    double r_on_;      // heating fully on below this radius
+    double inv_taper_; // 1 / (r_off - r_on), precomputed
+
+    ShearHeatingCoefficient(
+        bool                                    shear_heating,
+        double                                  Di,
+        double                                  Pe,
+        double                                  Ra,
+        const grid::Grid2DDataScalar< double >& density,
+        const grid::Grid2DDataScalar< double >& cp,
+        const grid::Grid2DDataScalar< double >& radii,
+        double                                  r_on,
+        double                                  r_off )
+    : shear_heating_( shear_heating )
+    , Di_( Di )
+    , Pe_( Pe )
+    , Ra_( Ra )
+    , density_( density )
+    , cp_( cp )
+    , radii_( radii )
+    , r_on_( r_on )
+    , inv_taper_( r_off > r_on ? 1.0 / ( r_off - r_on ) : 0.0 ) // 0 -> no taper
+    {
+        assert( r_on <= r_off );
+    }
 
     KOKKOS_INLINE_FUNCTION double operator()(
         const int                     local_subdomain_id,
@@ -158,12 +187,18 @@ struct ShearHeatingCoefficient
         const int                     wedge,
         const dense::Vec< double, 3 > qp ) const
     {
-        if ( shear_heating )
+        if ( shear_heating_ )
         {
             const double r_1 = radii_( local_subdomain_id, r_cell );
             const double r_2 = radii_( local_subdomain_id, r_cell + 1 );
 
             const double r_phys = terra::fe::wedge::forward_map_rad( r_1, r_2, qp( 2 ) );
+
+            // Taper shear heating near the surface.
+            // 0 above r_off_, tapered with smoothstep-function between
+            // r_off_ and r_on_, full below r_on_.
+            const double s            = Kokkos::fmin( Kokkos::fmax( ( r_phys - r_on_ ) * inv_taper_, 0.0 ), 1.0 );
+            const double taper_factor = 1.0 - s * s * ( 3.0 - 2.0 * s );
 
             const double rho_1 = density_( local_subdomain_id, r_cell );
             const double rho_2 = density_( local_subdomain_id, r_cell + 1 );
@@ -180,7 +215,7 @@ struct ShearHeatingCoefficient
 
             double cp_val = cp_q;
 
-            return ( Di * Pe / Ra ) * ( 1.0 / ( density_val * cp_val ) );
+            return ( Di_ * Pe_ / Ra_ ) * ( 1.0 / ( density_val * cp_val ) ) * taper_factor;
         }
         else
         {

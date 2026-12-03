@@ -233,7 +233,8 @@ struct PhysicsParameters
     bool   internal_heating      = false;
     double internal_heating_rate = 3e-12;
 
-    bool shear_heating = false;
+    bool   shear_heating               = false;
+    double shear_heating_limiter_depth = 100.0;
 
     bool             compressible      = false;
     CompressibleForm compressible_form = CompressibleForm::TALA;
@@ -478,6 +479,9 @@ inline void nondimensionalise( Parameters& prm )
         phys.viscosity_parameters.max_viscosity /= phys.viscosity_parameters.reference_viscosity;
         phys.viscosity_parameters.min_viscosity /= phys.viscosity_parameters.reference_viscosity;
 
+        // Shear heating limit
+        phys.shear_heating_limiter_depth = phys.shear_heating_limiter_depth * 1000 / mesh.mantle_thickness_m;
+
         // Compute characteristic velocity and thermal diffusivity
         phys.characteristic_velocity =
             phys.thermal_conductivity /
@@ -699,9 +703,10 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
     add_option_with_default(
         app, "--initial-plate-age-Ma", parameters.boundary_parameters.plate_parameters.initial_plate_age )
         ->group( "Plate Parameters" )
-        ->description( "Initial and final ages (in Ma) of the provided plate data to be assimilated. "
-		       "DO NOT CHANGE initial-plate-age when continuing from a checkpoint with the continue-simulation flag on, "
-		       "new starting plate age will be determined automatically." );
+        ->description(
+            "Initial and final ages (in Ma) of the provided plate data to be assimilated. "
+            "DO NOT CHANGE initial-plate-age when continuing from a checkpoint with the continue-simulation flag on, "
+            "new starting plate age will be determined automatically." );
 
     add_option_with_default(
         app, "--final-plate-age-Ma", parameters.boundary_parameters.plate_parameters.final_plate_age )
@@ -734,8 +739,6 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
     //////////////////////////////
     add_flag_with_default( app, "--compressible", parameters.physics_parameters.compressible )
         ->group( "Physical Parameters" );
-    add_flag_with_default( app, "--shear-heating", parameters.physics_parameters.shear_heating )
-        ->group( "Physical Parameters" );
 
     std::map< std::string, CompressibleForm > compressible_form_map{
         { "tala", CompressibleForm::TALA },
@@ -749,10 +752,17 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         ->description(
             "Formulation of compressibility, if active: Choose between 'tala', 'pda' and 'pda-entropy' (not yet supported). See Gassmöller et al. (2020)." );
 
-    add_flag_with_default( app, "--internal-heating-enabled", parameters.physics_parameters.internal_heating )
+    add_flag_with_default( app, "--internal-heating", parameters.physics_parameters.internal_heating )
         ->group( "Physical Parameters" );
     add_option_with_default( app, "--internal-heating-rate", parameters.physics_parameters.internal_heating_rate )
         ->group( "Physical Parameters" );
+    add_flag_with_default( app, "--shear-heating", parameters.physics_parameters.shear_heating )
+        ->group( "Physical Parameters" );
+    add_option_with_default(
+        app, "--shear-heating-limiter-depth", parameters.physics_parameters.shear_heating_limiter_depth )
+        ->group( "Physical Parameters" )
+        ->description(
+            "Depth (in km) above which the shear heating contribution gets artificially scaled. Set to 0 above half of the given depth, followed by a smooth transition to full shear heating below the given depth." );
     add_option_with_default( app, "--reference-density", parameters.physics_parameters.reference_density )
         ->group( "Physical Parameters" );
     add_option_with_default( app, "--thermal-expansivity", parameters.physics_parameters.thermal_expansivity )
@@ -1071,7 +1081,7 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
 
     add_option_with_default( app, "--outdir", parameters.io_parameters.outdir )->group( "I/O" );
     add_flag_with_default( app, "--outfiles-overwrite", parameters.io_parameters.outfiles_overwrite )->group( "I/O" );
-    add_option_with_default( app, "--output-pressure", parameters.io_parameters.output_pressure )->group( "I/O" );
+    add_flag_with_default( app, "--output-pressure", parameters.io_parameters.output_pressure )->group( "I/O" );
 
     // Checkpoint loading
     add_flag_with_default( app, "--load-checkpoint", parameters.io_parameters.load_checkpoint )
