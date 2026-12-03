@@ -40,7 +40,7 @@ void extract_plate_velocities(
     // Everything else regarding time-averaging is handled inside the plates
     // module.
     if ( !interpolate_in_time )
-        plate_age = std::ceil( plate_age );
+        plate_age = std::ceil( plate_age - 1e-6 );
 
     util::logroot << "Updating plates..... Plate age: " << plate_age << " Ma." << std::endl;
 
