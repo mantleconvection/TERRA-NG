@@ -165,21 +165,17 @@ class SUPGSolver : public EnergySolver< ScalarType >
 
   public:
     SUPGSolver(
-        const std::shared_ptr< grid::shell::DistributedDomain >&        domain,
-        const grid::Grid3DDataVec< ScalarType, 3 >&                     coords_shell,
-        const grid::Grid2DDataScalar< ScalarType >&                     coords_radii,
-        const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
-        const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        ownership_mask,
-        const linalg::VectorW1Vec< ScalarType, 3 >&                     velocity,
-        linalg::VectorW1Scalar< ScalarType >&                           T,
-        ScalarType                                                      h,
-        const Parameters&                                               prm,
-        std::shared_ptr< util::Table >                                  table )
-    : domain_( domain )
-    , coords_shell_( coords_shell )
-    , coords_radii_( coords_radii )
-    , boundary_mask_( boundary_mask )
-    , ownership_mask_( ownership_mask )
+        const GridLevel< ScalarType >&              grid_level,
+        const linalg::VectorW1Vec< ScalarType, 3 >& velocity,
+        linalg::VectorW1Scalar< ScalarType >&       T,
+        ScalarType                                  h,
+        const Parameters&                           prm,
+        std::shared_ptr< util::Table >              table )
+    : domain_( grid_level.domain )
+    , coords_shell_( grid_level.coords_shell )
+    , coords_radii_( grid_level.coords_radii )
+    , boundary_mask_( grid_level.boundary_mask )
+    , ownership_mask_( grid_level.ownership_mask )
     , velocity_( velocity )
     , T_( T )
     , h_( h )
@@ -393,27 +389,23 @@ class EVSolver : public EnergySolver< ScalarType >
 
   public:
     EVSolver(
-        const std::shared_ptr< grid::shell::DistributedDomain >&        domain,
-        const grid::Grid3DDataVec< ScalarType, 3 >&                     coords_shell,
-        const grid::Grid2DDataScalar< ScalarType >&                     coords_radii,
-        const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
-        const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        ownership_mask,
-        const linalg::VectorW1Scalar< ScalarType >&                     eta,
-        const linalg::VectorW1Vec< ScalarType, 3 >&                     velocity,
-        linalg::VectorW1Scalar< ScalarType >&                           T,
-        typename CoeffType::DiffusionCoeffT                             diffusion_coeff,
-        ScalarType                                                      surface_diffusion_coeff,
-        typename CoeffType::InternalHeatingCoeffT                       internal_heating_coeff,
-        typename CoeffType::AdiabaticHeatingCoeffT                      adiabatic_heating_coeff,
-        typename CoeffType::ShearHeatingCoeffT                          shear_heating_coeff,
-        ScalarType                                                      h,
-        const Parameters&                                               prm,
-        std::shared_ptr< util::Table >                                  table )
-    : domain_( domain )
-    , coords_shell_( coords_shell )
-    , coords_radii_( coords_radii )
-    , boundary_mask_( boundary_mask )
-    , ownership_mask_( ownership_mask )
+        const GridLevel< ScalarType >&              grid_level,
+        const linalg::VectorW1Scalar< ScalarType >& eta,
+        const linalg::VectorW1Vec< ScalarType, 3 >& velocity,
+        linalg::VectorW1Scalar< ScalarType >&       T,
+        typename CoeffType::DiffusionCoeffT         diffusion_coeff,
+        ScalarType                                  surface_diffusion_coeff,
+        typename CoeffType::InternalHeatingCoeffT   internal_heating_coeff,
+        typename CoeffType::AdiabaticHeatingCoeffT  adiabatic_heating_coeff,
+        typename CoeffType::ShearHeatingCoeffT      shear_heating_coeff,
+        ScalarType                                  h,
+        const Parameters&                           prm,
+        std::shared_ptr< util::Table >              table )
+    : domain_( grid_level.domain )
+    , coords_shell_( grid_level.coords_shell )
+    , coords_radii_( grid_level.coords_radii )
+    , boundary_mask_( grid_level.boundary_mask )
+    , ownership_mask_( grid_level.ownership_mask )
     , velocity_( velocity )
     , T_( T )
     , eta_( eta )
@@ -1168,39 +1160,35 @@ class MMOCSolver : public EnergySolver< ScalarType >
 
   public:
     MMOCSolver(
-        const std::shared_ptr< grid::shell::DistributedDomain >&        domain,
-        const grid::Grid3DDataVec< ScalarType, 3 >&                     coords_shell,
-        const grid::Grid2DDataScalar< ScalarType >&                     coords_radii,
-        const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
-        const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        ownership_mask,
-        const linalg::VectorW1Scalar< ScalarType >&                     eta,
-        const linalg::VectorW1Vec< ScalarType, 3 >&                     velocity,
-        linalg::VectorW1Scalar< ScalarType >&                           T,
-        typename CoeffType::DiffusionCoeffT                             diffusion_coeff,
-        typename CoeffType::InternalHeatingCoeffT                       internal_heating_coeff,
-        typename CoeffType::AdiabaticHeatingCoeffT                      adiabatic_heating_coeff,
-        typename CoeffType::ShearHeatingCoeffT                          shear_heating_coeff,
-        ScalarType                                                      h,
-        const Parameters&                                               prm,
-        std::shared_ptr< util::Table >                                  table )
-    : domain_( domain )
-    , coords_shell_( coords_shell )
-    , coords_radii_( coords_radii )
-    , boundary_mask_( boundary_mask )
-    , ownership_mask_( ownership_mask )
+        const GridLevel< ScalarType >&              grid_level,
+        const linalg::VectorW1Scalar< ScalarType >& eta,
+        const linalg::VectorW1Vec< ScalarType, 3 >& velocity,
+        linalg::VectorW1Scalar< ScalarType >&       T,
+        typename CoeffType::DiffusionCoeffT         diffusion_coeff,
+        typename CoeffType::InternalHeatingCoeffT   internal_heating_coeff,
+        typename CoeffType::AdiabaticHeatingCoeffT  adiabatic_heating_coeff,
+        typename CoeffType::ShearHeatingCoeffT      shear_heating_coeff,
+        ScalarType                                  h,
+        const Parameters&                           prm,
+        std::shared_ptr< util::Table >              table )
+    : domain_( grid_level.domain )
+    , coords_shell_( grid_level.coords_shell )
+    , coords_radii_( grid_level.coords_radii )
+    , boundary_mask_( grid_level.boundary_mask )
+    , ownership_mask_( grid_level.ownership_mask )
     , velocity_( velocity )
     , T_( T )
     , eta_( eta )
     , h_( h )
     , prm_( prm )
     , table_( std::move( table ) )
-    , transport_( *domain, ownership_mask, transport_options( prm ) )
-    , u_prev_( "mmoc_u_prev", *domain, ownership_mask )
-    , u_zero_( "mmoc_u_zero", *domain, ownership_mask )
-    , g_( "mmoc_g", *domain, ownership_mask )
-    , tmp_( "mmoc_tmp", *domain, ownership_mask )
-    , q_( "mmoc_q", *domain, ownership_mask )
-    , diag_( "mmoc_diag", *domain, ownership_mask )
+    , transport_( *domain_, ownership_mask_, transport_options( prm ) )
+    , u_prev_( "mmoc_u_prev", *domain_, ownership_mask_ )
+    , u_zero_( "mmoc_u_zero", *domain_, ownership_mask_ )
+    , g_( "mmoc_g", *domain_, ownership_mask_ )
+    , tmp_( "mmoc_tmp", *domain_, ownership_mask_ )
+    , q_( "mmoc_q", *domain_, ownership_mask_ )
+    , diag_( "mmoc_diag", *domain_, ownership_mask_ )
     , diffusion_coeff_( diffusion_coeff )
     {
         util::logroot << "Setting up MMOC energy solver ..." << std::endl;
