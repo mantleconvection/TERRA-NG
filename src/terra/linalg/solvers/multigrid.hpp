@@ -101,6 +101,15 @@ class Multigrid
     std::vector< SolutionVectorType > tmp_e_fine_;
 
   public:
+    /// Re-estimate the eigenvalue bounds of all smoothers in their next solve (after the operators changed).
+    void refresh_smoother_eigenvalue_estimates()
+    {
+        for ( auto& s : smoothers_pre_ )
+            s.refresh_max_eigenvalue_estimate_in_next_solve();
+        for ( auto& s : smoothers_post_ )
+            s.refresh_max_eigenvalue_estimate_in_next_solve();
+    }
+
     /// @brief Construct a multigrid solver.
     ///
     /// Vector ordering of arguments always goes from the coarsest level (index 0) to the finest.

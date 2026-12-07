@@ -255,6 +255,12 @@ struct StokesSolverParameters
     int viscous_pc_num_smoothing_steps_prepost = 2;
     int viscous_pc_num_power_iterations        = 10;
 
+    /// Bring the viscosity-dependent parts of the preconditioner (coarse-level viscosity, Galerkin
+    /// coarse operators, smoother diagonals and eigenvalue bounds, Schur pressure mass) in line with
+    /// the fine-level viscosity every time it is updated. Off: they keep the radial viscosity profile
+    /// they were built with (previous behaviour).
+    bool refresh_preconditioner_viscosity = true;
+
     /// Galerkin coarse-grid approximation mode for the multigrid preconditioner of the
     /// viscous Stokes block.
     ///   0 : disabled — coarse operators are re-discretised on every level (cheap setup,
@@ -935,6 +941,11 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         app,
         "--stokes-viscous-pc-num-power-iterations",
         parameters.stokes_solver_parameters.viscous_pc_num_power_iterations )
+        ->group( "Stokes Solver" );
+    add_option_with_default(
+        app,
+        "--stokes-refresh-preconditioner-viscosity",
+        parameters.stokes_solver_parameters.refresh_preconditioner_viscosity )
         ->group( "Stokes Solver" );
 
     if ( parameters.devel_parameters.extended_parameters )

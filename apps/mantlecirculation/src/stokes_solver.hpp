@@ -785,9 +785,9 @@ class StokesContext
     const grid::shell::BoundaryConditions& boundary_conditions() const { return bcs_; }
 
     /// Update the fine-level viscosity from the current temperature using the
-    /// configured viscosity law. No-op for ViscosityLaw::CONSTANT. Coarse-
-    /// level eta (used by MG smoothing/coarse solves) is intentionally not
-    /// touched, matching the pre-refactor behavior.
+    /// configured viscosity law. No-op for ViscosityLaw::CONSTANT. With
+    /// --stokes-refresh-preconditioner-viscosity (default) the preconditioner is
+    /// brought in line with the new viscosity, see refresh_preconditioner_viscosity().
     void update_viscosity( const linalg::VectorW1Scalar< ScalarType >& T )
     {
         if ( prm_.physics_parameters.viscosity_parameters.law == ViscosityLaw::CONSTANT )
@@ -809,6 +809,102 @@ class StokesContext
                 prm_.physics_parameters.viscosity_parameters.min_viscosity,
                 prm_.physics_parameters.viscosity_parameters.max_viscosity } );
         Kokkos::fence();
+        if ( prm_.stokes_solver_parameters.refresh_preconditioner_viscosity )
+            refresh_preconditioner_viscosity();
+    }
+
+    /// Bring every viscosity-dependent part of the preconditioner in line with the current
+    /// fine-level viscosity. Without this the coarse-level operators, the Jacobi diagonals and
+    /// eigenvalue bounds of the Chebyshev smoothers and the Schur (inverse-viscosity pressure
+    /// mass) preconditioner keep the radial viscosity profile of the constructor, however strongly
+    /// the viscosity varies laterally.
+    void refresh_preconditioner_viscosity()
+    {
+        util::Timer timer( "preconditioner_viscosity_refresh" );
+        // 1. Coarse-level viscosity: full-weighting arithmetic mean over the 27 fine neighbours
+        //    (inside the subdomain), level by level.
+        for ( int level = num_levels_ - 2; level >= 0; level-- )
+        {
+            if ( domains_[level]->comm() == MPI_COMM_NULL )
+                continue;
+            auto fine   = eta_[level + 1].grid_data();
+            auto coarse = eta_[level].grid_data();
+            if ( fine.extent( 0 ) != coarse.extent( 0 ) || fine.extent( 1 ) != 2 * ( coarse.extent( 1 ) - 1 ) + 1 ||
+                 fine.extent( 2 ) != 2 * ( coarse.extent( 2 ) - 1 ) + 1 ||
+                 fine.extent( 3 ) != 2 * ( coarse.extent( 3 ) - 1 ) + 1 )
+            {
+                Kokkos::abort( "refresh_preconditioner_viscosity: levels are not nested per subdomain "
+                               "(not supported with MG agglomeration)." );
+            }
+            Kokkos::parallel_for(
+                "eta_coarsening",
+                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+                    { 0, 0, 0, 0 },
+                    { static_cast< long >( coarse.extent( 0 ) ),
+                      static_cast< long >( coarse.extent( 1 ) ),
+                      static_cast< long >( coarse.extent( 2 ) ),
+                      static_cast< long >( coarse.extent( 3 ) ) } ),
+                KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
+                    const long nx = fine.extent( 1 ), ny = fine.extent( 2 ), nr = fine.extent( 3 );
+                    double     sum = 0, wsum = 0;
+                    for ( long dx = -1; dx <= 1; dx++ )
+                        for ( long dy = -1; dy <= 1; dy++ )
+                            for ( long dr = -1; dr <= 1; dr++ )
+                            {
+                                const long fx = 2 * x + dx, fy = 2 * y + dy, fr = 2 * r + dr;
+                                if ( fx < 0 || fy < 0 || fr < 0 || fx >= nx || fy >= ny || fr >= nr )
+                                    continue;
+                                const double w =
+                                    ( dx == 0 ? 1.0 : 0.5 ) * ( dy == 0 ? 1.0 : 0.5 ) * ( dr == 0 ? 1.0 : 0.5 );
+                                sum += w * fine( s, fx, fy, fr );
+                                wsum += w;
+                            }
+                    coarse( s, x, y, r ) = sum / wsum;
+                } );
+        }
+        Kokkos::fence();
+        if ( prec_11_ )
+        {
+            // 2. Galerkin coarse operators, if used.
+            if ( prm_.stokes_solver_parameters.gca > 0 )
+            {
+                for ( int level = num_levels_ - 2; level >= 0; level-- )
+                {
+                    linalg::solvers::TwoGridGCA< ScalarType, Viscous >(
+                        ( level == num_levels_ - 2 ) ? K_neumann_->block_11() : A_c_[level + 1],
+                        A_c_[level],
+                        level,
+                        GCAElements_.grid_data() );
+                }
+            }
+            // 3. Jacobi diagonals of the smoothers (the smoothers share these views).
+            for ( int level = 0; level < num_levels_; level++ )
+            {
+                if ( domains_[level]->comm() == MPI_COMM_NULL )
+                    continue;
+                linalg::VectorW1Vec< ScalarType > tmp(
+                    "inverse_diagonal_tmp" + std::to_string( level ), *domains_[level], ownership_mask_[level] );
+                linalg::assign( tmp, ScalarType( 1 ) );
+                auto& A_lvl = ( level == num_levels_ - 1 ) ? K_->block_11() : A_c_[level];
+                A_lvl.set_diagonal( true );
+                linalg::apply( A_lvl, tmp, inverse_diagonals_[level] );
+                A_lvl.set_diagonal( false );
+                linalg::invert_entries( inverse_diagonals_[level] );
+            }
+            // 4. Chebyshev eigenvalue bounds are re-estimated in the next solve.
+            prec_11_->refresh_smoother_eigenvalue_estimates();
+        }
+        // 5. Schur preconditioner: lumped inverse-viscosity pressure mass (the DiagonalSolver
+        //    holds a reference to lumped_diagonal_pmass_ and expects its inverse there).
+        assign( k_pm_, eta_[pressure_level_] );
+        linalg::invert_entries( k_pm_ );
+        {
+            linalg::VectorW1Scalar< ScalarType > tmp(
+                "lumped_pmass_tmp", *domains_[pressure_level_], ownership_mask_[pressure_level_] );
+            linalg::assign( tmp, ScalarType( 1 ) );
+            linalg::apply( *pmass_, tmp, lumped_diagonal_pmass_ );
+            linalg::invert_entries( lumped_diagonal_pmass_ );
+        }
     }
 
     /// Solve  K · u = f(T_for_buoyancy, rho, alpha)  with the configured
