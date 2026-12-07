@@ -785,9 +785,8 @@ class StokesContext
     const grid::shell::BoundaryConditions& boundary_conditions() const { return bcs_; }
 
     /// Update the fine-level viscosity from the current temperature using the
-    /// configured viscosity law. No-op for ViscosityLaw::CONSTANT. With
-    /// --stokes-refresh-preconditioner-viscosity (default) the preconditioner is
-    /// brought in line with the new viscosity, see refresh_preconditioner_viscosity().
+    /// configured viscosity law and bring the preconditioner in line with it, see
+    /// refresh_preconditioner_viscosity(). No-op for ViscosityLaw::CONSTANT.
     void update_viscosity( const linalg::VectorW1Scalar< ScalarType >& T )
     {
         if ( prm_.physics_parameters.viscosity_parameters.law == ViscosityLaw::CONSTANT )
@@ -809,8 +808,7 @@ class StokesContext
                 prm_.physics_parameters.viscosity_parameters.min_viscosity,
                 prm_.physics_parameters.viscosity_parameters.max_viscosity } );
         Kokkos::fence();
-        if ( prm_.stokes_solver_parameters.refresh_preconditioner_viscosity )
-            refresh_preconditioner_viscosity();
+        refresh_preconditioner_viscosity();
     }
 
     /// Bring every viscosity-dependent part of the preconditioner in line with the current
