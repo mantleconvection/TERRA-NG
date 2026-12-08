@@ -27,8 +27,8 @@ endif ()
 # Make sure the serial backend is always build
 set(Kokkos_ENABLE_SERIAL ON CACHE BOOL "Always enable Serial backend" FORCE)
 
-# Find Kokkos
-# find_package(Kokkos REQUIRED)
+# Add install location when installing our shipped Kokkos
+set( KOKKOS_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/kokkos-install" CACHE PATH "Install prefix for Kokkos" )
 
 # Always make compiler output coloured by default
 set( TNG_COLOUR_COMPILER_OUTPUT ON CACHE BOOL "Make compiler messages use colour" )
