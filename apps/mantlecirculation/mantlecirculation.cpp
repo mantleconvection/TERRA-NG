@@ -165,7 +165,7 @@ Result<> run( const Parameters& prm )
 
     // Set up the prognostic W1 temperature.
     VectorW1Scalar< ScalarType > T( "T", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
-    VectorW1Scalar< ScalarType > Tdev( "Tdev", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
+    VectorW1Scalar< ScalarType > dT( "dT", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
 
     // True when compressibility is on and any PDA form is used.
     const bool pda_form =
@@ -280,8 +280,8 @@ Result<> run( const Parameters& prm )
             prm );
     }
 
-    // Update Tdev
-    subtract_radial_profile( Tdev, T, T_ref, *domains[velocity_level] );
+    // Update dT
+    subtract_radial_profile( dT, T, T_ref, *domains[velocity_level] );
 
     // Compute temperature-dependent viscosity
     if ( prm.physics_parameters.viscosity_parameters.law != ViscosityLaw::CONSTANT )
@@ -289,7 +289,7 @@ Result<> run( const Parameters& prm )
         logroot << "Computing initial temperature-dependent viscosity ..." << std::endl;
         if ( prm.physics_parameters.viscosity_parameters.law == ViscosityLaw::FK_TYPE3 )
         {
-            stokes.update_viscosity( Tdev );
+            stokes.update_viscosity( dT );
         }
         else
         {
@@ -341,7 +341,7 @@ Result<> run( const Parameters& prm )
         coords_scale_factor );
 
     xdmf_output->add( T.grid_data() );                 // Temperature
-    xdmf_output->add( Tdev.grid_data() );              // Temperature deviation
+    xdmf_output->add( dT.grid_data() );                // Temperature deviation
     xdmf_output->add( u.block_1().grid_data() );       // Velocity
     xdmf_output->add( stokes.eta_fine().grid_data() ); // Viscosity
     if ( pda_form )
@@ -368,7 +368,7 @@ Result<> run( const Parameters& prm )
 
         fields.scalar_fields = {
             { T.grid_data(), prm.boundary_parameters.delta_T_K, true },
-            { Tdev.grid_data(), prm.boundary_parameters.delta_T_K, false },
+            { dT.grid_data(), prm.boundary_parameters.delta_T_K, false },
             { stokes.eta_fine().grid_data(), prm.physics_parameters.viscosity_parameters.reference_viscosity, true },
         };
 
@@ -495,7 +495,7 @@ Result<> run( const Parameters& prm )
 
         else
             stokes.solve_tala_or_incompressible(
-                Tdev,
+                dT,
                 rho_profile,
                 alpha_profile,
                 plate_velocities,
@@ -527,9 +527,11 @@ Result<> run( const Parameters& prm )
     // shear_heating_r_off: Radius above which shear heating is set to 0.
     // shear_heating_r_on: Radius below which shear heating is unscaled.
     // Smoothstep transition between r_off and r_on.
-    const double shear_heating_r_off = prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth / 2.0;
-    const double shear_heating_r_on = prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth;
-    
+    const double shear_heating_r_off =
+        prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth / 2.0;
+    const double shear_heating_r_on =
+        prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth;
+
     std::unique_ptr< EnergySolver< ScalarType > > energy;
     switch ( prm.energy_solver_parameters.energy_solver )
     {
@@ -873,13 +875,13 @@ Result<> run( const Parameters& prm )
             // --- Energy solve (polymorphic dispatch) ---
             energy->step( dt, /*print_convergence=*/( picard == num_picard - 1 ) );
 
-            // Update Tdev
-            subtract_radial_profile( Tdev, T, T_ref, *domains[velocity_level] );
+            // Update dT
+            subtract_radial_profile( dT, T, T_ref, *domains[velocity_level] );
 
             // Update viscosity from the new temperature field.
             if ( prm.physics_parameters.viscosity_parameters.law == ViscosityLaw::FK_TYPE3 )
             {
-                stokes.update_viscosity( Tdev );
+                stokes.update_viscosity( dT );
             }
             else
             {
@@ -906,7 +908,7 @@ Result<> run( const Parameters& prm )
             else
             {
                 stokes.solve_tala_or_incompressible(
-                    Tdev,
+                    dT,
                     rho_profile,
                     alpha_profile,
                     plate_velocities,
