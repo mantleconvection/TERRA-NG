@@ -33,6 +33,9 @@ jobs:
       # Build your program with the given configuration
       run: cmake --build ${{github.workspace}}/build --target ci-subset
 
+    - name: Install-Kokkos
+      run: cmake --build ${{github.workspace}}/build --target install-kokkos
+
     # - name: Test
     #   working-directory: ${{github.workspace}}/build
     #   run: ctest -C ${{env.BUILD_TYPE}}
