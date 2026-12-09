@@ -130,6 +130,7 @@ struct BuoyancyForceAssemblyPDA
     Grid2DDataScalar< ScalarType > radii_;
     Grid4DDataVec< ScalarType, 3 > data_f_;
     Grid4DDataScalar< ScalarType > data_rho_;
+    Grid2DDataScalar< ScalarType > rho_ref_;
     ScalarType                     Ra_pda_over_Pe_;
 
     BuoyancyForceAssemblyPDA(
@@ -137,11 +138,13 @@ struct BuoyancyForceAssemblyPDA
         const Grid2DDataScalar< ScalarType >& radii,
         const Grid4DDataVec< ScalarType, 3 >& data_f,
         const Grid4DDataScalar< ScalarType >& data_rho,
+        const Grid2DDataScalar< ScalarType >& rho_ref,
         const ScalarType                      Ra_pda_over_Pe )
     : grid_( grid )
     , radii_( radii )
     , data_f_( data_f )
     , data_rho_( data_rho )
+    , rho_ref_( rho_ref )
     , Ra_pda_over_Pe_( Ra_pda_over_Pe )
     {}
 
@@ -153,7 +156,7 @@ struct BuoyancyForceAssemblyPDA
 
         for ( int d = 0; d < 3; d++ )
         {
-            data_f_( id, x, y, r, d ) = -Ra_pda_over_Pe_ * n( d ) * data_rho_( id, x, y, r );
+            data_f_( id, x, y, r, d ) = -Ra_pda_over_Pe_ * n( d ) * ( data_rho_( id, x, y, r ) - rho_ref_( id, r ) );
         }
     }
 };

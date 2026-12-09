@@ -490,6 +490,7 @@ Result<> run( const Parameters& prm )
             stokes.solve_pda(
                 pda->density(),
                 pda->drho_dt(), // No density history yet, this should be zeroes.
+                rho_profile,
                 plate_velocities,
                 /*log_convergence=*/true );
 
@@ -902,6 +903,7 @@ Result<> run( const Parameters& prm )
                 stokes.solve_pda(
                     pda->density(),
                     pda->drho_dt(),
+                    rho_profile,
                     plate_velocities,
                     /*log_convergence=*/( picard == num_picard - 1 ) );
             }
