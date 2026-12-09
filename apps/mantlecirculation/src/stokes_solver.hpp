@@ -255,13 +255,15 @@ class StokesContext
             logroot << "Using radially varying viscosity profile." << std::endl;
             for ( int level = 0; level < num_levels_; level++ )
             {
-                radial_viscosity_profile.push_back( shell::interpolate_radial_profile_into_subdomains_from_csv(
-                    prm_.physics_parameters.viscosity_parameters.viscosity_profile_csv_path,
-                    prm_.physics_parameters.radial_profiles_radii_key,
-                    prm_.physics_parameters.viscosity_parameters.viscosity_profile_value_key,
-                    coords_radii_[level],
-                    ScalarType( 1 ) / prm_.mesh_parameters.mantle_thickness_m,
-                    ScalarType( 1 ) / prm_.physics_parameters.viscosity_parameters.reference_viscosity ).unwrap() );
+                radial_viscosity_profile.push_back(
+                    shell::interpolate_radial_profile_into_subdomains_from_csv(
+                        prm_.physics_parameters.viscosity_parameters.viscosity_profile_csv_path,
+                        prm_.physics_parameters.radial_profiles_radii_key,
+                        prm_.physics_parameters.viscosity_parameters.viscosity_profile_value_key,
+                        coords_radii_[level],
+                        ScalarType( 1 ) / prm_.mesh_parameters.mantle_thickness_m,
+                        ScalarType( 1 ) / prm_.physics_parameters.viscosity_parameters.reference_viscosity )
+                        .unwrap() );
             }
         }
 
@@ -982,6 +984,7 @@ class StokesContext
     void solve_pda(
         const linalg::VectorW1Scalar< ScalarType >&                   rho,
         const linalg::VectorW1Scalar< ScalarType >&                   drho_dt,
+        const grid::Grid2DDataScalar< ScalarType >&                   rho_ref,
         const std::optional< linalg::VectorW1IsoW2W1< ScalarType > >& u_dirichlet,
         bool                                                          log_convergence )
     {
@@ -1001,6 +1004,7 @@ class StokesContext
                 coords_radii_[velocity_level_],
                 triangular_prec_tmp_.block_1().grid_data(),
                 rho.grid_data(),
+                rho_ref,
                 prm_.physics_parameters.pda_parameters.rayleigh_number_pda / prm_.physics_parameters.peclet_number ) );
 
         linalg::apply( *M_, triangular_prec_tmp_.block_1(), stok_vecs_["f"].block_1() );
