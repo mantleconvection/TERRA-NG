@@ -42,6 +42,7 @@
 #include "src/interpolators.hpp"
 #include "src/io.hpp"
 #include "src/parameters.hpp"
+#include "src/pda_utils.hpp"
 #include "src/plates.hpp"
 #include "src/stokes_solver.hpp"
 #include "src/temperature_init.hpp"
@@ -164,7 +165,7 @@ Result<> run( const Parameters& prm )
 
     // Set up the prognostic W1 temperature.
     VectorW1Scalar< ScalarType > T( "T", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
-    VectorW1Scalar< ScalarType > Tdev( "Tdev", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
+    VectorW1Scalar< ScalarType > dT( "dT", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
 
     // True when compressibility is on and any PDA form is used.
     const bool pda_form =
@@ -172,12 +173,12 @@ Result<> run( const Parameters& prm )
           ( prm.physics_parameters.compressible_form == CompressibleForm::PDA ||
             prm.physics_parameters.compressible_form == CompressibleForm::PDA_ENTROPY ) );
 
-    // Optional 3-D density field for PDA
-    // Density is needed in Stokes and energy -- so we set it up here
-    std::optional< VectorW1Scalar< ScalarType > > density;
+    // Optional PDA class constructor
+    std::optional< PDAManager< ScalarType > > pda;
+
     if ( pda_form )
     {
-        density.emplace( "density", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
+        pda.emplace( *domains[velocity_level], coords_radii[velocity_level], ownership_mask_data[velocity_level], prm );
     }
 
     // Radial parameter profiles
@@ -207,7 +208,10 @@ Result<> run( const Parameters& prm )
 
     // Logging nondimensional numbers
     logroot << "\n----------Simulation parameters-----------" << std::endl;
-    logroot << "Rayleigh number: " << prm.physics_parameters.rayleigh_number << std::endl;
+    if ( pda_form )
+        logroot << "Rayleigh number (PDA): " << prm.physics_parameters.pda_parameters.rayleigh_number_pda << std::endl;
+    else
+        logroot << "Rayleigh number: " << prm.physics_parameters.rayleigh_number << std::endl;
     logroot << "Peclet number: " << prm.physics_parameters.peclet_number << std::endl;
     logroot << "Reference viscosity: " << prm.physics_parameters.viscosity_parameters.reference_viscosity << std::endl;
     logroot << "Thermal diffusivity: " << prm.physics_parameters.thermal_diffusivity_dim << std::endl;
@@ -217,23 +221,12 @@ Result<> run( const Parameters& prm )
 
     // Fill radial profile arrays
     radial_profile_init(
-        rho_profile, alpha_profile, cp_profile, *domains[velocity_level], coords_radii[velocity_level], prm );
-
-    // Initialise density W1 field from radial profile -- before Stokes solver setup
-    if ( pda_form )
-    {
-        Kokkos::parallel_for(
-            "RadialProfileToW1",
-            grid::shell::local_domain_md_range_policy_nodes( *domains[velocity_level] ),
-            RadialProfileToW1{ density->grid_data(), rho_profile } );
-        Kokkos::fence();
-    }
+        T_ref, rho_profile, alpha_profile, cp_profile, *domains[velocity_level], coords_radii[velocity_level], prm );
 
     // Setting up Stokes velocity boundary conditions.
     //
     // We can choose either no-slip or free-slip.
     // Plates are also a Dirichlet BC.
-
     BoundaryConditions bcs = {
         { CMB, DIRICHLET },
         { SURFACE, DIRICHLET },
@@ -258,21 +251,64 @@ Result<> run( const Parameters& prm )
 
     auto& u = stokes.solution();
 
-    /////////////////////
-    /// ENERGY SOLVER ///
-    /////////////////////
+    // Loading checkpoint
+    int        timestep_from_checkpoint   = 0;
+    ScalarType model_time_from_checkpoint = 0;
+    if ( prm.io_parameters.load_checkpoint )
+    {
+        load_temperature_checkpoint(
+            u.block_1(),
+            T,
+            timestep_from_checkpoint,
+            model_time_from_checkpoint,
+            ( *domains[velocity_level] ),
+            coords_shell[velocity_level],
+            coords_radii[velocity_level],
+            prm );
+    }
 
-    logroot << "Setting up energy equation solver ..." << std::endl;
+    else // no checkpoint
+    {
+        initialize_temperature_fields(
+            T,
+            T_ref,
+            ( *domains[velocity_level] ),
+            coords_shell[velocity_level],
+            coords_radii[velocity_level],
+            ownership_mask_data[velocity_level],
+            boundary_mask_data[velocity_level],
+            prm );
+    }
 
-    initialize_temperature_fields(
-        T,
-        T_ref,
-        ( *domains[velocity_level] ),
-        coords_shell[velocity_level],
-        coords_radii[velocity_level],
-        ownership_mask_data[velocity_level],
-        boundary_mask_data[velocity_level],
-        prm );
+    // Update dT
+    subtract_radial_profile( dT, T, T_ref, *domains[velocity_level] );
+
+    // Compute temperature-dependent viscosity
+    if ( prm.physics_parameters.viscosity_parameters.law != ViscosityLaw::CONSTANT )
+    {
+        logroot << "Computing initial temperature-dependent viscosity ..." << std::endl;
+        if ( prm.physics_parameters.viscosity_parameters.law == ViscosityLaw::FK_TYPE3 )
+        {
+            stokes.update_viscosity( dT );
+        }
+        else
+        {
+            stokes.update_viscosity( T );
+        }
+    }
+
+    // Initialise density W1 field for PDA from initial temperature via lookup-table
+    if ( pda_form )
+    {
+        pda->update_density_from_table( T );
+        // Save density history for first timestep -> density will change after energy solve
+        pda->seed_history();
+    }
+
+    // Reference conductive temperature profile (also used for the Nusselt number).
+    VectorW1Scalar< ScalarType > T_cond( "T_cond", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
+    compute_reference_conductive_profile(
+        T_cond, ( *domains[velocity_level] ), coords_shell[velocity_level], coords_radii[velocity_level], prm );
 
     table->add_row( {
         { "tag", "setup" },
@@ -285,11 +321,6 @@ Result<> run( const Parameters& prm )
 
     table->print_pretty();
     table->clear();
-
-    // Reference conductive temperature profile (also used for the Nusselt number).
-    VectorW1Scalar< ScalarType > T_cond( "T_cond", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
-    compute_reference_conductive_profile(
-        T_cond, ( *domains[velocity_level] ), coords_shell[velocity_level], coords_radii[velocity_level], prm );
 
     // Setting up XDMF output (serves for both checkpointing and visualization).
 
@@ -310,12 +341,12 @@ Result<> run( const Parameters& prm )
         coords_scale_factor );
 
     xdmf_output->add( T.grid_data() );                 // Temperature
-    xdmf_output->add( Tdev.grid_data() );              // Temperature deviation
+    xdmf_output->add( dT.grid_data() );                // Temperature deviation
     xdmf_output->add( u.block_1().grid_data() );       // Velocity
     xdmf_output->add( stokes.eta_fine().grid_data() ); // Viscosity
     if ( pda_form )
     {
-        xdmf_output->add( density->grid_data() ); // Density
+        xdmf_output->add( pda->density().grid_data() ); // Density
     }
 
     if ( prm.io_parameters.output_pressure )
@@ -337,7 +368,7 @@ Result<> run( const Parameters& prm )
 
         fields.scalar_fields = {
             { T.grid_data(), prm.boundary_parameters.delta_T_K, true },
-            { Tdev.grid_data(), prm.boundary_parameters.delta_T_K, false },
+            { dT.grid_data(), prm.boundary_parameters.delta_T_K, false },
             { stokes.eta_fine().grid_data(), prm.physics_parameters.viscosity_parameters.reference_viscosity, true },
         };
 
@@ -346,67 +377,64 @@ Result<> run( const Parameters& prm )
         };
 
         if ( pda_form ) // Add density output
-            fields.scalar_fields.push_back( { density->grid_data(), prm.physics_parameters.reference_density, true } );
+        {
+            fields.scalar_fields.push_back(
+                { pda->density().grid_data(), prm.physics_parameters.reference_density, true } );
+        }
 
         if ( prm.io_parameters.output_pressure )
+        {
             fields.pressure_field.emplace(
                 u.block_2().grid_data(),
                 prm.physics_parameters.viscosity_parameters.reference_viscosity *
                     prm.physics_parameters.characteristic_velocity / prm.mesh_parameters.mantle_thickness_m,
                 true );
+        }
 
         return fields;
     };
 
-    // Loading checkpoint
-    if ( prm.io_parameters.load_checkpoint )
-    {
-        load_temperature_checkpoint(
-            u.block_1(),
-            T,
-            ( *domains[velocity_level] ),
-            coords_shell[velocity_level],
-            coords_radii[velocity_level],
-            prm );
-    }
-
-    // Update Tdev
-    subtract_radial_profile( Tdev, T, T_ref, *domains[velocity_level] );
-
-    // Compute temperature-dependent viscosity
-    if ( prm.physics_parameters.viscosity_parameters.law != ViscosityLaw::CONSTANT )
-    {
-        logroot << "Computing initial temperature-dependent viscosity ..." << std::endl;
-        if ( prm.physics_parameters.viscosity_parameters.law == ViscosityLaw::FK_TYPE3 )
-        {
-            stokes.update_viscosity( Tdev );
-        }
-        else
-        {
-            stokes.update_viscosity( T );
-        }
-    }
-
-    // Setting XDMF file padding width according to max_timesteps.
-    xdmf_output->set_pad_width(
-        std::to_string( prm.time_stepping_parameters.timestep_initial + prm.time_stepping_parameters.max_timesteps - 1 )
-            .size() );
+    // Store in xdmf output whether their content is dimensional or not.
     xdmf_output->set_is_dimensional( prm.devel_parameters.output_dimensional );
 
     if ( prm.io_parameters.output_pressure )
     {
-        xdmf_output_pressure->set_pad_width(
-            std::to_string(
-                prm.time_stepping_parameters.timestep_initial + prm.time_stepping_parameters.max_timesteps - 1 )
-                .size() );
         xdmf_output_pressure->set_is_dimensional( prm.devel_parameters.output_dimensional );
     }
 
-    // Initialise and update plates, if applicable
+    // Check whether we have a continued simulation from a checkpoint:
+    // -> timestep/time counters continue, new plate age is determined
+    // from checkpoint, etc. Otherwise, everything is reset.
+    const bool is_continue = prm.io_parameters.load_checkpoint && prm.io_parameters.continue_simulation;
 
-    // Model age for plate data; only dimensional needed
-    ScalarType plate_age_Ma = static_cast< ScalarType >( prm.boundary_parameters.plate_parameters.initial_plate_age );
-    int        last_plate_update_time = prm.boundary_parameters.plate_parameters.initial_plate_age;
+    // Initialise and set timestep and time counters.
+    // Internally, the nondimensional simulation_time always runs forward in
+    // time, but for a simulation with plate velocities, we log as model age,
+    // i.e. initial_plate_age - simulation_time.
+    int    timestep_initial = 0;
+    double simulation_time  = 0; // double, since it accumulates
+
+    int output_time = 0;
+
+    // Time/step counters continues if is_continue, reset to 0 otherwise.
+    if ( is_continue )
+    {
+        timestep_initial = timestep_from_checkpoint;
+        simulation_time  = model_time_from_checkpoint / prm.physics_parameters.calc_time_Ma;
+
+        // Output time markers are needed dimensional
+        if ( prm.io_parameters.output_per_Ma )
+        {
+            output_time = static_cast< int >( std::floor( model_time_from_checkpoint + 1e-6 ) );
+        }
+    }
+
+    // Initialise and update plates, if applicable
+    const bool plates = prm.boundary_parameters.plate_parameters.apply_plate_velocities;
+
+    const int initial_plate_age          = prm.boundary_parameters.plate_parameters.initial_plate_age;
+    const int final_plate_age            = prm.boundary_parameters.plate_parameters.final_plate_age;
+    int       discrete_plate_update_time = initial_plate_age; // Needed for discrete plate update intervals
 
     const ScalarType plate_velocity_nondim_scale =
         ScalarType( 1 ) / ( prm.physics_parameters.characteristic_velocity *
@@ -415,8 +443,14 @@ Result<> run( const Parameters& prm )
     std::shared_ptr< plates::PlateVelocityProvider > oracle;
     std::optional< VectorW1IsoW2W1< ScalarType > >   plate_velocities;
 
-    if ( prm.boundary_parameters.plate_parameters.apply_plate_velocities )
+    if ( plates )
     {
+        if ( is_continue )
+        {
+            discrete_plate_update_time =
+                static_cast< int >( std::ceil( initial_plate_age - model_time_from_checkpoint - 1e-6 ) );
+        }
+
         // Initialise plate velocity grid
         plate_velocities.emplace(
             "plate_velocities",
@@ -429,9 +463,11 @@ Result<> run( const Parameters& prm )
             prm.boundary_parameters.plate_parameters.plates_topologies_path,
             prm.boundary_parameters.plate_parameters.plates_reconstructions_path );
 
-        // Extract plate velocities at initial_plate_age and pass to stokes solve for dirichlet boundary enforcement.
+        // Extract plate velocities at (new) initial_plate_age and pass to stokes solve for dirichlet boundary enforcement.
         extract_plate_velocities(
-            plate_age_Ma,
+            prm.boundary_parameters.plate_parameters.interpolate_plates_in_time ?
+                initial_plate_age - simulation_time * prm.physics_parameters.calc_time_Ma :
+                discrete_plate_update_time,
             plate_velocities->block_1().grid_data(),
             *oracle,
             coords_shell[velocity_level],
@@ -441,36 +477,35 @@ Result<> run( const Parameters& prm )
             *domains[velocity_level] );
     }
 
-    // ----- Initial Stokes solve -----
-    logroot << "\n--------- Initial Stokes solve -----------------\n" << std::endl;
+    // If we start from a checkpoint but it is not supposed to be a continuation of the simulation
+    // (continue_simulation == false), determine initial velocities through stokes solve.
+    // Else, use the velocities read from checkpoint and skip stokes solve.
+    if ( !is_continue )
+    {
+        // ----- Initial Stokes solve -----
+        logroot << "\n--------- Initial Stokes solve -----------------\n" << std::endl;
 
-    // Pass full 3-D density to Stokes for PDA, else radial density profile.
-    // Contrary to Tdev, 3-D density is passed already unwrapped, to accomodate
-    // the data structure differences: VectorW1Scalar class (3-D rho)
-    // serves as a wrapper around the raw Kokkos::View Grid4DDataScalar,
-    // whereas rho_profile (Grid2DDataScalar) is already a plain Kokkos::View.
-    if ( pda_form )
-        stokes.solve(
-            Tdev,
-            plate_velocities,
-            density->grid_data(),
-            alpha_profile,
-            prm.physics_parameters.compressible,
-            /*log_convergence=*/true );
-    else
-        stokes.solve(
-            Tdev,
-            plate_velocities,
-            rho_profile,
-            alpha_profile,
-            prm.physics_parameters.compressible,
-            /*log_convergence=*/true );
+        // Pass full 3-D density to Stokes for PDA, else radial density profile.
+        if ( pda_form )
+            stokes.solve_pda(
+                pda->density(),
+                pda->drho_dt(), // No density history yet, this should be zeroes.
+                rho_profile,
+                plate_velocities,
+                /*log_convergence=*/true );
 
-    if ( prm.devel_parameters.extended_diagnostics )
-        log_hbm( "after first Stokes solve (peak)" );
+        else
+            stokes.solve_tala_or_incompressible(
+                dT,
+                rho_profile,
+                alpha_profile,
+                plate_velocities,
+                prm.physics_parameters.compressible,
+                /*log_convergence=*/true );
 
-    ScalarType simulated_time    = ScalarType( 0 );
-    ScalarType simulated_time_Ma = ScalarType( 0 );
+        if ( prm.devel_parameters.extended_diagnostics )
+            log_hbm( "after first Stokes solve (peak)" );
+    }
 
     // Most negative temperature seen so far; only a new record is logged (see the guard below).
     ScalarType T_min_record = ScalarType( 0 );
@@ -479,9 +514,24 @@ Result<> run( const Parameters& prm )
     // radial direction.
     const auto h = grid::shell::min_radial_h( domains[velocity_level]->domain_info().radii() );
 
+    /////////////////////
+    /// ENERGY SOLVER ///
+    /////////////////////
+
+    logroot << "Setting up energy equation solver ..." << std::endl;
+
     // --- Energy solver (polymorphic dispatch via EnergySolver) ---
     // Construct before the initial XDMF write so that EV's optional
     // nu_h_nodal_view() can be registered with the XDMF output.
+
+    // Threshold radii for shear heating modifier.
+    // shear_heating_r_off: Radius above which shear heating is set to 0.
+    // shear_heating_r_on: Radius below which shear heating is unscaled.
+    // Smoothstep transition between r_off and r_on.
+    const double shear_heating_r_off =
+        prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth / 2.0;
+    const double shear_heating_r_on =
+        prm.mesh_parameters.radius_max - prm.physics_parameters.shear_heating_limiter_depth;
 
     std::unique_ptr< EnergySolver< ScalarType > > energy;
     switch ( prm.energy_solver_parameters.energy_solver )
@@ -529,7 +579,9 @@ Result<> run( const Parameters& prm )
             prm.physics_parameters.rayleigh_number,
             rho_profile,
             cp_profile,
-            coords_radii[velocity_level] );
+            coords_radii[velocity_level],
+            shear_heating_r_on,
+            shear_heating_r_off );
 
         energy = std::make_unique< EVSolver< ScalarType, EnergyEqnCoeffT > >(
             domains[velocity_level],
@@ -580,7 +632,9 @@ Result<> run( const Parameters& prm )
             prm.physics_parameters.rayleigh_number,
             rho_profile,
             cp_profile,
-            coords_radii[velocity_level] );
+            coords_radii[velocity_level],
+            shear_heating_r_on,
+            shear_heating_r_off );
 
         energy = std::make_unique< MMOCSolver< ScalarType, EnergyEqnCoeffT > >(
             domains[velocity_level],
@@ -610,7 +664,21 @@ Result<> run( const Parameters& prm )
         xdmf_output->add( nu_h_view->grid_data() );
     }
 
-    if ( !prm.io_parameters.no_xdmf )
+    // Do not write initial XDMF in case continue_simulation and outdir and
+    // checkpoint_dir are the same, we do not want to overwrite the checkpoint
+    // that is read in.
+    const bool same_dir = std::filesystem::weakly_canonical( prm.io_parameters.checkpoint_dir ) ==
+                          std::filesystem::weakly_canonical( prm.io_parameters.outdir );
+
+    // Filename tags for xdmf and radial profile output.
+    // Can be either timestep or physical time in Ma.
+    // With plates, time is plate age (counting backwards); without plates,
+    // time is internal model time.
+    const bool tag_with_time = ( prm.io_parameters.output_per_Ma && prm.devel_parameters.output_dimensional );
+    int        age_tag       = plates ? initial_plate_age - output_time : output_time;
+    int        out_tag       = tag_with_time ? age_tag : timestep_initial;
+
+    if ( !prm.io_parameters.no_xdmf && !( is_continue && same_dir ) )
     {
         logroot << "Writing initial XDMF ..." << std::endl;
 
@@ -619,7 +687,9 @@ Result<> run( const Parameters& prm )
         write_xdmf(
             xdmf_output,
             xdmf_output_pressure,
-            prm.time_stepping_parameters.timestep_initial,
+            timestep_initial,
+            simulation_time * prm.physics_parameters.calc_time_Ma,
+            out_tag,
             prm.devel_parameters.output_dimensional,
             fields.scalar_fields,
             fields.vector_fields,
@@ -650,25 +720,13 @@ Result<> run( const Parameters& prm )
         radial_label = "depth";
     }
 
-    if ( !prm.io_parameters.no_radial_profiles )
+    // Same logic as initial xdmf write-out.
+    if ( !prm.io_parameters.no_radial_profiles && !( is_continue && same_dir ) )
     {
         logroot << "Writing initial radial profiles ..." << std::endl;
+        compute_and_write_radial_profiles( T, subdomain_shell_idx, radial_coords, prm, out_tag, T_scale, radial_label );
         compute_and_write_radial_profiles(
-            T,
-            subdomain_shell_idx,
-            radial_coords,
-            prm,
-            prm.time_stepping_parameters.timestep_initial,
-            T_scale,
-            radial_label );
-        compute_and_write_radial_profiles(
-            stokes.eta_fine(),
-            subdomain_shell_idx,
-            radial_coords,
-            prm,
-            prm.time_stepping_parameters.timestep_initial,
-            eta_scale,
-            radial_label );
+            stokes.eta_fine(), subdomain_shell_idx, radial_coords, prm, out_tag, eta_scale, radial_label );
         compute_and_write_velocity_radial_profiles(
             u.block_1(),
             coords_shell[velocity_level],
@@ -677,7 +735,7 @@ Result<> run( const Parameters& prm )
             radial_coords,
             ownership_mask_data[velocity_level],
             prm,
-            prm.time_stepping_parameters.timestep_initial,
+            out_tag,
             u_scale,
             radial_label );
 
@@ -687,11 +745,7 @@ Result<> run( const Parameters& prm )
         if ( auto* hw_view = energy->h_w_diag_view() )
         {
             compute_and_write_radial_profiles(
-                *hw_view,
-                subdomain_shell_idx,
-                domains[velocity_level]->domain_info().radii(),
-                prm,
-                prm.time_stepping_parameters.timestep_initial );
+                *hw_view, subdomain_shell_idx, domains[velocity_level]->domain_info().radii(), prm, out_tag );
         }
     }
 
@@ -734,9 +788,9 @@ Result<> run( const Parameters& prm )
 
     logroot << "Starting time stepping!" << std::endl;
 
-    for ( int timestep = prm.time_stepping_parameters.timestep_initial + 1;
-          timestep < prm.time_stepping_parameters.max_timesteps;
-          timestep++ )
+    ScalarType dt_prev = 0; // needed for pda
+
+    for ( int timestep = timestep_initial + 1; timestep <= prm.time_stepping_parameters.max_timesteps; timestep++ )
     {
         logroot << "\n### Timestep " << timestep << " ###" << std::endl;
         util::Timer timer_timestep( "timestep" );
@@ -752,48 +806,51 @@ Result<> run( const Parameters& prm )
         ScalarType dt = energy->compute_dt( timestep );
 
         // Plate data extraction before picard loop, will then be written to velocity field every picard iteration.
-        // Update plate_age here already for plate update
         bool end_simulation_after_solve = false;
-        if ( prm.boundary_parameters.plate_parameters.apply_plate_velocities )
+        if ( plates )
         {
+            const int energy_steps = prm.energy_solver_parameters.energy_substeps;
+
             // plate_age should never go beyond the specified final_plate_age
             const ScalarType dt_to_final_age =
-                ( plate_age_Ma - prm.boundary_parameters.plate_parameters.final_plate_age ) /
-                prm.physics_parameters.calc_time_Ma;
+                ( initial_plate_age - final_plate_age ) / prm.physics_parameters.calc_time_Ma - simulation_time;
 
+            // Total advance of the timestep is energy_substeps * dt.
             // Explicit last step to deal with floating-point rounding errors around zero
-            if ( dt >= dt_to_final_age )
+            if ( dt * energy_steps >= dt_to_final_age )
             {
-                dt           = dt_to_final_age;
-                plate_age_Ma = prm.boundary_parameters.plate_parameters.final_plate_age;
+                dt = dt_to_final_age / energy_steps;
 
-                logroot << "Last timestep changed to " << dt * prm.physics_parameters.calc_time_Ma
-                        << " Ma to hit final plate age." << std::endl;
+                logroot << "Last timestep changed to " << dt * energy_steps * prm.physics_parameters.calc_time_Ma
+                        << " Ma (" << energy_steps << " substeps of " << dt * prm.physics_parameters.calc_time_Ma
+                        << " Ma) to hit final plate age." << std::endl;
 
                 end_simulation_after_solve = true;
             }
-            else
-            {
-                plate_age_Ma -= dt * prm.physics_parameters.calc_time_Ma;
-            }
+
+            // Clamp so rounding can never push the age below final_plate_age
+            ScalarType new_plate_age = std::max< ScalarType >(
+                final_plate_age,
+                initial_plate_age - ( simulation_time + prm.energy_solver_parameters.energy_substeps * dt ) *
+                                        prm.physics_parameters.calc_time_Ma );
 
             // Update plates every timestep if interpolate_plates_in_time, else update every 1 Ma.
             bool plate_update = true;
             if ( !prm.boundary_parameters.plate_parameters.interpolate_plates_in_time )
             {
                 // Don't update if we have not passed at least 1 Ma since last update.
-                if ( std::ceil( plate_age_Ma ) < last_plate_update_time )
+                new_plate_age = std::ceil( new_plate_age - 1e-6 ); // discrete: integer Ma
+                plate_update  = new_plate_age < discrete_plate_update_time;
+                if ( plate_update )
                 {
-                    plate_update           = true;
-                    last_plate_update_time = static_cast< int >( std::ceil( plate_age_Ma ) );
+                    discrete_plate_update_time = static_cast< int >( new_plate_age );
                 }
-                else
-                    plate_update = false;
             }
+
             if ( plate_update )
             {
                 extract_plate_velocities(
-                    plate_age_Ma,
+                    new_plate_age,
                     plate_velocities->block_1().grid_data(),
                     *oracle,
                     coords_shell[velocity_level],
@@ -819,13 +876,13 @@ Result<> run( const Parameters& prm )
             // --- Energy solve (polymorphic dispatch) ---
             energy->step( dt, /*print_convergence=*/( picard == num_picard - 1 ) );
 
-            // Update Tdev
-            subtract_radial_profile( Tdev, T, T_ref, *domains[velocity_level] );
+            // Update dT
+            subtract_radial_profile( dT, T, T_ref, *domains[velocity_level] );
 
             // Update viscosity from the new temperature field.
             if ( prm.physics_parameters.viscosity_parameters.law == ViscosityLaw::FK_TYPE3 )
             {
-                stokes.update_viscosity( Tdev );
+                stokes.update_viscosity( dT );
             }
             else
             {
@@ -833,86 +890,130 @@ Result<> run( const Parameters& prm )
             }
 
             // --- Stokes solve ---
-            // Using full density for PDA, radial density profile else.
-            // 3-D density for pda_form is passed unwrapped, see comment at
-            // initial stokes solve.
+            // Pass 3-D density and its precomputed time-derivative for PDA, radial density profile else.
             if ( pda_form )
-                stokes.solve(
-                    Tdev,
+            {
+                const int energy_steps = prm.energy_solver_parameters.energy_substeps;
+
+                // Update density from tables (pda) -- and compute time-derivative
+                pda->update_density_from_table( T );
+                pda->compute_density_time_derivative(
+                    timestep - timestep_initial, dt * energy_steps, dt_prev * energy_steps );
+
+                stokes.solve_pda(
+                    pda->density(),
+                    pda->drho_dt(),
+                    rho_profile,
                     plate_velocities,
-                    density->grid_data(),
-                    alpha_profile,
-                    prm.physics_parameters.compressible,
                     /*log_convergence=*/( picard == num_picard - 1 ) );
+            }
             else
-                stokes.solve(
-                    Tdev,
-                    plate_velocities,
+            {
+                stokes.solve_tala_or_incompressible(
+                    dT,
                     rho_profile,
                     alpha_profile,
+                    plate_velocities,
                     prm.physics_parameters.compressible,
                     /*log_convergence=*/( picard == num_picard - 1 ) );
+            }
 
         } // end Picard loop
+
+        // Progress time variables
+        simulation_time += prm.energy_solver_parameters.energy_substeps * dt;
+        const double simulation_time_Ma = simulation_time * prm.physics_parameters.calc_time_Ma;
+
+        // Update density history and store previous timestep length for pda
+        dt_prev = dt;
+        if ( pda_form )
+        {
+            pda->shift_history();
+        }
 
         // Output stuff, logging etc.
 
         table->add_row( {} );
 
-        const bool write_output = ( timestep % prm.io_parameters.output_frequency == 0 );
+        const bool last_step =
+            plates ? end_simulation_after_solve : simulation_time >= prm.time_stepping_parameters.t_end;
 
-        if ( write_output && !prm.io_parameters.no_xdmf )
+        // Add a small tolerance to simulation_time_Ma so std::floor does not
+        // erroneously round to the wrong number with floating-point errors.
+        const int rounded_time_Ma = static_cast< int >( std::floor( simulation_time_Ma + 1e-6 ) );
+
+        bool write_output = last_step;
+        if ( prm.io_parameters.output_per_Ma )
         {
-            // Write to xdmf
-            auto fields = collect_xdmf_fields();
-
-            write_xdmf(
-                xdmf_output,
-                xdmf_output_pressure,
-                timestep,
-                prm.devel_parameters.output_dimensional,
-                fields.scalar_fields,
-                fields.vector_fields,
-                fields.pressure_field );
+            // Write output if at least output_frequency Ma has passed since
+            // last write.
+            write_output |= ( rounded_time_Ma - output_time >= prm.io_parameters.output_frequency );
+        }
+        else
+        {
+            // Write output if output_frequency timesteps have passed since
+            // last write.
+            write_output |= ( ( timestep - timestep_initial ) % prm.io_parameters.output_frequency == 0 );
         }
 
-        // Energy-solver-specific diagnostics dump first — refreshes EV
-        // diagnostic views (lap_diag_) so the radial-profile pass below sees
-        // up-to-date data.
         if ( write_output )
         {
-            energy->dump_diagnostics( timestep, prm.io_parameters.outdir );
-        }
+            output_time = rounded_time_Ma;
+            age_tag     = plates ? initial_plate_age - output_time : output_time;
+            out_tag     = tag_with_time ? age_tag : timestep;
 
-        if ( write_output && !prm.io_parameters.no_radial_profiles )
-        {
-            logroot << "Writing radial profiles ..." << std::endl;
-            compute_and_write_radial_profiles(
-                T, subdomain_shell_idx, radial_coords, prm, timestep, T_scale, radial_label );
-            compute_and_write_radial_profiles(
-                stokes.eta_fine(), subdomain_shell_idx, radial_coords, prm, timestep, eta_scale, radial_label );
-            compute_and_write_velocity_radial_profiles(
-                u.block_1(),
-                coords_shell[velocity_level],
-                subdomain_shell_idx,
-                ( *domains[velocity_level] ),
-                radial_coords,
-                ownership_mask_data[velocity_level],
-                prm,
-                timestep,
-                u_scale,
-                radial_label );
-
-            // EV-specific diagnostic profiles (refreshed by dump_diagnostics).
-            if ( auto* lap_view = energy->lap_diag_view() )
+            if ( !prm.io_parameters.no_xdmf )
             {
-                compute_and_write_radial_profiles(
-                    *lap_view, subdomain_shell_idx, domains[velocity_level]->domain_info().radii(), prm, timestep );
+                // Write to xdmf
+                auto fields = collect_xdmf_fields();
+
+                write_xdmf(
+                    xdmf_output,
+                    xdmf_output_pressure,
+                    timestep,
+                    simulation_time_Ma,
+                    out_tag,
+                    prm.devel_parameters.output_dimensional,
+                    fields.scalar_fields,
+                    fields.vector_fields,
+                    fields.pressure_field );
             }
-            if ( auto* hw_view = energy->h_w_diag_view() )
+
+            // Energy-solver-specific diagnostics dump first — refreshes EV
+            // diagnostic views (lap_diag_) so the radial-profile pass below sees
+            // up-to-date data.
+            energy->dump_diagnostics( out_tag, prm.io_parameters.outdir );
+
+            if ( !prm.io_parameters.no_radial_profiles )
             {
+                logroot << "Writing radial profiles ..." << std::endl;
                 compute_and_write_radial_profiles(
-                    *hw_view, subdomain_shell_idx, domains[velocity_level]->domain_info().radii(), prm, timestep );
+                    T, subdomain_shell_idx, radial_coords, prm, out_tag, T_scale, radial_label );
+                compute_and_write_radial_profiles(
+                    stokes.eta_fine(), subdomain_shell_idx, radial_coords, prm, out_tag, eta_scale, radial_label );
+                compute_and_write_velocity_radial_profiles(
+                    u.block_1(),
+                    coords_shell[velocity_level],
+                    subdomain_shell_idx,
+                    ( *domains[velocity_level] ),
+                    radial_coords,
+                    ownership_mask_data[velocity_level],
+                    prm,
+                    out_tag,
+                    u_scale,
+                    radial_label );
+
+                // EV-specific diagnostic profiles (refreshed by dump_diagnostics).
+                if ( auto* lap_view = energy->lap_diag_view() )
+                {
+                    compute_and_write_radial_profiles(
+                        *lap_view, subdomain_shell_idx, domains[velocity_level]->domain_info().radii(), prm, out_tag );
+                }
+                if ( auto* hw_view = energy->h_w_diag_view() )
+                {
+                    compute_and_write_radial_profiles(
+                        *hw_view, subdomain_shell_idx, domains[velocity_level]->domain_info().radii(), prm, out_tag );
+                }
             }
         }
 
@@ -953,41 +1054,31 @@ Result<> run( const Parameters& prm )
                 {
                     out << "timestep,sim_time,Nu_top_W1,V_rms\n";
                 }
-                const double t_end_of_step = simulated_time + prm.energy_solver_parameters.energy_substeps * dt;
-                out << timestep << "," << t_end_of_step << "," << Nu_top << ","
-                    << "," << V_rms << "\n";
+                out << timestep << "," << simulation_time << "," << Nu_top << "," << V_rms << "\n";
             }
         }
 
-        simulated_time += prm.energy_solver_parameters.energy_substeps * dt;
-        simulated_time_Ma = simulated_time * prm.physics_parameters.calc_time_Ma;
-
         // Log time progress
-        if ( prm.boundary_parameters.plate_parameters.apply_plate_velocities )
+        if ( plates )
         {
-            logroot << "Model plate age: " << plate_age_Ma << " Ma" << std::endl;
-            logroot << " Stopping at " << prm.boundary_parameters.plate_parameters.final_plate_age << " Ma, "
-                    << std::round(
-                           ( prm.boundary_parameters.plate_parameters.initial_plate_age - plate_age_Ma ) /
-                           ( prm.boundary_parameters.plate_parameters.initial_plate_age -
-                             prm.boundary_parameters.plate_parameters.final_plate_age ) *
-                           1000.0 ) /
-                           10.0
+            logroot << "Model age: " << initial_plate_age - simulation_time_Ma << " Ma" << std::endl;
+            logroot << " Stopping at " << final_plate_age << " Ma, "
+                    << std::round( ( simulation_time_Ma ) / ( initial_plate_age - final_plate_age ) * 1000.0 ) / 10.0
                     << "% done." << std::endl;
         }
         else
         {
             if ( prm.devel_parameters.output_dimensional )
             {
-                logroot << "Simulated time: " << simulated_time_Ma << " Ma" << std::endl;
+                logroot << "Simulated time: " << simulation_time_Ma << " Ma" << std::endl;
                 logroot << "  Stopping at " << prm.time_stepping_parameters.t_end_Ma << " Ma, ";
             }
             else
             {
-                logroot << "Simulated time: " << simulated_time << std::endl;
+                logroot << "Simulated time: " << simulation_time << std::endl;
                 logroot << "Stopping at nondimensional time " << prm.time_stepping_parameters.t_end << ", ";
             }
-            logroot << std::round( simulated_time / prm.time_stepping_parameters.t_end * 1000.0 ) / 10.0 << "% done."
+            logroot << std::round( simulation_time / prm.time_stepping_parameters.t_end * 1000.0 ) / 10.0 << "% done."
                     << std::endl;
         }
 
@@ -1000,22 +1091,19 @@ Result<> run( const Parameters& prm )
 
         if ( write_output )
         {
-            write_timer_tree( prm.io_parameters, timestep );
+            write_timer_tree( prm.io_parameters, out_tag );
         }
 
-        if ( prm.boundary_parameters.plate_parameters.apply_plate_velocities )
+        if ( last_step )
         {
-            if ( end_simulation_after_solve )
+            if ( plates )
             {
                 logroot << "Final plate age " << prm.boundary_parameters.plate_parameters.final_plate_age
                         << " Ma reached. Exiting simulation." << std::endl;
-                logroot << "###################################################" << std::endl;
-
-                break;
             }
-        }
-        else if ( simulated_time >= prm.time_stepping_parameters.t_end )
-        {
+
+            logroot << "###################################################" << std::endl;
+
             break;
         }
 
