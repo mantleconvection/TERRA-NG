@@ -8,6 +8,7 @@
 
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
+#include "grid_hierarchy.hpp"
 #include "interpolators.hpp"
 #include "io.hpp"
 #include "linalg/vector_w1.hpp"
@@ -100,14 +101,10 @@ grid::Grid3DDataScalar< ScalarType > random_sph_superposition(
 ///   * FROM_FILE: Reading custom temperature profile from csv file.
 template < typename ScalarType >
 void initialize_temperature_fields(
-    linalg::VectorW1Scalar< ScalarType >&                           T,
-    grid::Grid2DDataScalar< ScalarType >&                           T_ref,
-    const grid::shell::DistributedDomain&                           domain,
-    const grid::Grid3DDataVec< ScalarType, 3 >&                     coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >&                     coords_radii,
-    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        ownership_mask,
-    const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
-    const Parameters&                                               prm )
+    linalg::VectorW1Scalar< ScalarType >& T,
+    grid::Grid2DDataScalar< ScalarType >& T_ref,
+    const GridLevel< ScalarType >&        grid_level,
+    const Parameters&                     prm )
 {
     using util::logroot;
     const auto& init_temp = prm.physics_parameters.initial_temperature;
@@ -121,7 +118,7 @@ void initialize_temperature_fields(
                     init_temp.Tref_profile_csv_path,
                     prm.physics_parameters.radial_profiles_radii_key,
                     init_temp.Tref_profile_value_key,
-                    coords_radii,
+                    grid_level.coords_radii,
                     ScalarType( 1 ) / prm.mesh_parameters.mantle_thickness_m,
                     ScalarType( 1 ) / prm.boundary_parameters.delta_T_K )
                     .unwrap();
@@ -133,12 +130,12 @@ void initialize_temperature_fields(
 
         Kokkos::parallel_for(
             "ComputeConductiveProfile",
-            grid::shell::local_domain_md_range_policy_radial( domain ),
+            grid::shell::local_domain_md_range_policy_radial( grid_level.get_domain() ),
             ComputeConductiveProfile{
                 prm.mesh_parameters.radius_min,
                 prm.mesh_parameters.radius_max,
                 prm.boundary_parameters.temperature_min,
-                coords_radii,
+                grid_level.coords_radii,
                 T_ref } );
     }
 
@@ -148,20 +145,20 @@ void initialize_temperature_fields(
 
         Kokkos::parallel_for(
             "ComputePowerLawProfile",
-            grid::shell::local_domain_md_range_policy_radial( domain ),
+            grid::shell::local_domain_md_range_policy_radial( grid_level.get_domain() ),
             ComputePowerLawProfile{
                 prm.mesh_parameters.radius_min,
                 prm.mesh_parameters.radius_max,
                 prm.boundary_parameters.temperature_min,
                 prm.boundary_parameters.temperature_max,
-                coords_radii,
+                grid_level.coords_radii,
                 T_ref } );
     }
 
     // Broadcast reference profile to W1 nodes
     Kokkos::parallel_for(
         "RadialProfileToW1",
-        grid::shell::local_domain_md_range_policy_nodes( domain ),
+        grid::shell::local_domain_md_range_policy_nodes( grid_level.get_domain() ),
         RadialProfileToW1{ T.grid_data(), T_ref } );
     Kokkos::fence();
 
@@ -173,7 +170,7 @@ void initialize_temperature_fields(
         // Add noise
         Kokkos::parallel_for(
             "noise to W1 temperature",
-            grid::shell::local_domain_md_range_policy_nodes( domain ),
+            grid::shell::local_domain_md_range_policy_nodes( grid_level.get_domain() ),
             NoiseAdder{
                 init_temp.perturbation_amplitude,
                 prm.boundary_parameters.temperature_min,
@@ -181,14 +178,15 @@ void initialize_temperature_fields(
                 prm.mesh_parameters.radius_min,
                 prm.mesh_parameters.radius_max,
                 true, /* taper_near_boundaries */
-                coords_shell,
-                coords_radii,
+                grid_level.coords_shell,
+                grid_level.coords_radii,
                 T.grid_data(),
-                ownership_mask } );
+                grid_level.ownership_mask } );
         Kokkos::fence();
 
         // Communicate to ghost nodes
-        communication::shell::send_recv( domain, T.grid_data(), communication::CommunicationReduction::MAX );
+        communication::shell::send_recv(
+            grid_level.get_domain(), T.grid_data(), communication::CommunicationReduction::MAX );
     }
 
     else if (
@@ -207,16 +205,17 @@ void initialize_temperature_fields(
                           << std::endl;
 
             grid::Grid3DDataScalar< ScalarType > sph_coeffs =
-                superpose ? random_sph_superposition( init_temp.sph_degree_l, init_temp.sph_order_m, coords_shell ) :
-                            shell::spherical_harmonics_coefficients_grid< ScalarType, ScalarType >(
-                                init_temp.sph_degree_l, init_temp.sph_order_m, coords_shell );
+                superpose ?
+                    random_sph_superposition( init_temp.sph_degree_l, init_temp.sph_order_m, grid_level.coords_shell ) :
+                    shell::spherical_harmonics_coefficients_grid< ScalarType, ScalarType >(
+                        init_temp.sph_degree_l, init_temp.sph_order_m, grid_level.coords_shell );
 
             if ( sph_2 )
             {
                 grid::Grid3DDataScalar< ScalarType > sph_coeffs_2;
 
                 sph_coeffs_2 = shell::spherical_harmonics_coefficients_grid< ScalarType, ScalarType >(
-                    init_temp.sph_degree_l_2, init_temp.sph_order_m_2, coords_shell );
+                    init_temp.sph_degree_l_2, init_temp.sph_order_m_2, grid_level.coords_shell );
                 const ScalarType factor_2 = static_cast< ScalarType >( init_temp.sph_factor_2 );
 
                 // Combine spherical harmonics
@@ -259,7 +258,7 @@ void initialize_temperature_fields(
             // Add spherical harmonic perturbation
             Kokkos::parallel_for(
                 "SphericalHarmonicPerturbationAdder",
-                grid::shell::local_domain_md_range_policy_nodes( domain ),
+                grid::shell::local_domain_md_range_policy_nodes( grid_level.get_domain() ),
                 SphericalHarmonicPerturbationAdder{
                     init_temp.perturbation_amplitude,
                     prm.boundary_parameters.temperature_min,
@@ -267,14 +266,15 @@ void initialize_temperature_fields(
                     prm.mesh_parameters.radius_min,
                     prm.mesh_parameters.radius_max,
                     true, /*taper_near_boundaries*/
-                    coords_radii,
+                    grid_level.coords_radii,
                     sph_coeffs,
                     T.grid_data(),
-                    ownership_mask } );
+                    grid_level.ownership_mask } );
             Kokkos::fence();
 
             // Communicate to ghost nodes
-            communication::shell::send_recv( domain, T.grid_data(), communication::CommunicationReduction::MAX );
+            communication::shell::send_recv(
+                grid_level.get_domain(), T.grid_data(), communication::CommunicationReduction::MAX );
         }
     }
 }
@@ -283,14 +283,16 @@ void initialize_temperature_fields(
 // Fill radially constant otherwise.
 template < typename ScalarType >
 void radial_profile_init(
-    grid::Grid2DDataScalar< ScalarType >&       rho_profile,
-    grid::Grid2DDataScalar< ScalarType >&       alpha_profile,
-    grid::Grid2DDataScalar< ScalarType >&       cp_profile,
-    const grid::shell::DistributedDomain&       domain,
-    const grid::Grid2DDataScalar< ScalarType >& coords_radii,
-    const Parameters&                           prm )
+    grid::Grid2DDataScalar< ScalarType >& rho_profile,
+    grid::Grid2DDataScalar< ScalarType >& alpha_profile,
+    grid::Grid2DDataScalar< ScalarType >& cp_profile,
+    const GridLevel< ScalarType >&        grid_level,
+    const Parameters&                     prm )
 {
     const auto& phys = prm.physics_parameters;
+
+    const auto& domain       = grid_level.get_domain();
+    const auto& coords_radii = grid_level.coords_radii;
 
     // Density
     if ( !phys.density_profile_csv_path.empty() )
@@ -381,12 +383,14 @@ void subtract_radial_profile(
 /// added to XDMF output for visualisation.
 template < typename ScalarType >
 void compute_reference_conductive_profile(
-    linalg::VectorW1Scalar< ScalarType >&       T_cond,
-    const grid::shell::DistributedDomain&       domain,
-    const grid::Grid3DDataVec< ScalarType, 3 >& coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >& coords_radii,
-    const Parameters&                           prm )
+    linalg::VectorW1Scalar< ScalarType >& T_cond,
+    const GridLevel< ScalarType >&        grid_level,
+    const Parameters&                     prm )
 {
+    const auto& domain       = grid_level.get_domain();
+    const auto& coords_shell = grid_level.coords_shell;
+    const auto& coords_radii = grid_level.coords_radii;
+
     Kokkos::parallel_for(
         "conductive profile T_cond",
         grid::shell::local_domain_md_range_policy_nodes( domain ),
@@ -409,14 +413,16 @@ void compute_reference_conductive_profile(
 /// Load (u, T) from an XDMF checkpoint.
 template < typename ScalarType >
 void load_temperature_checkpoint(
-    linalg::VectorW1Vec< ScalarType, 3 >&       u_velocity,
-    linalg::VectorW1Scalar< ScalarType >&       T,
-    const grid::shell::DistributedDomain&       domain,
-    const grid::Grid3DDataVec< ScalarType, 3 >& coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >& coords_radii,
-    const Parameters&                           prm )
+    linalg::VectorW1Vec< ScalarType, 3 >& u_velocity,
+    linalg::VectorW1Scalar< ScalarType >& T,
+    const GridLevel< ScalarType >&        grid_level,
+    const Parameters&                     prm )
 {
     using util::logroot;
+
+    const auto& domain       = grid_level.get_domain();
+    const auto& coords_shell = grid_level.coords_shell;
+    const auto& coords_radii = grid_level.coords_radii;
 
     logroot << "Loading checkpoint from " << prm.io_parameters.checkpoint_dir << " at simulation step "
             << prm.io_parameters.checkpoint_step << std::endl;
