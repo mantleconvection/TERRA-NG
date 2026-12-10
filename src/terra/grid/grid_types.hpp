@@ -118,6 +118,25 @@ typename Grid4DDataScalar< ScalarType >::host_mirror_type
     return Kokkos::create_mirror( src );
 }
 
+/// @brief Create a host mirror for Grid4DDataVec (avoiding memory allocation when not required)
+template < typename ScalarType, int VecDim >
+typename Grid4DDataVec< ScalarType, VecDim >::host_mirror_type
+    create_mirror_view( const Grid4DDataVec< ScalarType, VecDim >& src )
+{
+    typename Grid4DDataVec< ScalarType, VecDim >::host_mirror_type result;
+    for ( int d = 0; d < VecDim; ++d )
+        result.comp_[d] = Kokkos::create_mirror_view( src.comp_[d] );
+    return result;
+}
+
+/// @brief Create a host mirror for Grid4DDataScalar (avoiding memory allocation when not required, delegates to Kokkos).
+template < typename ScalarType >
+typename Grid4DDataScalar< ScalarType >::host_mirror_type
+    create_mirror_view( const Grid4DDataScalar< ScalarType >& src )
+{
+    return Kokkos::create_mirror_view( src );
+}
+
 /// @brief Deep copy from device Grid4DDataVec to host mirror.
 template < typename ScalarType, int VecDim >
 void deep_copy(
