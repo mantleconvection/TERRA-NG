@@ -303,7 +303,7 @@ Result<> run( const Parameters& prm )
 
     terra_output.emplace(
         std::in_place_type< io::XDMFOutput< ScalarType > >,
-        prm.io_parameters.outdir + "/" + prm.io_parameters.xdmf_dir,
+        prm.io_parameters.outdir + "/" + prm.io_parameters.simulation_output_dir,
         ( *domains[velocity_level] ),
         coords_shell[velocity_level],
         coords_radii[velocity_level],
@@ -322,7 +322,7 @@ Result<> run( const Parameters& prm )
     {
         terra_output_pressure.emplace(
             std::in_place_type< io::XDMFOutput< ScalarType > >,
-            prm.io_parameters.outdir + "/" + prm.io_parameters.xdmf_dir + "_p",
+            prm.io_parameters.outdir + "/" + prm.io_parameters.simulation_output_dir + "_p",
             ( *domains[pressure_level] ),
             coords_shell[pressure_level],
             coords_radii[pressure_level],
@@ -611,7 +611,7 @@ Result<> run( const Parameters& prm )
         terra_output->add( nu_h_view->grid_data() );
     }
 
-    if ( !prm.io_parameters.no_xdmf )
+    if ( prm.io_parameters.output_enabled() )
     {
         logroot << "Writing initial output ..." << std::endl;
 
@@ -862,7 +862,7 @@ Result<> run( const Parameters& prm )
 
         const bool write_output = ( timestep % prm.io_parameters.output_frequency == 0 );
 
-        if ( write_output && !prm.io_parameters.no_xdmf )
+        if ( write_output && prm.io_parameters.output_enabled() )
         {
             // Write to output
             auto fields = collect_output_fields();

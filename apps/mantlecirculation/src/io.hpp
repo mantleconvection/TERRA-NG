@@ -60,17 +60,17 @@ concept OutputField = []< typename... Fields >( std::variant< Fields... >* ) {
 template < typename Writer, typename Data >
 concept SupportsField = requires( Writer& writer, const Data& data ) { writer.add( data ); };
 
-// Concept for output backends
-//
-// Mandatory for every writer backend:
-//   - add( field ) for at least one OutputFieldType alternative
-//     (unsupported alternatives are reported at runtime, see OutputModel::add())
-//   - write( int timestep )
-//   - set_is_dimensional( bool )
-//
-// Optional (forwarded if present, otherwise ignored):
-//   - set_pad_width( int )
-//   - std::ostream& operator<<( std::ostream&, const Writer& )
+/// Concept for output backends
+///
+/// Mandatory for every writer backend:
+///   - add( field ) for at least one OutputFieldType alternative
+///     (unsupported alternatives are reported at runtime, see OutputModel::add())
+///   - write( int timestep )
+///   - set_is_dimensional( bool )
+///
+/// Optional (forwarded if present, otherwise ignored):
+///   - set_pad_width( int )
+///   - std::ostream& operator<<( std::ostream&, const Writer& )
 template < typename Writer >
 concept OutputBackend =
     // add() for at least one OutputFieldType alternative

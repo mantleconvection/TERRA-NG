@@ -3,6 +3,7 @@
 
 #include <sstream>
 
+#include "cli11_helper.hpp"
 #include "cli11_wrapper.hpp"
 
 // print boolean params as true/false instead of 1/0
@@ -45,7 +46,7 @@ class ConfigGroupedNoDescriptions : public CLI::ConfigBase
             const std::string& group = opt->get_group();
 
             // Skip empty-group options, which will be internally set to CLI11 default group "OPTIONS".
-            if ( group == "OPTIONS" || group == "Options" )
+            if ( group == "OPTIONS" || group == "Options" || terra::util::deprecated_option_group )
                 continue;
 
             if ( group != last_group )
