@@ -38,23 +38,51 @@ using terra::kernels::common::scale;
 
 using ScalarType = double;
 
+namespace terra::mantlecirculation {
+
 /// @brief Field types accepted by OutputWriter::add().
 ///
-/// Only lightweight views (Kokkos::View handles) are allowed here. Every backend must support all alternatives
-/// (checked at compile time when an OutputWriter is constructed from a backend).
+/// Only lightweight views (Kokkos::View handles) are allowed here.
 using OutputFieldType = std::variant<
     grid::Grid4DDataScalar< double >,
     grid::Grid4DDataScalar< float >,
     grid::Grid4DDataVec< double, 3 >,
     grid::Grid4DDataVec< float, 3 > >;
 
-namespace terra::mantlecirculation {
+// Exactly one of the OutputFieldType alternatives
+// An exact match avoids (possibly ambiguous) conversions through the converting constructors of Kokkos::View.
+template < typename Data >
+concept OutputField = []< typename... Fields >( std::variant< Fields... >* ) {
+    return ( std::same_as< std::remove_cvref_t< Data >, Fields > || ... );
+}( static_cast< OutputFieldType* >( nullptr ) );
 
 // Concept for detecting available overloads of add()
 template < typename Writer, typename Data >
 concept SupportsField = requires( Writer& writer, const Data& data ) { writer.add( data ); };
 
-/// @brief Creates a writer object
+// Concept for output backends
+//
+// Mandatory for every writer backend:
+//   - add( field ) for at least one OutputFieldType alternative
+//     (unsupported alternatives are reported at runtime, see OutputModel::add())
+//   - write( int timestep )
+//   - set_is_dimensional( bool )
+//
+// Optional (forwarded if present, otherwise ignored):
+//   - set_pad_width( int )
+//   - std::ostream& operator<<( std::ostream&, const Writer& )
+template < typename Writer >
+concept OutputBackend =
+    // add() for at least one OutputFieldType alternative
+    []< typename... Fields >( std::variant< Fields... >* ) {
+        return ( SupportsField< Writer, Fields > || ... );
+    }( static_cast< OutputFieldType* >( nullptr ) ) &&
+    requires( Writer& writer, int timestep, bool value ) {
+        writer.write( timestep );
+        writer.set_is_dimensional( value );
+    };
+
+/// @brief Creates a writer object for TERRA-NG simulation output
 ///
 /// Depending on initialisation can handle different output backends using external polymorphism
 class OutputWriter
@@ -76,6 +104,11 @@ class OutputWriter
     template < typename Writer >
     struct OutputModel final : OutputConcept
     {
+        static_assert(
+            OutputBackend< Writer >,
+            "Output backend must provide write(int), set_is_dimensional(bool) and add() for at least one "
+            "OutputFieldType alternative." );
+
         template < typename... Args >
         explicit OutputModel( Args&&... args )
         : writer_( std::forward< Args >( args )... )
@@ -105,7 +138,13 @@ class OutputWriter
 
         void write( int timestep ) override { writer_.write( timestep ); }
 
-        void set_pad_width( int width ) override { writer_.set_pad_width( width ); }
+        void set_pad_width( int width ) override
+        {
+            if constexpr ( requires( Writer& writer, int w ) { writer.set_pad_width( w ); } )
+            {
+                writer_.set_pad_width( width );
+            }
+        }
 
         void set_is_dimensional( bool value ) override { writer_.set_is_dimensional( value ); }
 
@@ -138,49 +177,18 @@ class OutputWriter
   public:
     // Construct from an existing writer
     // Constrained so that it never competes with the copy/move constructors of OutputWriter itself
-    template<typename Writer>
-            requires( !std::same_as< std::remove_cvref_t< Writer >, OutputWriter > &&
-                  !std::same_as< std::remove_cvref_t< Writer >, std::in_place_t > )
-    explicit OutputWriter(Writer&& writer)
-        : impl_(
-            std::make_unique<OutputModel<std::decay_t<Writer>>>(
-                std::forward<Writer>(writer)))
+    template < typename Writer >
+        requires( !std::same_as< std::remove_cvref_t< Writer >, OutputWriter > )
+    explicit OutputWriter( Writer&& writer )
+    : impl_( std::make_unique< OutputModel< std::remove_cvref_t< Writer > > >( std::forward< Writer >( writer ) ) )
     {}
 
-    // Specialized constructor
-    template < typename Writer, typename InputGridScalarType >
-    explicit OutputWriter(
-        std::in_place_type_t< Writer >,
-        const std::string&                                   output_path,
-        const grid::shell::DistributedDomain&                domain,
-        const grid::Grid3DDataVec< InputGridScalarType, 3 >& coords_shell,
-        const grid::Grid2DDataScalar< InputGridScalarType >& coords_radii,
-        const InputGridScalarType                            coords_scale_factor )
-    : impl_( std::make_unique< OutputModel< Writer > >(
-          output_path,
-          domain,
-          coords_shell,
-          coords_radii,
-          coords_scale_factor ) )
+    // Construct the backend in place
+    // All arguments after the tag are forwarded to the constructor of the backend
+    template < typename Writer, typename... Args >
+    explicit OutputWriter( std::in_place_type_t< Writer >, Args&&... args )
+    : impl_( std::make_unique< OutputModel< Writer > >( std::forward< Args >( args )... ) )
     {}
-    
-    // Construct from an existing writer
-    // Constrained so that it never competes with the copy/move constructors of OutputWriter itself
-    // template < typename Writer >
-    //     requires( !std::same_as< std::remove_cvref_t< Writer >, OutputWriter > &&
-    //               !std::same_as< std::remove_cvref_t< Writer >, std::in_place_t > )
-    // explicit OutputWriter( Writer&& writer )
-    // : impl_( std::make_unique< OutputModel< std::remove_cvref_t< Writer > > >(
-    //       std::in_place,
-    //       std::forward< Writer >( writer ) ) )
-    // {}
- 
-    // // Construct the backend in place
-    // // All arguments after the tag are forwarded to the constructor of the backend
-    // template < typename Writer, typename... Args >
-    // explicit OutputWriter( std::in_place_type_t< Writer >, Args&&... args )
-    // : impl_( std::make_unique< OutputModel< Writer > >( std::in_place, std::forward< Args >( args )... ) )
-    // {}
 
     // Move-only semantics
     OutputWriter( const OutputWriter& )            = delete;
@@ -193,13 +201,13 @@ class OutputWriter
     // Public API
     ///
 
-    /// @brief Adds a new scalar data grid to be written out.
+    /// @brief Adds a new scalar or vector-valued data grid to be written out.
     ///
     /// Does not write any data to file yet - call write() for writing the next time step.
-    template < typename Data >
+    template < OutputField Data >
     void add( const Data& data )
     {
-        impl_->add( OutputFieldType{ data } );
+        impl().add( OutputFieldType{ std::in_place_type< std::remove_cvref_t< Data > >, data } );
     }
 
     /// @brief Writes a "time step".
@@ -208,26 +216,23 @@ class OutputWriter
     ///
     /// The first write() call after construction will also write the mesh data as well as checkpoint metadata.
     ///
-    /// Exact behaviour depeends one the chosen output backend.
-    ///
-    /// The data is copied to the host if required.
-    /// The write() calls will allocate temporary storage on the host if host and device memory are not shared.
-    /// Currently, for data grids, some host-side temporary buffers are kept after this method returns (the sizes depend
-    /// on the type of data added) to avoid frequent reallocation.
-    void write( int timestep ) { impl_->write( timestep ); }
+    /// Exact behaviour depeends one the chosen output backend. Note that:
+    ///     - data might be copied to the host
+    ///     - temporary host memory might get allocated
+    void write( int timestep ) { impl().write( timestep ); }
 
     /// @brief Set the write counter and according zero-padding width manually.
     ///
     /// This will only affect the step number attached to the file names. The geometry is still written once during the
     /// first write() call.
-    void set_pad_width( int width ) { impl_->set_pad_width( width ); }
+    void set_pad_width( int width ) { impl().set_pad_width( width ); }
 
     /// @brief Sets metadata flag whether output is dimensional or not
-    void set_is_dimensional( bool value ) { impl_->set_is_dimensional( value ); }
+    void set_is_dimensional( bool value ) { impl().set_is_dimensional( value ); }
 
     friend std::ostream& operator<<( std::ostream& os, const OutputWriter& writer )
     {
-        writer.impl_->print_writer_info( os );
+        writer.impl().print_writer_info( os );
         return os;
     }
 };
@@ -265,7 +270,7 @@ inline Result<> create_output_directories( const IOParameters& io_parameters )
 {
     std::array< std::string, 4 > directory_names;
     directory_names[0] = io_parameters.outdir;
-    directory_names[1] = io_parameters.outdir + "/" + io_parameters.xdmf_dir;
+    directory_names[1] = io_parameters.outdir + "/" + io_parameters.simulation_output_dir;
     directory_names[2] = io_parameters.outdir + "/" + io_parameters.radial_profiles_out_dir;
     directory_names[3] = io_parameters.outdir + "/" + io_parameters.timer_trees_dir;
 
