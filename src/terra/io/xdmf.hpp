@@ -602,10 +602,10 @@ class XDMFOutput
         // no allocation or copy happens and the device view itself is returned after a fence.
         using CoordsShellHost = typename grid::Grid3DDataVec< InputGridScalarType, 3 >::host_mirror_type;
         using CoordsRadiiHost = typename grid::Grid2DDataScalar< InputGridScalarType >::host_mirror_type;
-        const CoordsShellHost coords_shell_host = Kokkos::create_mirror_view_and_copy(
-            typename CoordsShellHost::memory_space{}, coords_shell_device_ );
-        const CoordsRadiiHost coords_radii_host = Kokkos::create_mirror_view_and_copy(
-            typename CoordsRadiiHost::memory_space{}, coords_radii_device_ );
+        const CoordsShellHost coords_shell_host =
+            Kokkos::create_mirror_view_and_copy( typename CoordsShellHost::memory_space{}, coords_shell_device_ );
+        const CoordsRadiiHost coords_radii_host =
+            Kokkos::create_mirror_view_and_copy( typename CoordsRadiiHost::memory_space{}, coords_radii_device_ );
 
         for ( int local_subdomain_id = 0; local_subdomain_id < coords_shell_host.extent( 0 ); local_subdomain_id++ )
         {
@@ -1088,6 +1088,9 @@ class XDMFOutput
         // Close the file
         MPI_File_close( &fh );
     }
+
+    // For printing xdmf writer information
+    friend std::ostream& operator<<( std::ostream& os, const XDMFOutput& ) { return os << "XDMF output writer"; }
 
     std::string directory_path_;
 

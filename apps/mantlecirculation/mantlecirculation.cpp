@@ -20,7 +20,6 @@
 #include "geophysics/viscosity/viscosity_interpolation.hpp"
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "io/xdmf.hpp"
 #include "kernels/common/grid_operations.hpp"
 #include "linalg/diagonally_scaled_operator.hpp"
 #include "linalg/solvers/block_preconditioner_2x2.hpp"
@@ -291,49 +290,51 @@ Result<> run( const Parameters& prm )
     compute_reference_conductive_profile(
         T_cond, ( *domains[velocity_level] ), coords_shell[velocity_level], coords_radii[velocity_level], prm );
 
-    // Setting up XDMF output (serves for both checkpointing and visualization).
+    // Setting up output (can serve as both checkpointing and visualization).
 
-    // Initialize two XDMFOutput insances - one at the finest level (velocity_level) and a second optional one if pressure (at pressure_level) is written out.
+    // Initialize two OutputWriter instances - one at the finest level (velocity_level) and a second optional one if pressure (at pressure_level) is written out.
     // Both are created as std::optional objects so that access syntax remains uniform.
-    std::optional< io::XDMFOutput< ScalarType > > xdmf_output;
-    std::optional< io::XDMFOutput< ScalarType > > xdmf_output_pressure;
+    std::optional< OutputWriter > terra_output;
+    std::optional< OutputWriter > terra_output_pressure;
 
     const auto coords_scale_factor =
         prm.mesh_parameters.mantle_thickness_m /
         prm.mesh_parameters.radius_surface_m; // Used to rescale output coords to unit sphere
 
-    xdmf_output.emplace(
+    terra_output.emplace(
+        std::in_place_type< io::XDMFOutput< ScalarType > >,
         prm.io_parameters.outdir + "/" + prm.io_parameters.xdmf_dir,
         ( *domains[velocity_level] ),
         coords_shell[velocity_level],
         coords_radii[velocity_level],
         coords_scale_factor );
 
-    xdmf_output->add( T.grid_data() );                 // Temperature
-    xdmf_output->add( Tdev.grid_data() );              // Temperature deviation
-    xdmf_output->add( u.block_1().grid_data() );       // Velocity
-    xdmf_output->add( stokes.eta_fine().grid_data() ); // Viscosity
+    terra_output->add( T.grid_data() );                 // Temperature
+    terra_output->add( Tdev.grid_data() );              // Temperature deviation
+    terra_output->add( u.block_1().grid_data() );       // Velocity
+    terra_output->add( stokes.eta_fine().grid_data() ); // Viscosity
     if ( pda_form )
     {
-        xdmf_output->add( density->grid_data() ); // Density
+        terra_output->add( density->grid_data() ); // Density
     }
 
     if ( prm.io_parameters.output_pressure )
     {
-        xdmf_output_pressure.emplace(
+        terra_output_pressure.emplace(
+            std::in_place_type< io::XDMFOutput< ScalarType > >,
             prm.io_parameters.outdir + "/" + prm.io_parameters.xdmf_dir + "_p",
             ( *domains[pressure_level] ),
             coords_shell[pressure_level],
             coords_radii[pressure_level],
             coords_scale_factor );
 
-        xdmf_output_pressure->add( u.block_2().grid_data() ); // Pressure
+        terra_output_pressure->add( u.block_2().grid_data() ); // Pressure
     }
 
-    // Helper function to gather all xdmf output fields for write_xdmf().
+    // Helper function to gather all output fields for write_output().
     // Combine with corresponding scaling factor for redimensionalisation and a flag specifying if the nondimensional field should be restored or not.
-    auto collect_xdmf_fields = [&]() -> XdmfFields {
-        XdmfFields fields;
+    auto collect_output_fields = [&]() -> AllOutputFields {
+        AllOutputFields fields;
 
         fields.scalar_fields = {
             { T.grid_data(), prm.boundary_parameters.delta_T_K, true },
@@ -387,19 +388,19 @@ Result<> run( const Parameters& prm )
         }
     }
 
-    // Setting XDMF file padding width according to max_timesteps.
-    xdmf_output->set_pad_width(
+    // Setting output file padding width according to max_timesteps.
+    terra_output->set_pad_width(
         std::to_string( prm.time_stepping_parameters.timestep_initial + prm.time_stepping_parameters.max_timesteps - 1 )
             .size() );
-    xdmf_output->set_is_dimensional( prm.devel_parameters.output_dimensional );
+    terra_output->set_is_dimensional( prm.devel_parameters.output_dimensional );
 
     if ( prm.io_parameters.output_pressure )
     {
-        xdmf_output_pressure->set_pad_width(
+        terra_output_pressure->set_pad_width(
             std::to_string(
                 prm.time_stepping_parameters.timestep_initial + prm.time_stepping_parameters.max_timesteps - 1 )
                 .size() );
-        xdmf_output_pressure->set_is_dimensional( prm.devel_parameters.output_dimensional );
+        terra_output_pressure->set_is_dimensional( prm.devel_parameters.output_dimensional );
     }
 
     // Initialise and update plates, if applicable
@@ -480,8 +481,8 @@ Result<> run( const Parameters& prm )
     const auto h = grid::shell::min_radial_h( domains[velocity_level]->domain_info().radii() );
 
     // --- Energy solver (polymorphic dispatch via EnergySolver) ---
-    // Construct before the initial XDMF write so that EV's optional
-    // nu_h_nodal_view() can be registered with the XDMF output.
+    // Construct before the initial output write so that EV's optional
+    // nu_h_nodal_view() can be registered with the output.
 
     std::unique_ptr< EnergySolver< ScalarType > > energy;
     switch ( prm.energy_solver_parameters.energy_solver )
@@ -603,22 +604,22 @@ Result<> run( const Parameters& prm )
     }
 
     // EV-specific: register the W1-projected per-wedge ν_h diagnostic field
-    // with XDMF if the energy solver exposes one.  Must happen before any
-    // xdmf_output.write() call.
+    // with output if the energy solver exposes one.  Must happen before any
+    // terra_output.write() call.
     if ( auto* nu_h_view = energy->nu_h_nodal_view() )
     {
-        xdmf_output->add( nu_h_view->grid_data() );
+        terra_output->add( nu_h_view->grid_data() );
     }
 
     if ( !prm.io_parameters.no_xdmf )
     {
-        logroot << "Writing initial XDMF ..." << std::endl;
+        logroot << "Writing initial output ..." << std::endl;
 
-        // Write to xdmf
-        auto fields = collect_xdmf_fields();
-        write_xdmf(
-            xdmf_output,
-            xdmf_output_pressure,
+        // Write to file
+        auto fields = collect_output_fields();
+        write_simulation_output(
+            terra_output,
+            terra_output_pressure,
             prm.time_stepping_parameters.timestep_initial,
             prm.devel_parameters.output_dimensional,
             fields.scalar_fields,
@@ -863,12 +864,12 @@ Result<> run( const Parameters& prm )
 
         if ( write_output && !prm.io_parameters.no_xdmf )
         {
-            // Write to xdmf
-            auto fields = collect_xdmf_fields();
+            // Write to output
+            auto fields = collect_output_fields();
 
-            write_xdmf(
-                xdmf_output,
-                xdmf_output_pressure,
+            write_simulation_output(
+                terra_output,
+                terra_output_pressure,
                 timestep,
                 prm.devel_parameters.output_dimensional,
                 fields.scalar_fields,
@@ -932,7 +933,7 @@ Result<> run( const Parameters& prm )
             prm.physics_parameters.calc_heatflow_TW );
 
         // Nusselt number: computed and appended to <outdir>/nu.csv at the
-        // same cadence as XDMF output (output_frequency).
+        // same cadence as output (output_frequency).
         if ( write_output && prm.devel_parameters.extended_diagnostics )
         {
             const auto Nu_top = std::abs( heatflow_surface ) / std::abs( heatflow_surface_ref );
