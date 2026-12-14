@@ -1116,7 +1116,7 @@ Result<> run( const Parameters& prm )
                        "You may be able to recover the simulation from an earlier checkpoint.\n\n"
                        "Good luck and bye."
                     << std::endl;
-            break;
+            return std::string( "NaN or inf in temperature." );
         }
 
         // MMOC is semi-Lagrangian with a quintic reconstruction, i.e. not monotone, so a small
@@ -1137,7 +1137,7 @@ Result<> run( const Parameters& prm )
                        "Minimum temperature: "
                     << T_min_global << "\nAborting simulation...\n"
                     << std::endl;
-            break;
+            return std::string( "Temperature below negative tolerance." );
         }
     }
 
