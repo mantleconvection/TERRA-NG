@@ -252,19 +252,10 @@ Result<> run( const Parameters& prm )
     auto& u = stokes.solution();
 
     // Loading checkpoint
-    int        timestep_from_checkpoint   = 0;
-    ScalarType model_time_from_checkpoint = 0;
+    io::StepAndTime checkpoint_state{ 0, 0.0 }; // Timestep and model time from checkpoint
     if ( prm.io_parameters.load_checkpoint )
     {
-        load_temperature_checkpoint(
-            u.block_1(),
-            T,
-            timestep_from_checkpoint,
-            model_time_from_checkpoint,
-            ( *domains[velocity_level] ),
-            coords_shell[velocity_level],
-            coords_radii[velocity_level],
-            prm );
+        checkpoint_state = load_temperature_checkpoint( u.block_1(), T, ( *domains[velocity_level] ), prm );
     }
 
     else // no checkpoint
@@ -419,13 +410,13 @@ Result<> run( const Parameters& prm )
     // Time/step counters continues if is_continue, reset to 0 otherwise.
     if ( is_continue )
     {
-        timestep_initial = timestep_from_checkpoint;
-        simulation_time  = model_time_from_checkpoint / prm.physics_parameters.calc_time_Ma;
+        timestep_initial = checkpoint_state.timestep;
+        simulation_time  = checkpoint_state.model_time / prm.physics_parameters.calc_time_Ma;
 
         // Output time markers are needed dimensional
         if ( prm.io_parameters.output_per_Ma )
         {
-            output_time = static_cast< int >( std::floor( model_time_from_checkpoint + 1e-6 ) );
+            output_time = static_cast< int >( std::floor( checkpoint_state.model_time + 1e-6 ) );
         }
     }
 
@@ -448,7 +439,7 @@ Result<> run( const Parameters& prm )
         if ( is_continue )
         {
             discrete_plate_update_time =
-                static_cast< int >( std::ceil( initial_plate_age - model_time_from_checkpoint - 1e-6 ) );
+                static_cast< int >( std::ceil( initial_plate_age - checkpoint_state.model_time - 1e-6 ) );
         }
 
         // Initialise plate velocity grid

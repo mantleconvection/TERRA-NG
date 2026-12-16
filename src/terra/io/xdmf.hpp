@@ -1534,13 +1534,19 @@ template < typename GridDataType >
     return { util::Ok{} };
 }
 
+struct StepAndTime
+{
+    int    timestep;
+    double model_time;
+};
+
 /// @brief Reads back the "Step" and "Time" value written into a step's .xmf file.
 ///
 /// @param checkpoint_dir directory containing the step_*.xmf files
 /// @param key the checkpoint file key (timestep or time)
-/// @param timestep the Step value
-/// @param model_time the Time value
-inline void read_xdmf_step_and_time( const std::string& checkpoint_dir, int key, int& timestep, double& model_time )
+/// @return struct StepAndTime{ timestep, model_time }; model_time is 0.0 if the file has no "Time" attribute
+/// @throws std::runtime_error if the file cannot be opened or has no "Step" attribute
+inline StepAndTime read_xdmf_step_and_time( const std::string& checkpoint_dir, int key )
 {
     const auto path = checkpoint_dir + "/step_" + std::to_string( key ) + ".xmf";
 
@@ -1556,10 +1562,13 @@ inline void read_xdmf_step_and_time( const std::string& checkpoint_dir, int key,
     if ( !step_str )
         throw std::runtime_error( "Missing Step in " + path );
 
-    timestep = std::stoi( *step_str );
+    const int timestep = std::stoi( *step_str );
 
+    double model_time = 0.0; // default if Time is absent
     if ( const auto time_str = util::find_xml_attribute( content, "Time", "Value" ) )
-        model_time = std::stod( *time_str ); // untouched if absent
+        model_time = std::stod( *time_str );
+
+    return { timestep, model_time };
 }
 
 } // namespace terra::io
