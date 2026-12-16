@@ -763,7 +763,7 @@ class XDMFOutput
                 MPI_COMM_WORLD, attribute_file_path.c_str(), MPI_MODE_CREATE | MPI_MODE_RDWR, MPI_INFO_NULL, &fh );
 
             // Define the file view: each process writes its local data sequentially
-            MPI_Offset disp = number_of_nodes_offset_ * static_cast< int64_t >( output_type_points_ );
+            MPI_Offset disp = number_of_nodes_offset_ * static_cast< int64_t >( output_type );
             MPI_File_set_view( fh, disp, MPI_CHAR, MPI_CHAR, "native", MPI_INFO_NULL );
 
             std::string attr_str = attribute_stream.str();
@@ -888,7 +888,7 @@ class XDMFOutput
 
             // Define the file view: each process writes its local data sequentially
             MPI_Offset disp = static_cast< int64_t >( VecDim ) * number_of_nodes_offset_ *
-                              static_cast< int64_t >( output_type_points_ );
+                              static_cast< int64_t >( output_type );
             MPI_File_set_view( fh, disp, MPI_CHAR, MPI_CHAR, "native", MPI_INFO_NULL );
 
             std::string attr_str = attribute_stream.str();
