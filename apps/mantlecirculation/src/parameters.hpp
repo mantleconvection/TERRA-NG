@@ -356,13 +356,20 @@ struct TimeSteppingParameters
     int picard_iterations = 1;
 };
 
+/// Available output writer backends
+enum class OutputBackendType
+{
+    NONE,
+    XDMF
+};
+
 struct IOParameters
 {
     std::string outdir             = "output";
     bool        outfiles_overwrite = false;
     bool        output_pressure    = true;
 
-    std::string xdmf_dir                = "xdmf";
+    std::string simulation_output_dir   = "xdmf";
     std::string radial_profiles_out_dir = "radial_profiles";
     std::string timer_trees_dir         = "timer_trees";
 
@@ -372,8 +379,11 @@ struct IOParameters
 
     int output_frequency = 1;
 
-    bool no_xdmf            = false;
-    bool no_radial_profiles = false;
+    OutputBackendType output_backend     = OutputBackendType::XDMF; // new
+    bool              no_xdmf            = false;                   // deprecated alias, see parse_parameters
+    bool              no_radial_profiles = false;
+
+    bool output_enabled() const { return output_backend != OutputBackendType::NONE; }
 };
 
 // This struct holds options that might be useful for debugging, benchmarking, etc., but are not intended to appear at the surface for 'standard' use.
@@ -526,6 +536,7 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
 {
     Parameters parameters{};
 
+    using util::add_deprecated_flag;
     using util::add_flag_with_default;
     using util::add_option_with_default;
 
@@ -1040,9 +1051,19 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         ->group( "I/O" )
         ->description( "Write XDMF and radial profile output every N timesteps. Default: 1 (every timestep)." );
 
-    add_flag_with_default( app, "--no-xdmf", parameters.io_parameters.no_xdmf )
+    const std::map< std::string, OutputBackendType > output_backend_map{
+        { "none", OutputBackendType::NONE },
+        { "xdmf", OutputBackendType::XDMF },
+    };
+
+    add_option_with_default( app, "--output-backend", parameters.io_parameters.output_backend )
         ->group( "I/O" )
-        ->description( "Disable XDMF output." );
+        ->transform( CLI::CheckedTransformer( output_backend_map, CLI::ignore_case ) )
+        ->default_val( "xdmf" )
+        ->description( "Field output backend (none, xdmf)" );
+
+    // deprecated flag
+    add_deprecated_flag( app, "--no-xdmf", parameters.io_parameters.no_xdmf, "use --output-backend none" );
 
     add_flag_with_default( app, "--no-radial-profiles", parameters.io_parameters.no_radial_profiles )
         ->group( "I/O" )
@@ -1144,6 +1165,24 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         }
     }
 
+    // I/O validation
+    if ( parameters.io_parameters.no_xdmf )
+    {
+        util::logroot << "\n[WARN] --no-xdmf is deprecated, use --output-backend none." << std::endl;
+        if ( app.get_option( "--output-backend" )->count() > 0 &&
+             parameters.io_parameters.output_backend != OutputBackendType::NONE )
+        {
+            return { "--no-xdmf conflicts with --output-backend, use only --output-backend none." };
+        }
+
+        parameters.io_parameters.output_backend = OutputBackendType::NONE;
+    }
+
+    if ( parameters.io_parameters.load_checkpoint && parameters.io_parameters.checkpoint_dir.empty() )
+    {
+        return { "--load-checkpoint requires --checkpoint-dir." };
+    }
+
     // Nondimensionalise all relevant input parameters
     nondimensionalise( parameters );
 
@@ -1195,7 +1234,7 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
             std::min< int >( parameters.stokes_solver_parameters.viscous_pc_num_smoothing_steps_prepost, 1 );
 
         util::logroot
-            << "\nWARNING: Low-memory mode set. Limiting --stokes-krylov-restart and --energy-krylov-restart to a maximum of 5 and --stokes-viscous-pc-num-smoothing-steps-prepost to 1."
+            << "\n[WARN] Low-memory mode set. Limiting --stokes-krylov-restart and --energy-krylov-restart to a maximum of 5 and --stokes-viscous-pc-num-smoothing-steps-prepost to 1."
             << std::endl;
         util::logroot << "Krylov basis functions are single precision." << std::endl;
     }

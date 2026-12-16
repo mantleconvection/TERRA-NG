@@ -10,6 +10,7 @@
 #include "grid/shell/spherical_shell.hpp"
 #include "interpolators.hpp"
 #include "io.hpp"
+#include "io/xdmf.hpp"
 #include "linalg/vector_w1.hpp"
 #include "mpi/mpi.hpp"
 #include "parameters.hpp"

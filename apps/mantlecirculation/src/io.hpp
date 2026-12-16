@@ -6,7 +6,7 @@
 
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
-#include "io/xdmf.hpp"
+#include "io/output_writer.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
 #include "parameters.hpp"
 #include "shell/radial_profiles.hpp"
@@ -40,6 +40,31 @@ using ScalarType = double;
 
 namespace terra::mantlecirculation {
 
+// Output bundle
+template < typename FieldType >
+struct ScalableField
+{
+    FieldType* data;
+    ScalarType scale_factor;
+    bool       restore;
+
+    ScalableField( FieldType& data_, ScalarType scale_factor_, bool restore_ = true )
+    : data( &data_ )
+    , scale_factor( scale_factor_ )
+    , restore( restore_ )
+    {}
+};
+
+using ScalarOutputField = ScalableField< Grid4DDataScalar< ScalarType > >;
+using VectorOutputField = ScalableField< Grid4DDataVec< ScalarType, 3 > >;
+
+struct AllOutputFields
+{
+    std::vector< ScalarOutputField >   scalar_fields;
+    std::vector< VectorOutputField >   vector_fields;
+    std::optional< ScalarOutputField > pressure_field;
+};
+
 /// @brief Creates output directories according to I/O parameters
 ///
 /// Collective: must be called by every rank in MPI_COMM_WORLD, however directory checks
@@ -48,7 +73,7 @@ inline Result<> create_output_directories( const IOParameters& io_parameters )
 {
     std::array< std::string, 4 > directory_names;
     directory_names[0] = io_parameters.outdir;
-    directory_names[1] = io_parameters.outdir + "/" + io_parameters.xdmf_dir;
+    directory_names[1] = io_parameters.outdir + "/" + io_parameters.simulation_output_dir;
     directory_names[2] = io_parameters.outdir + "/" + io_parameters.radial_profiles_out_dir;
     directory_names[3] = io_parameters.outdir + "/" + io_parameters.timer_trees_dir;
 
@@ -73,41 +98,16 @@ inline Result<> create_output_directories( const IOParameters& io_parameters )
     return success ? Result< Ok >( Ok{} ) : Result<>( error_message );
 }
 
-// Xdmf output bundle
-template < typename FieldType >
-struct ScalableField
+inline Result<> write_simulation_output(
+    std::optional< terra::io::OutputWriter >& terra_output,
+    std::optional< terra::io::OutputWriter >& terra_output_pressure,
+    const int                                 timestep,
+    const bool                                output_dimensional,
+    const std::vector< ScalarOutputField >&   scalar_fields,
+    const std::vector< VectorOutputField >&   vector_fields,
+    const std::optional< ScalarOutputField >& pressure_field )
 {
-    FieldType* data;
-    ScalarType scale_factor;
-    bool       restore;
-
-    ScalableField( FieldType& data_, ScalarType scale_factor_, bool restore_ = true )
-    : data( &data_ )
-    , scale_factor( scale_factor_ )
-    , restore( restore_ )
-    {}
-};
-
-using ScalarXdmfField = ScalableField< Grid4DDataScalar< ScalarType > >;
-using VectorXdmfField = ScalableField< Grid4DDataVec< ScalarType, 3 > >;
-
-struct XdmfFields
-{
-    std::vector< ScalarXdmfField >   scalar_fields;
-    std::vector< VectorXdmfField >   vector_fields;
-    std::optional< ScalarXdmfField > pressure_field;
-};
-
-inline Result<> write_xdmf(
-    std::optional< io::XDMFOutput< ScalarType > >& xdmf_output,
-    std::optional< io::XDMFOutput< ScalarType > >& xdmf_output_pressure,
-    const int                                      timestep,
-    const bool                                     output_dimensional,
-    const std::vector< ScalarXdmfField >&          scalar_fields,
-    const std::vector< VectorXdmfField >&          vector_fields,
-    const std::optional< ScalarXdmfField >&        pressure_field )
-{
-    logroot << "Writing XDMF output ..." << std::endl;
+    logroot << "Writing output ..." << std::endl;
 
     if ( output_dimensional )
     {
@@ -117,7 +117,7 @@ inline Result<> write_xdmf(
         for ( auto& f : vector_fields )
             scale( *f.data, f.scale_factor );
 
-        xdmf_output->write( timestep );
+        terra_output->write( timestep );
 
         // ... and nondimensionalise again, if required
         for ( auto& f : scalar_fields )
@@ -132,7 +132,7 @@ inline Result<> write_xdmf(
         {
             scale( *pressure_field->data, pressure_field->scale_factor );
 
-            xdmf_output_pressure->write( timestep );
+            terra_output_pressure->write( timestep );
 
             if ( pressure_field->restore )
                 scale( *pressure_field->data, ScalarType( 1 ) / pressure_field->scale_factor );
@@ -140,9 +140,9 @@ inline Result<> write_xdmf(
     }
     else
     {
-        xdmf_output->write( timestep );
+        terra_output->write( timestep );
         if ( pressure_field )
-            xdmf_output_pressure->write( timestep );
+            terra_output_pressure->write( timestep );
     }
     return { Ok{} };
 }
