@@ -9,7 +9,8 @@
 #include "util/result.hpp"
 namespace terra::mantlecirculation {
 
-using ScalarType = double;
+using ScalarType          = double;
+constexpr float epsilon_f = std::numeric_limits< float >::epsilon();
 
 struct MeshParameters
 {

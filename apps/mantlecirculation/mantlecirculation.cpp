@@ -416,7 +416,7 @@ Result<> run( const Parameters& prm )
         // Output time markers are needed dimensional
         if ( prm.io_parameters.output_per_Ma )
         {
-            output_time = static_cast< int >( std::floor( checkpoint_state.model_time + 1e-6 ) );
+            output_time = static_cast< int >( std::floor( checkpoint_state.model_time + epsilon_f ) );
         }
     }
 
@@ -439,7 +439,7 @@ Result<> run( const Parameters& prm )
         if ( is_continue )
         {
             discrete_plate_update_time =
-                static_cast< int >( std::ceil( initial_plate_age - checkpoint_state.model_time - 1e-6 ) );
+                static_cast< int >( std::ceil( initial_plate_age - checkpoint_state.model_time - epsilon_f ) );
         }
 
         // Initialise plate velocity grid
@@ -830,7 +830,7 @@ Result<> run( const Parameters& prm )
             if ( !prm.boundary_parameters.plate_parameters.interpolate_plates_in_time )
             {
                 // Don't update if we have not passed at least 1 Ma since last update.
-                new_plate_age = std::ceil( new_plate_age - 1e-6 ); // discrete: integer Ma
+                new_plate_age = std::ceil( new_plate_age - epsilon_f ); // discrete: integer Ma
                 plate_update  = new_plate_age < discrete_plate_update_time;
                 if ( plate_update )
                 {
@@ -931,7 +931,7 @@ Result<> run( const Parameters& prm )
 
         // Add a small tolerance to simulation_time_Ma so std::floor does not
         // erroneously round to the wrong number with floating-point errors.
-        const int rounded_time_Ma = static_cast< int >( std::floor( simulation_time_Ma + 1e-6 ) );
+        const int rounded_time_Ma = static_cast< int >( std::floor( simulation_time_Ma + epsilon_f ) );
 
         bool write_output = last_step;
         if ( prm.io_parameters.output_per_Ma )
