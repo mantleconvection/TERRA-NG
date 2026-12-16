@@ -7,6 +7,10 @@
 #include "terra/io/xdmf.hpp"
 #include "util/filesystem.hpp"
 #include "util/init.hpp"
+#include "terra/kernels/common/grid_operations.hpp"
+
+using terra::kernels::common::lincomb;
+using terra::kernels::common::sum_of_absolutes;
 
 struct SomeInterpolator
 {
@@ -119,13 +123,15 @@ int main( int argc, char** argv )
 
     auto rank = terra::grid::shell::allocate_scalar_grid< double >( "rank_data", domain );
 
-    terra::linalg::VectorW1Scalar< double > data_scalar( "scalar_data", domain, mask_data );
     terra::linalg::VectorW1Vec< double >    data_vec( "vec_data", domain, mask_data );
+    terra::linalg::VectorW1Scalar< double > data_scalar( "scalar_data", domain, mask_data );
+    terra::linalg::VectorW1Scalar< double > data_scalar_extra( "scalar_data_extra", domain, mask_data );
 
     terra::util::prepare_empty_directory( "test_xdmf_writer_output" );
 
     terra::io::XDMFOutput xdmf( "test_xdmf_writer_output", domain, subdomain_shell_coords, subdomain_radii );
     xdmf.add( data_scalar.grid_data() );
+    xdmf.add( data_scalar_extra.grid_data() );
     xdmf.add( data_vec.grid_data() );
     xdmf.add( rank );
 
@@ -134,7 +140,8 @@ int main( int argc, char** argv )
         terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
         RankInterpolator( subdomain_shell_coords, subdomain_radii, rank ) );
 
-    for ( int i = 0; i < 5; ++i )
+    // for ( int i = 1; i < 2; ++i )
+    const int i = 1;
     {
         Kokkos::parallel_for(
             "some_interpolation",
@@ -142,12 +149,28 @@ int main( int argc, char** argv )
             SomeInterpolator( subdomain_shell_coords, subdomain_radii, data_scalar.grid_data(), 0.1 * i ) );
 
         Kokkos::parallel_for(
+            "some_interpolation_extra",
+            terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
+            SomeInterpolator( subdomain_shell_coords, subdomain_radii, data_scalar_extra.grid_data(), 0.25 * i ) );
+
+	Kokkos::parallel_for(
             "some_interpolation",
             terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
             SomeVecInterpolator( subdomain_shell_coords, subdomain_radii, data_vec.grid_data(), 0.1 * i ) );
 
         xdmf.write( i );
     }
+
+    Kokkos::parallel_for(
+        "some_interpolation_extra",
+        terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
+        SomeInterpolator( subdomain_shell_coords, subdomain_radii, data_scalar_extra.grid_data(), 0.1 * i ) );
+	
+    lincomb(data_scalar_extra.grid_data(), 0.0, 1.0, data_scalar.grid_data(), -1.0, data_scalar_extra.grid_data());
+
+    double sum_test = sum_of_absolutes(data_scalar_extra.grid_data());
+
+    terra::util::logroot << "sum_test = " << sum_test << std::endl;
 
     return 0;
 }
