@@ -182,7 +182,6 @@ class PDAManager
 
   private:
     grid::shell::DistributedDomain               domain_;
-    Grid2DDataScalar< ScalarType >               coords_radii_;
     Grid2DDataScalar< ScalarType >               hydrostatic_pressure_;
     VectorW1Scalar< ScalarType >                 density_;
     VectorW1Scalar< ScalarType >                 density_prev_;
