@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <sstream>
 
+#include "io/output_types.hpp"
 #include "mpi/mpi.hpp"
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "util/filesystem.hpp"
@@ -152,23 +153,8 @@ template < typename InputGridScalarType >
 class XDMFOutput
 {
   public:
-    /// @brief Used to specify the output type when writing floating point data.
-    ///
-    /// Values are the number of bytes.
-    enum class OutputTypeFloat : int
-    {
-        Float32 = 4,
-        Float64 = 8,
-    };
-
-    /// @brief Used to specify the output type when writing (signed) integer data.
-    ///
-    /// Values are the number of bytes.
-    enum class OutputTypeInt : int
-    {
-        Int32 = 4,
-        Int64 = 8,
-    };
+    using OutputTypeFloat = io::OutputTypeFloat;
+    using OutputTypeInt   = io::OutputTypeInt;
 
     /// @brief Constructs an XDMFOutput object.
     ///

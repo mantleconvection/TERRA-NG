@@ -20,6 +20,7 @@
 #include "geophysics/viscosity/viscosity_interpolation.hpp"
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
+#include "io/xdmf.hpp"
 #include "kernels/common/grid_operations.hpp"
 #include "linalg/diagonally_scaled_operator.hpp"
 #include "linalg/solvers/block_preconditioner_2x2.hpp"
@@ -294,8 +295,8 @@ Result<> run( const Parameters& prm )
 
     // Initialize two OutputWriter instances - one at the finest level (velocity_level) and a second optional one if pressure (at pressure_level) is written out.
     // Both are created as std::optional objects so that access syntax remains uniform.
-    std::optional< OutputWriter > terra_output;
-    std::optional< OutputWriter > terra_output_pressure;
+    std::optional< io::OutputWriter > terra_output;
+    std::optional< io::OutputWriter > terra_output_pressure;
 
     const auto coords_scale_factor =
         prm.mesh_parameters.mantle_thickness_m /
