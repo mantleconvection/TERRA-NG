@@ -410,17 +410,14 @@ void compute_reference_conductive_profile(
     // a SUM exchange would multiply it by the sharing count.
 }
 
-/// Load (u, T) from an XDMF checkpoint.
+/// Load (u, T) from an XDMF checkpoint, returns checkpointed timestep and
+/// model time.
 template < typename ScalarType >
-void load_temperature_checkpoint(
-    linalg::VectorW1Vec< ScalarType, 3 >&       u_velocity,
-    linalg::VectorW1Scalar< ScalarType >&       T,
-    int&                                        return_timestep,
-    ScalarType&                                 return_model_time,
-    const grid::shell::DistributedDomain&       domain,
-    const grid::Grid3DDataVec< ScalarType, 3 >& coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >& coords_radii,
-    const Parameters&                           prm )
+io::StepAndTime load_temperature_checkpoint(
+    linalg::VectorW1Vec< ScalarType, 3 >& u_velocity,
+    linalg::VectorW1Scalar< ScalarType >& T,
+    const grid::shell::DistributedDomain& domain,
+    const Parameters&                     prm )
 {
     using util::logroot;
 
@@ -447,7 +444,8 @@ void load_temperature_checkpoint(
     {
         Kokkos::abort( metadata_result.error().c_str() );
     }
-    const auto& metadata = metadata_result.unwrap();
+    const auto& metadata                  = metadata_result.unwrap();
+    const bool  checkpoint_is_dimensional = ( metadata.is_dimensional == 1 );
 
     if ( metadata.is_dimensional == -1 )
     {
@@ -457,14 +455,14 @@ void load_temperature_checkpoint(
                 << std::endl;
     }
 
-    else if ( static_cast< bool >( metadata.is_dimensional ) != prm.devel_parameters.output_dimensional )
+    else if ( checkpoint_is_dimensional != prm.devel_parameters.output_dimensional )
     {
         logroot
             << "\nWARNING: Read and write checkpoint details are inconsistent - one is dimensional, one is nondimensional.\n"
             << std::endl;
     }
 
-    if ( static_cast< bool >( metadata.is_dimensional ) && prm.devel_parameters.nondimensional_input )
+    if ( checkpoint_is_dimensional && prm.devel_parameters.nondimensional_input )
     {
         logroot
             << "\n Nondimensional input selected, but the checkpoint you are trying to read is dimensional. This will produce garbage. Exiting..."
@@ -488,16 +486,20 @@ void load_temperature_checkpoint(
 
     // Read checkpoint model time and timestep. We read both, because
     // prm.io_parameters.checkpoint_step might be either model_time or timestep.
+    io::StepAndTime state{ 0, 0.0 }; // defaults when not continuing
     if ( prm.io_parameters.continue_simulation )
-        io::read_xdmf_step_and_time(
-            checkpoint_dir, prm.io_parameters.checkpoint_step, return_timestep, return_model_time );
+    {
+        state = io::read_xdmf_step_and_time( checkpoint_dir, prm.io_parameters.checkpoint_step );
+    }
 
     // Nondimensionalise checkpoint, if necessary
-    if ( metadata.is_dimensional )
+    if ( checkpoint_is_dimensional )
     {
         scale( T.grid_data(), ScalarType( 1 ) / prm.boundary_parameters.delta_T_K );
         scale( u_velocity.grid_data(), ScalarType( 1 ) / prm.physics_parameters.calc_cm_per_year );
     }
+
+    return state;
 }
 
 } // namespace terra::mantlecirculation
