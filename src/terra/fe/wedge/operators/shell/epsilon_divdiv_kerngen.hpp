@@ -46,30 +46,12 @@ inline int g_epsdivdiv_r_passes_override = 0;
 // small levels are launch-latency bound, two launches cost more than the faster kernel saves.
 inline int g_epsdivdiv_hybrid_min_blocks = 1000;
 
-inline int g_edd_prof         = 0;
 inline int g_edd_penalty_mode = 1;
 /// (agent BF-C, from EpsilonDivDivKerngenHG) 1-point wedge hourglass control: C of the stabilisation
 /// eps_w = C * k * |det J| * sum_n |grad N_n|^2 / 8 on the two hourglass patterns (xi-1/3) zeta, (eta-1/3) zeta,
 /// added to every operator instance (system, preconditioner, all levels, every BC set). 0 = off (old operator).
 inline double g_edd_hg_c = 0.0;
 inline int g_edd_fsfs_hybrid  = 1;
-//  TERRA_EDD_TILE=lat,r,passes   tile override for the GPU kernels (PVC tile sweep); TERRA_EDD_HYB_MIN=n split
-//                            dispatch threshold in tiles (default 1000).
-inline int g_edd_tile_env = []() {
-    if ( const char* e = nullptr )
-    {
-        int a = 0, b = 0, c = 0;
-        if ( std::sscanf( e, "%d,%d,%d", &a, &b, &c ) == 3 )
-        {
-            g_epsdivdiv_lat_tile_override = a;
-            g_epsdivdiv_r_tile_override   = b;
-            g_epsdivdiv_r_passes_override = c;
-        }
-    }
-    if ( const char* e = nullptr )
-        g_epsdivdiv_hybrid_min_blocks = std::atoi( e );
-    return 0;
-}();
 
 /**
  * @brief Matrix-free / matrix-based epsilon-div-div operator on wedge elements in a spherical shell.
@@ -148,9 +130,6 @@ class EpsilonDivDivKerngen
     BoundaryConditions                                       bcs_;   ///< CMB and SURFACE boundary conditions
 
     bool diagonal_; ///< If true, apply diagonal-only action
-    void ( *apply_hook_ )( void*, const SrcVectorType&, DstVectorType&, bool ) = nullptr;
-    void* apply_hook_ctx_ = nullptr;
-    bool  in_hook_        = false;
     /// When true, replace the per-cell coefficient with a per-wedge constant.
     /// Mean kind chosen by eta_homogenization_mean_:
     ///   1 = harmonic mean of eta  (k_eval = harmonic mean of k=eta)
@@ -785,15 +764,6 @@ class EpsilonDivDivKerngen
     void set_diagonal( bool v ) { diagonal_ = v; }
     linalg::OperatorApplyMode         s2_apply_mode() const { return operator_apply_mode_; }
     linalg::OperatorCommunicationMode s2_comm_mode() const { return operator_communication_mode_; }
-    /// search2 CLEAN-H ch5 (S2_MFG): replace the non-diagonal apply by an external function (matrix-free Galerkin
-    /// R A_f P). Raw pointers only (the class is copied into device lambdas). Called with Replace + communicate.
-    using ApplyHookFn = void ( * )( void*, const SrcVectorType&, DstVectorType&, bool );
-    void set_apply_hook( ApplyHookFn f, void* ctx )
-    {
-        apply_hook_     = f;
-        apply_hook_ctx_ = ctx;
-    }
-    bool has_apply_hook() const { return apply_hook_ != nullptr; }
 
     /// Toggle per-cell coefficient homogenization (mean kind via set_eta_homogenization_mean).
     void set_homogenize_eta_per_cell( bool v ) { homogenize_eta_per_cell_ = v; }
@@ -1089,20 +1059,6 @@ class EpsilonDivDivKerngen
     void apply_impl( const SrcVectorType& src, DstVectorType& dst )
     {
         util::Timer timer_apply( "epsilon_divdiv_apply" );
-        if ( apply_hook_ && !diagonal_ && !in_hook_ )
-        {
-            util::Timer timer_hook( "s2_mfg_galerkin_apply" );
-            const auto am = operator_apply_mode_;
-            const auto cm = operator_communication_mode_;
-            operator_apply_mode_         = linalg::OperatorApplyMode::Replace;
-            operator_communication_mode_ = linalg::OperatorCommunicationMode::CommunicateAdditively;
-            in_hook_                     = true;
-            apply_hook_( apply_hook_ctx_, src, dst, am == linalg::OperatorApplyMode::Add );
-            in_hook_                     = false;
-            operator_apply_mode_         = am;
-            operator_communication_mode_ = cm;
-            return;
-        }
 
         if ( operator_apply_mode_ == linalg::OperatorApplyMode::Replace )
         {
@@ -1256,8 +1212,6 @@ class EpsilonDivDivKerngen
         }
 
         terra::kernels::common::vec_fence();
-        if ( g_edd_prof )
-            Kokkos::fence( "edd_prof" );
         timer_kernel.stop();
 
         if ( !hg_fused )
@@ -1266,9 +1220,7 @@ class EpsilonDivDivKerngen
 
         if ( operator_communication_mode_ == linalg::OperatorCommunicationMode::CommunicateAdditively )
         {
-            util::Timer timer_comm(
-                g_edd_prof ? "epsilon_divdiv_comm_L" + std::to_string( lat_refinement_level_ ) :
-                             std::string( "epsilon_divdiv_comm" ) );
+            util::Timer timer_comm( "epsilon_divdiv_comm" );
             terra::communication::shell::send_recv_with_plan( comm_plan_, dst_, recv_buffers_ );
         }
     }
@@ -1473,9 +1425,7 @@ class EpsilonDivDivKerngen
         if ( !( penalty_active_ && !diagonal_ ) )
             return;
 
-        util::Timer timer_penalty(
-            g_edd_prof ? "epsilon_divdiv_penalty_L" + std::to_string( lat_refinement_level_ ) :
-                         std::string( "epsilon_divdiv_penalty" ) );
+        util::Timer timer_penalty( "epsilon_divdiv_penalty" );
 
         if ( g_edd_penalty_mode == 1 )
         {
