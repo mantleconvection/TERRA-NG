@@ -138,12 +138,10 @@ inline Coeffs make_coeffs( const Params& p )
 {
     Coeffs c;
     c.prm = p;
-    if ( p.forcing == Forcing::SMOOTH )
-    {
+
         c.lo = p.freeslip ? smooth_fs( p.Rp, p.Rm, p.k, p.l, gravity, 1.0 ) : smooth_ns( p.Rp, p.Rm, p.k, p.l, gravity, 1.0 );
         finish( c.lo, p, true );
         c.hi = c.lo;
-    }
 
     return c;
 }

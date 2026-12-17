@@ -218,8 +218,7 @@ void rotation_deflation_field(
         int    n = 0;
     } nd;
     for ( const double t : nodes )
-        if ( nd.n < 16 )
-            nd.t[nd.n++] = t;
+        nd.t[nd.n++] = t;
     const int  j     = idx / 3;
     const int  k     = idx % 3;
     auto       zg    = z.grid_data();
@@ -484,8 +483,7 @@ class VelocityDeflation
         {
             gen_( j, tz );
             const auto zg = tz.grid_data();
-            if ( float_z_ )
-            {
+
                 Kokkos::parallel_for(
                     "deflation_round",
                     Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
@@ -495,7 +493,7 @@ class VelocityDeflation
                             zg( sd, x, y, r, c ) = double( float( zg( sd, x, y, r, c ) ) );
                     } );
                 Kokkos::fence();
-            }
+
             linalg::apply( A, tz, tw );
             const auto wg   = tw.grid_data();
             auto       Zb   = Zb_;

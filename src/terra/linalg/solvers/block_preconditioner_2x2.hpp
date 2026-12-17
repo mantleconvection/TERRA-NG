@@ -244,7 +244,6 @@ class BlockTriangularPreconditioner2x2
   private:
     void solve_inner( SolutionVectorType& x, const RHSVectorType& b )
     {
-        if ( *replacement_ )
         {
             const long k = ( *replacement_calls_ )++;
             if ( *replacement_period_ <= 0 || ( k % *replacement_period_ ) < *replacement_count_ )

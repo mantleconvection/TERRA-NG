@@ -251,8 +251,7 @@ class StokesContext
         bcs_[0]                    = bcs[0];
         bcs_[1]                    = bcs[1];
         fe::wedge::operators::shell::g_edd_hg_c = prm.stokes_solver_parameters.hourglass_c; // agent BF-C
-        if ( prm.stokes_solver_parameters.hourglass_c > 0 )
-            util::logroot << "EpsDivDiv hourglass control C = " << prm.stokes_solver_parameters.hourglass_c
+        util::logroot << "EpsDivDiv hourglass control C = " << prm.stokes_solver_parameters.hourglass_c
                           << " (all EpsDivDiv instances, all levels)" << std::endl;
         const int   lat_sdr        = ( prm.mesh_parameters.lat_sdr >= 0 ) ? prm.mesh_parameters.lat_sdr :
                                                                             prm.mesh_parameters.refinement_level_subdomains;
@@ -460,13 +459,12 @@ class StokesContext
         if ( fsfs_ )
         {
             K_->block_11().set_penalty_epsilon( prm_.stokes_solver_parameters.penalty_epsilon );
-            if ( prm_.stokes_solver_parameters.precond_no_penalty > 0 )
-            {
+
                 A_prec_.emplace( K_->block_11() );
                 A_prec_->disable_penalty();
                 logroot << "Preconditioner operators without the fs/fs rotation penalty (mode "
                         << prm_.stokes_solver_parameters.precond_no_penalty << ")" << std::endl;
-            }
+
             rotations_ = std::make_shared< RigidRotations< ScalarType > >(
                 *domains_[velocity_level_],
                 ownership_mask_[velocity_level_],
@@ -475,8 +473,7 @@ class StokesContext
                 boundary_mask_[velocity_level_],
                 freeslip_normals_cmb_,
                 freeslip_normals_surface_ );
-            if ( prm_.stokes_solver_parameters.rotation_free_operator )
-                K_->set_velocity_output_projection(
+            K_->set_velocity_output_projection(
                     [rot = rotations_]( linalg::VectorW1Vec< ScalarType >& v ) { rot->project( v ); } );
             logroot << "Free-slip/free-slip: rigid rotations projected out of rhs, preconditioner and solution; "
                        "penalty eps = "
@@ -815,8 +812,7 @@ class StokesContext
         prec_stokes_ = std::make_unique< PrecStokes >(
             A_pc(), *pmass_, K_->block_12(), triangular_prec_tmp_, vel_prec, *inv_lumped_pmass_ );
 
-        if ( prm_.stokes_solver_parameters.mono_multigrid )
-            setup_monolithic_multigrid();
+        setup_monolithic_multigrid();
 
         // ---------------- Outer FGMRES ----------------
         logroot << "Setting up FGMRES ... (Krylov basis precision: " << ( use_float_basis_ ? "single" : "double" )
@@ -907,8 +903,7 @@ class StokesContext
         util::Timer timer_visc_update( "viscosity_update" );
         linalg::assign( eta_[velocity_level_], e );
         gn_stress_modify_eta_();
-        if ( prm_.stokes_solver_parameters.refresh_preconditioner_viscosity )
-            refresh_preconditioner_viscosity();
+        refresh_preconditioner_viscosity();
     }
     double g3_eta_min() const { return gn_eta_min_; }
     double g3_eta_max() const { return gn_eta_min_ * gn_contrast_; }
@@ -941,8 +936,7 @@ class StokesContext
                 prm_.physics_parameters.viscosity_parameters.max_viscosity } );
         Kokkos::fence();
         gn_stress_modify_eta_();
-        if ( prm_.stokes_solver_parameters.refresh_preconditioner_viscosity )
-            refresh_preconditioner_viscosity();
+        refresh_preconditioner_viscosity();
     }
 
     /// Agent GN (stress tests, opt-in via environment, inert by default):
@@ -1463,7 +1457,6 @@ class StokesContext
             gn_nlat_ = nlat;
             // (search2 CLEAN-R r5) --stokes-s2-gates 1, gate A: free slip AND lateral viscosity contrast (max over subdomains and
             // radial layers of max/min eta within the layer) > 1e4 -> kd bound floor 1.05 on all levels, else the configured floor
-            if ( prm_.stokes_solver_parameters.s2_gates > 0 )
             {
                 double latc = 1.0;
                 Kokkos::parallel_reduce(
@@ -1504,7 +1497,6 @@ class StokesContext
                 // (search2 CLEAN-S s2) S2_KDEEP_GATE=cmax[,lmax[,fsonly]]: deep K levels (HS_KMIN) only where the measured
                 // global viscosity contrast <= cmax, lateral neighbour ratio <= lmax and (fsonly) free slip; else plain cycle
                 static const char* e_kg = "3e5,1e300,1";
-                if ( e_kg && *e_kg )
                 {
                     double v[3] = { 1e300, 1e300, 0 };
                     {
@@ -1528,7 +1520,6 @@ class StokesContext
                 // slip); free slip with measured global viscosity contrast < cmin_fs gets 1. S2_CGC_LOWER=d1[,dk]: fine-1 / deeper
                 // levels, only where the fine scale is active. Default off (1).
                 static const char* e_cf = "0.7,1,1,0,1e300,1e300,10";
-                if ( e_cf && *e_cf )
                 {
                     double v[7] = { 1, 1, 1, 0, 1e300, 1e300, 0 };
                     {
@@ -1564,7 +1555,6 @@ class StokesContext
             {
                 // (search2 CLEAN-S s2) S2_FPRE_GATE=lmax,n: lateral neighbour ratio < lmax -> n finest-level pre-smoothing sweeps
                 static const char* e_fp = "10,1";
-                if ( e_fp && *e_fp )
                 {
                     char*        end = nullptr;
                     const double lm  = std::strtod( e_fp, &end );
@@ -1595,7 +1585,6 @@ class StokesContext
                     return true;
                 };
                 static const char* e_g = "1";
-                if ( e_g && std::atoi( e_g ) > 0 )
                 {
                     const int    Ll  = prm_.mesh_parameters.refinement_level_mesh_max;
                     const int    Lr  = Ll + prm_.mesh_parameters.radial_extra_levels;
@@ -1629,15 +1618,13 @@ class StokesContext
             const bool kab_rad_ok = !( e_kr && *e_kr ) || nrad < std::atof( e_kr );
             if ( e_kab && !fsfs_ )
                 util::logroot << "S2 kdlat all-BC: radial ratio " << nrad << ( kab_rad_ok ? " -> rule applies" : " -> exact probing" ) << std::endl;
-            if ( hs_t > 0 && ( fsfs_ || ( e_kab && std::atoi( e_kab ) > 0 && kab_rad_ok ) ) )
-            {
+
                 hs_kd_fast_override = nlat < hs_t ? 1 : -1;
                 util::logroot << "HS kd probing: lateral ratio " << nlat << ( hs_kd_fast_override == 1 ? " < " : " >= " ) << hs_t
                               << " -> " << ( hs_kd_fast_override == 1 ? "interior-only (kd_fast 1)" : "configured" ) << std::endl;
-            }
+
             // (search2 CLEAN-R r6) --stokes-s2-gates 1, gate B narrowed: radius ratio outside [0.45, 0.65] AND lateral
             // viscosity neighbour ratio > 2 (env S2_GATE_B_NLAT) -> fine line smoother; else plain Jacobi-Chebyshev
-            if ( prm_.stokes_solver_parameters.s2_gates > 0 )
             {
                 const double rr  = prm_.mesh_parameters.radius_min / prm_.mesh_parameters.radius_max;
                 const char*  e_b = nullptr;
@@ -1700,8 +1687,7 @@ class StokesContext
                 prm_.stokes_solver_parameters.gca_bc > 0,
                 linalg::solvers::InterpolationMode::Constant,
                 ( level == num_levels_ - 2 ) ? &K_->block_11() : &A_c_[level + 1] );
-            if ( prm_.stokes_solver_parameters.gca == 1 && prm_.stokes_solver_parameters.gca_fast > 0 )
-                A_c_[level].bake_stored_matrices();
+            A_c_[level].bake_stored_matrices();
         }
         Kokkos::fence();
     }
@@ -1728,8 +1714,7 @@ class StokesContext
             }
         }
         const int mean_kind = cx_gate ? ( nullptr ? std::atoi( nullptr ) : 0 ) : ( geo_on ? spv.hc_robust_coarse_mean : spv.coarse_viscosity_mean );
-        if ( spv.s2_stiff_gate > 0 )
-            util::logroot << "CX gate: free slip " << fsfs_ << ", stiff fraction " << cx_stiff_frac_ << ( cx_gate ? " > " : " <= " )
+        util::logroot << "CX gate: free slip " << fsfs_ << ", stiff fraction " << cx_stiff_frac_ << ( cx_gate ? " > " : " <= " )
                           << spv.s2_stiff_gate << " -> coarse viscosity mean " << mean_kind << std::endl;
         const double rh_ratio = spv.coarse_visc_radial_harmonic;
 
@@ -1838,8 +1823,7 @@ class StokesContext
         // 1b. agent GC: cell-local (Q0) coarse viscosity for the coarse viscous operators.
 
         // 2. Galerkin coarse operators, if used (agent GC: also without prec_11_, the mono cycles use A_c_).
-        if ( prm_.stokes_solver_parameters.gca > 0 && !A_c_.empty() )
-            assemble_gca_();
+        assemble_gca_();
         if ( prec_11_ )
         {
             // 3. Jacobi diagonals of the smoothers (the smoothers share these views).
@@ -1894,8 +1878,7 @@ class StokesContext
         ++viscosity_epoch_;
         // 7. Monolithic multigrid: its 1/eta pressure masses and smoother bounds.
 
-        if ( mono_lp_refresh_ )
-            mono_lp_refresh_( eta_ );
+        mono_lp_refresh_( eta_ );
 
         cx2_setup_( cx_gate );
     }
@@ -2064,8 +2047,7 @@ class StokesContext
             linalg::apply( mass_rhs, stok_vecs_["f"].block_2() );
         }
 
-        if ( compressible )
-            inv_lumped_pmass_->calibrate_laplacian_weight( stok_vecs_["f"].block_2() );
+        inv_lumped_pmass_->calibrate_laplacian_weight( stok_vecs_["f"].block_2() );
         assemble_dirichlet_BCs( u_dirichlet );
 
         // Project out pressure average
@@ -2170,7 +2152,6 @@ class StokesContext
         // S2_FB_MIN on), or is still above S2_FB_ER at iteration S2_FB_E (early rule, 0 = off), restart FGMRES from
         // the current iterate with the block-triangular preconditioner (velocity V-cycle + pressure mass Schur).
         const bool fb_on = 1 > 0 && !use_float_basis_ && stokes_fgmres_double_;
-        if ( fb_on )
         {
             const int    W   = int( 30 );
             const double F   = 2;
@@ -2180,8 +2161,7 @@ class StokesContext
             auto         hist = std::make_shared< std::vector< double > >();
             stokes_fgmres_double_->set_switch(
                 [=]( int it, double rel ) {
-                    if ( int( hist->size() ) <= it )
-                        hist->resize( it + 1, -1.0 );
+                    hist->resize( it + 1, -1.0 );
                     ( *hist )[it] = rel;
 
                     if ( it >= MN && it >= W && ( *hist )[it - W] > 0 && ( *hist )[it - W] / rel < F )
@@ -2204,7 +2184,6 @@ class StokesContext
             ::terra::linalg::solvers::solve( *stokes_fgmres_float_, *K_, stok_vecs_["u"], stok_vecs_["f"] );
         else
             ::terra::linalg::solvers::solve( *stokes_fgmres_double_, *K_, stok_vecs_["u"], stok_vecs_["f"] );
-        if ( fb_on )
         {
             stokes_fgmres_double_->set_switch( nullptr, nullptr );
             const auto& sp = prm_.stokes_solver_parameters;
@@ -2216,8 +2195,7 @@ class StokesContext
         {
             const double nu0 = "2" ? double( linalg::norm_2( stok_vecs_["u"].block_1() ) ) : 0.0;
             const double ur  = rotations_->project( stok_vecs_["u"].block_1() );
-            if ( "2" )
-                util::logroot << "[x7-rot] net rotation removed after the solve: " << ur << " (|u| " << nu0 << ")" << std::endl;
+            util::logroot << "[x7-rot] net rotation removed after the solve: " << ur << " (|u| " << nu0 << ")" << std::endl;
         }
 
         // Keep the residual history, the table is cleared below.
@@ -2231,8 +2209,7 @@ class StokesContext
 
                 return std::get< int >( v );
 };
-            if ( row.count( "iteration" ) && row.count( "relative_residual" ) && row.count( "absolute_residual" ) )
-                last_residual_history_.push_back(
+            last_residual_history_.push_back(
                     { static_cast< int >( num( row.at( "iteration" ) ) ),
                       num( row.at( "relative_residual" ) ),
                       num( row.at( "absolute_residual" ) ) } );
@@ -2327,8 +2304,7 @@ class StokesContext
             std::stringstream ss( sp.velocity_deflation_nodes );
             std::string       item;
             while ( std::getline( ss, item, ',' ) )
-                if ( !item.empty() )
-                    nodes.push_back( std::stod( item ) );
+                nodes.push_back( std::stod( item ) );
         }
         if ( nodes.empty() || nodes.size() > 16 )
             Kokkos::abort( "--stokes-velocity-deflation-nodes: 1 to 16 nodes" );
@@ -2407,7 +2383,6 @@ class StokesContext
             settings.line_levels        = sp.mono_line_levels;
             // (search2 CLEAN-R r5) --stokes-s2-gates 1, gate B: radius ratio r_min/r_max outside [0.45, 0.65] (stretched cells of
             // thick/thin shells) -> radial-line velocity smoother on the finest level (line-mode 1, levels 1); Earth ratio unchanged
-            if ( sp.s2_gates > 0 && settings.line_mode == 0 )
             {
                 const double rr = prm_.mesh_parameters.radius_min / prm_.mesh_parameters.radius_max;
                 const bool   gB = rr < 0.45 || rr > 0.65;
@@ -2494,25 +2469,21 @@ class StokesContext
         settings.low_max_level   = sp.mono_low_max_level;
         settings.kd_max_level = sp.mono_kd_max_level;
         settings.kd_theta = sp.mono_kd_theta;
-        if ( !sp.mono_kd_theta_levels.empty() )
         {
             std::stringstream ss( sp.mono_kd_theta_levels );
             std::string       item;
             while ( std::getline( ss, item, ',' ) )
                 settings.kd_theta_levels.push_back( std::stod( item ) );
         }
-        if ( sp.mono_kd_relative )
         {
             // (GN, HC) --stokes-mono-kd-relative 1: levels relative to the fine velocity level, so a config holds at every level
             const int fine   = velocity_level_;
             settings.kd_min_level = fine - sp.mono_kd_min_level;
             settings.kd_max_level = sp.mono_kd_max_level >= 1000 ? 1000 : fine - sp.mono_kd_max_level;
-            if ( !settings.kd_theta_levels.empty() )
             {
                 std::vector< double > abs( std::max( fine, 0 ), -1.0 ); // [vl - 1]
                 for ( int i = 0; i < static_cast< int >( settings.kd_theta_levels.size() ); ++i )
-                    if ( fine - i >= 1 )
-                        abs[fine - i - 1] = settings.kd_theta_levels[i];
+                    abs[fine - i - 1] = settings.kd_theta_levels[i];
                 settings.kd_theta_levels = abs;
             }
             util::logroot << "HC kd-relative: fine vl " << fine << ", kd on vl " << settings.kd_min_level << " .. "
@@ -2573,8 +2544,7 @@ class StokesContext
                 };
                 mono_lp_kw_ = [m]( double a ) { m->set_cx_kw( a ); };
 
-                if ( sp.gca == 1 && sp.gca_fast > 0 )
-                    m->set_baked_source( &A_c_, sp.gca_pmass > 0 );
+                m->set_baked_source( &A_c_, sp.gca_pmass > 0 );
                 mono_lp_apply_   = [m]( auto& x, const auto& b ) { m->apply( x, b ); };
                 mono_lp_refresh_ = [m]( const auto& e ) { m->refresh_viscosity( e ); };
                 mono_lp_robust_  = [m]( const bool r ) { m->set_robust( r ); };
@@ -2740,7 +2710,6 @@ class StokesContext
     std::vector< linalg::VectorW1Vec< ScalarType > > dz_;
     Eigen::MatrixXd                                   dEinv_;
     std::optional< linalg::VectorW1Vec< ScalarType > > dz_t1_, dz_t2_, dz_t3_;
-
 
     // Inputs stored BY VALUE so this context owns its dependencies and isn't
     // tied to the lifetime/identity of the mc.cpp locals.  Vectors-of-views
@@ -3232,7 +3201,6 @@ class StokesContext
                 for ( int m = 0; m < NM; ++m )
                 {
                     double w[3] = { 0, 0, 0 };
-                    if ( m < 6 )
                     {
                         double Y[3];
                         for ( int d = 0; d < 3; ++d )
@@ -3321,7 +3289,6 @@ class StokesContext
         blk_cnm_ = NM * nsel;
         blk_c_   = true;
         const double t_ent = MPI_Wtime() - t0;
-        if ( !blk_t1_ )
         {
             auto mk = [this]( const char* name ) {
                 return linalg::VectorW1IsoW2W1< ScalarType >(
@@ -3406,13 +3373,11 @@ class StokesContext
                 util::Timer timer( "cx6_blk_apply" );
                 auto&       t1 = *blk_t1_;
                 auto&       t2 = *blk_t2_;
-                if ( blk_mode_ & 1 )
                 {
                     const Eigen::VectorXd c = blk_Einv_ * blk_dots_( b.block_1() );
                     linalg::assign( t1, ScalarType( 0 ) );
                     blk_axpy_( t1.block_1(), c );
-                    if ( blk_rotp_ && rotations_ ) // S2_BLK_ROTP: no net rotation in the coarse correction
-                        rotations_->project( t1.block_1() );
+                    rotations_->project( t1.block_1() );
                     linalg::apply( *K_, t1, t2 );
                     linalg::lincomb( t2, { ScalarType( 1 ), ScalarType( -1 ) }, { b, t2 } );
 
@@ -3474,8 +3439,7 @@ class StokesContext
 
     void m5_correct_( linalg::VectorW1IsoW2W1< ScalarType >& x, const linalg::VectorW1IsoW2W1< ScalarType >& b )
     {
-        if ( m5_state_ == 0 )
-            m5_setup_();
+        m5_setup_();
         return;
 }
 
@@ -3491,8 +3455,7 @@ class StokesContext
             return;
         if ( 2 > 0 && cx_stiff_frac_ <= 0.05 ) // S2_BLK_FMAX: compact inclusions only
             blk_setup_();
-        else if ( 2 > 0 )
-            util::logroot << "X7 blocks: stiff fraction " << cx_stiff_frac_ << " > S2_BLK_FMAX -> off" << std::endl;
+        util::logroot << "X7 blocks: stiff fraction " << cx_stiff_frac_ << " > S2_BLK_FMAX -> off" << std::endl;
 
         const int sweeps = int( 0 );
         // cx3 surface gate: S2_CX_SURF_MAX s > 0: the weighted Krylov settings (WK, KW) only when the stiff surface
@@ -3512,13 +3475,12 @@ class StokesContext
         if ( wk_on && 1 > 0 && stokes_fgmres_double_ )
         {
             const double a = 0.5, bb = 1;
-            if ( !cx_ws_ )
-            {
+
                 cx_ws_.emplace( "cx_ws", *domains_[velocity_level_], *domains_[pressure_level_], ownership_mask_[velocity_level_],
                                 ownership_mask_[pressure_level_] );
                 cx_wsi_.emplace( "cx_wsi", *domains_[velocity_level_], *domains_[pressure_level_], ownership_mask_[velocity_level_],
                                  ownership_mask_[pressure_level_] );
-            }
+
             auto       wu = cx_ws_->block_1().grid_data();
             auto       wp = cx_ws_->block_2().grid_data();
             const auto du = inverse_diagonals_[velocity_level_].grid_data();

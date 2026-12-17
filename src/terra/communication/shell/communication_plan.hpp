@@ -378,19 +378,16 @@ class ShellBoundaryCommPlan
 
         // Local and remote packing both read the original grid state.  Keep
         // those reads in the packing phase before any reduction modifies data.
-        if ( fused )
-            pack_remote_sends_fused_( data ); // remote and local chunks
+        pack_remote_sends_fused_( data ); // remote and local chunks
 
-        if ( late_irecv )
-            post_irecvs_();
+        post_irecvs_();
         post_isends_();
 
         // Reduce the snapshotted local chunks while MPI progresses.
 
         // Waitany loop: for each remote recv as it lands, unpack its chunks
         // directly from the flat per-rank recv buffer. Sends are drained at end.
-        if ( fused )
-            wait_and_unpack_remote_fused_( data, reduction );
+        wait_and_unpack_remote_fused_( data, reduction );
 
     }
 
@@ -625,13 +622,11 @@ class ShellBoundaryCommPlan
         recv_base_.clear();
         long send_flat = 0, recv_flat = 0;
         for ( const auto& [rank, total] : send_total_by_rank_ )
-            if ( total > 0 )
             {
                 send_base_[rank] = static_cast< int >( send_flat );
                 send_flat += total;
             }
         for ( const auto& [rank, total] : recv_total_by_rank_ )
-            if ( total > 0 )
             {
                 recv_base_[rank] = static_cast< int >( recv_flat );
                 recv_flat += total;
@@ -706,7 +701,6 @@ class ShellBoundaryCommPlan
                 hs( a ).offset += send_base_.at( rank );
             }
         }
-        if ( nl > 0 )
         {
             auto hv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), local_pack_chunks_device_ );
             for ( std::size_t i = 0; i < nl; ++i, ++a )
@@ -725,7 +719,6 @@ class ShellBoundaryCommPlan
                 hr( a ).offset += static_cast< int >( S ) + recv_base_.at( rank );
             }
         }
-        if ( nl > 0 )
         {
             auto hv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), local_unpack_chunks_device_ );
             for ( std::size_t i = 0; i < nl; ++i, ++a )
@@ -1040,8 +1033,7 @@ class ShellBoundaryCommPlan
     void pack_remote_sends_fused_( const GridDataType& data ) const
     {
         util::Timer timer( "ShellBoundaryCommPlan::pack_remote" );
-        if ( n_send_all_ > 0 )
-            detail::launch_pack_chunks_batched< VecDim >(
+        detail::launch_pack_chunks_batched< VecDim >(
                 "pack_all_fused", data, big_, Kokkos::subview( send_pack_all_, Kokkos::make_pair( 0, n_send_all_ ) ) );
         Kokkos::fence( "pack_rank_send_buffers" );
 
@@ -1050,18 +1042,15 @@ class ShellBoundaryCommPlan
     void wait_and_unpack_remote_fused_( const GridDataType& data, CommunicationReduction reduction ) const
     {
         util::Timer timer( "ShellBoundaryCommPlan::waitall" );
-        if ( recv_req_count_ > 0 )
-            MPI_Waitall( recv_req_count_, data_recv_requests_.data(), MPI_STATUSES_IGNORE );
+        MPI_Waitall( recv_req_count_, data_recv_requests_.data(), MPI_STATUSES_IGNORE );
 
-        if ( n_recv_all_ > 0 )
-            detail::launch_unpack_chunks_batched< VecDim >(
+        detail::launch_unpack_chunks_batched< VecDim >(
                 "unpack_all_fused",
                 data,
                 big_,
                 Kokkos::subview( recv_unpack_all_, Kokkos::make_pair( 0, n_recv_all_ ) ),
                 reduction );
-        if ( send_req_count_ > 0 )
-            MPI_Waitall( send_req_count_, data_send_requests_.data(), MPI_STATUSES_IGNORE );
+        MPI_Waitall( send_req_count_, data_send_requests_.data(), MPI_STATUSES_IGNORE );
     }
 
     void post_isends_() const

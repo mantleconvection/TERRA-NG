@@ -96,7 +96,7 @@ class Multigrid
     std::map< int, S2Diag > s2_diag_;
     // search2 CLEAN-H m19 S2_WDAMP w (default 1 = off): every coarse correction on a W level (gamma > 1) is scaled by w.
     static double s2_wdamp_() { static const double v = nullptr ? std::atof( nullptr ) : 1.0; return v; }
-    static int s2_lvdiag_on_() { static const int v = nullptr ? std::atoi( nullptr ) : 0; return v; }
+
     template < typename OpT >
     void s2_lvdiag_( OpT& Ac, int l )
     {

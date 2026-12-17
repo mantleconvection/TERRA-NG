@@ -145,9 +145,6 @@ class MonoLowPrec
 
         compute_inverse_diagonals_();
 
-        if ( const char* e = nullptr; e && std::atoi( e ) > 0 )
-            check_operators_( domains, coords_shell, coords_radii, ownership_mask, boundary_mask, bcs, eta, freeslip_normals );
-
         const typename MonoF::Hierarchy h{ domains,
                                            coords_shell_f_,
                                            coords_radii_f_,
@@ -202,8 +199,7 @@ class MonoLowPrec
     {
         convert_eta_( eta );
         convert_q0_();
-        if ( copy_baked_ )
-            copy_baked_();
+        copy_baked_();
         set_penalties_();
         compute_inverse_diagonals_();
 
@@ -255,69 +251,6 @@ class MonoLowPrec
     }
 
   private:
-    /// Debug: the float operators against double operators of the same discretisation on a random vector.
-    void check_operators_(
-        const std::vector< std::shared_ptr< grid::shell::DistributedDomain > >&       domains,
-        const std::vector< grid::Grid3DDataVec< double, 3 > >&                         coords_shell,
-        const std::vector< grid::Grid2DDataScalar< double > >&                         coords_radii,
-        const std::vector< grid::Grid4DDataScalar< grid::NodeOwnershipFlag > >&        ownership_mask,
-        const std::vector< grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag > >& boundary_mask,
-        grid::shell::BoundaryConditions&                                               bcs,
-        const std::vector< linalg::VectorW1Scalar< double > >&                         eta,
-        const std::optional< std::pair< grid::Grid3DDataVec< double, 3 >, grid::Grid3DDataVec< double, 3 > > >& nrm )
-    {
-        using namespace fe::wedge::operators::shell;
-        const int fine = velocity_level_;
-        linalg::VectorW1Scalar< double > eta_s( "chk_eta", *domains[fine], ownership_mask[fine] );
-        linalg::assign( eta_s, eta[fine] );
-        linalg::lincomb( eta_s, { 1.0 / s_ }, { eta_s } );
-        EpsilonDivDivKerngen< double, 3, double > Ad(
-            *domains[fine], coords_shell[fine], coords_radii[fine], boundary_mask[fine], eta_s.grid_data(), bcs, false );
-        GradientKerngen< double >   Gd( *domains[fine], *domains[fine - 1], coords_shell[fine], coords_radii[fine], boundary_mask[fine], bcs );
-        DivergenceKerngen< double > Bd( *domains[fine], *domains[fine - 1], coords_shell[fine], coords_radii[fine], boundary_mask[fine], bcs );
-        if ( nrm )
-        {
-            Ad.set_freeslip_normals( nrm->first, nrm->second );
-            Gd.set_freeslip_normals( nrm->first, nrm->second );
-            Bd.set_freeslip_normals( nrm->first, nrm->second );
-        }
-        linalg::VectorW1Vec< double >    ud( "chk_ud", *domains[fine], ownership_mask[fine] ), yd( "chk_yd", *domains[fine], ownership_mask[fine] ),
-            yd2( "chk_yd2", *domains[fine], ownership_mask[fine] );
-        linalg::VectorW1Scalar< double > pd( "chk_pd", *domains[fine - 1], ownership_mask[fine - 1] ),
-            qd( "chk_qd", *domains[fine - 1], ownership_mask[fine - 1] ), qd2( "chk_qd2", *domains[fine - 1], ownership_mask[fine - 1] );
-        VVecF uf( "chk_uf", *domains[fine], ownership_mask[fine] ), yf( "chk_yf", *domains[fine], ownership_mask[fine] );
-        PVecF pf( "chk_pf", *domains[fine - 1], ownership_mask[fine - 1] ), qf( "chk_qf", *domains[fine - 1], ownership_mask[fine - 1] );
-        linalg::randomize( ud );
-        linalg::randomize( pd );
-        kernels::common::copy_convert( ud.grid_data(), uf.grid_data() );
-        kernels::common::copy_convert( pd.grid_data(), pf.grid_data() );
-        const auto rel_v = [&]( const linalg::VectorW1Vec< double >& ref, const VVecF& got ) {
-            kernels::common::copy_convert( got.grid_data(), yd2.grid_data() );
-            const double nr = linalg::norm_2( ref );
-            linalg::lincomb( yd2, { 1.0, -1.0 }, { yd2, ref } );
-            return std::pair{ nr, linalg::norm_2( yd2 ) / nr };
-        };
-        const auto rel_p = [&]( const linalg::VectorW1Scalar< double >& ref, const PVecF& got ) {
-            kernels::common::copy_convert( got.grid_data(), qd2.grid_data() );
-            const double nr = linalg::norm_2( ref );
-            linalg::lincomb( qd2, { 1.0, -1.0 }, { qd2, ref } );
-            return std::pair{ nr, linalg::norm_2( qd2 ) / nr };
-        };
-        linalg::apply( Ad, ud, yd );
-        linalg::apply( *A_f_, uf, yf );
-        const auto a = rel_v( yd, yf );
-        linalg::apply( Gd, pd, yd );
-        linalg::apply( *G_f_, pf, yf );
-        const auto g = rel_v( yd, yf );
-        linalg::apply( Bd, ud, qd );
-        linalg::apply( *B_f_, uf, qf );
-        const auto b = rel_p( qd, qf );
-        util::logroot << "MONOF_CHECK fine A |y| " << a.first << " rel " << a.second << "  G |y| " << g.first << " rel "
-                      << g.second << "  B |y| " << b.first << " rel " << b.second << std::endl;
-        // diag
-        kernels::common::copy_convert( inv_diag_f_[fine].grid_data(), yd2.grid_data() );
-        util::logroot << "MONOF_CHECK |invdiag_f| " << linalg::norm_2( yd2 ) << " |uf| " << linalg::norm_2( uf ) << std::endl;
-    }
 
     template < typename V >
     static void lincomb_( V& y, const double a )

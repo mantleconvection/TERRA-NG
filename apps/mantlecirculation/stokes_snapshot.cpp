@@ -176,8 +176,7 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
                 std::stringstream ss( value );
                 std::string       item;
                 while ( std::getline( ss, item, ',' ) )
-                    if ( !item.empty() )
-                        sweep.tolerances.push_back( std::stod( item ) );
+                    sweep.tolerances.push_back( std::stod( item ) );
             }
             else if ( key == "--sweep-max-iterations" )
                 sweep.max_iterations = "2000" ? std::atoi( "2000" ) : std::stoi( value ); // search2 CLEAN-H m19 diagnostic override
@@ -524,8 +523,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         { CMB, DIRICHLET },
         { SURFACE, DIRICHLET },
     };
-    if ( prm.boundary_parameters.velocity_bc_cmb == BoundaryConditionsParameters::VelocityBC::FREE_SLIP )
-        grid::shell::set_boundary_condition_flag( bcs, CMB, FREESLIP );
+    grid::shell::set_boundary_condition_flag( bcs, CMB, FREESLIP );
     if ( prm.boundary_parameters.velocity_bc_surface == BoundaryConditionsParameters::VelocityBC::FREE_SLIP )
         grid::shell::set_boundary_condition_flag( bcs, SURFACE, FREESLIP );
 
@@ -565,16 +563,13 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     const int gn_load_level = std::getenv( "TERRA_GN_LOAD_LEVEL" ) ? std::atoi( std::getenv( "TERRA_GN_LOAD_LEVEL" ) ) :
                                                                      prm.mesh_parameters.refinement_level_mesh_max;
     const bool gn_transfer = gn_load_level != prm.mesh_parameters.refinement_level_mesh_max;
-    if ( !gn_transfer )
-    {
+
         { const auto st_ = load_temperature_checkpoint( snapshot.block_1(), T, ( *domains[velocity_level] ), prm ); snapshot_timestep = st_.timestep; snapshot_model_time = ScalarType( st_.model_time ); }
-    }
 
     // Pressure of the snapshot (optional, only used for the snapshot start vector and its residual).
     bool              have_snapshot_pressure = false;
     const std::string xdmf_dir               = prm.io_parameters.checkpoint_dir + "/xdmf";
     const std::string pressure_dir           = prm.io_parameters.checkpoint_dir + "/xdmf_p";
-    if ( !gn_transfer && io::read_xdmf_checkpoint_metadata( pressure_dir ).is_ok() )
     {
         const auto metadata_p = io::read_xdmf_checkpoint_metadata( pressure_dir ).unwrap();
         auto       success_p  = io::read_xdmf_checkpoint_grid(
@@ -586,14 +581,13 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         if ( success_p.is_ok() )
         {
             have_snapshot_pressure = true;
-            if ( metadata_p.is_dimensional == 1 )
-            {
+
                 kernels::common::scale(
                     snapshot.block_2().grid_data(),
                     ScalarType( 1 ) / ( prm.physics_parameters.viscosity_parameters.reference_viscosity *
                                         prm.physics_parameters.characteristic_velocity /
                                         prm.mesh_parameters.mantle_thickness_m ) );
-            }
+
             logroot << "Loaded the snapshot pressure from " << pressure_dir << std::endl;
         }
         else
@@ -625,18 +619,9 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         ScalarType mt2 = 0;
         linalg::assign( gn_guess, ScalarType( 0 ) );
         { const auto st_ = load_temperature_checkpoint( gn_guess.block_1(), T2, ( *domains[velocity_level] ), prm2 ); ts2 = st_.timestep; mt2 = ScalarType( st_.model_time ); }
-        if ( io::read_xdmf_checkpoint_metadata( pressure_dir ).is_ok() )
         {
             const auto metadata_p = io::read_xdmf_checkpoint_metadata( pressure_dir ).unwrap();
-            if ( io::read_xdmf_checkpoint_grid(
-                     pressure_dir,
-                     std::string( "u_p" ),
-                     prm2.io_parameters.checkpoint_step,
-                     *domains[pressure_level],
-                     gn_guess.block_2().grid_data() )
-                     .is_ok() &&
-                 metadata_p.is_dimensional == 1 )
-                kernels::common::scale(
+            kernels::common::scale(
                     gn_guess.block_2().grid_data(),
                     ScalarType( 1 ) / ( prm.physics_parameters.viscosity_parameters.reference_viscosity *
                                         prm.physics_parameters.characteristic_velocity /
@@ -666,11 +651,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
 
     subtract_radial_profile( Tdev, T, T_ref, *domains[velocity_level] );
 
-    if ( prm.physics_parameters.viscosity_parameters.law != ViscosityLaw::CONSTANT )
-    {
         logroot << "Computing the temperature-dependent viscosity ..." << std::endl;
         stokes.update_viscosity( T );
-    }
 
     // agent HB (G3 refresh test): TERRA_HB_ETA_LOAD=<prefix> replaces the fine viscosity by <prefix>_r<rank>.bin
     // (raw dump of --sweep-g3-dump-at, same decomposition) before the first solve: a fresh setup with that viscosity.
@@ -694,7 +676,6 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             metadata.grid_data_files.begin(), metadata.grid_data_files.end(), []( const auto& f ) {
                 return f.grid_name_string == "eta";
             } );
-        if ( has_eta && !gn_transfer )
         {
             VectorW1Scalar< ScalarType > eta_snapshot(
                 "eta_snapshot", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
@@ -706,8 +687,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
                 eta_snapshot.grid_data() );
             if ( success_eta.is_ok() )
             {
-                if ( metadata.is_dimensional == 1 )
-                    kernels::common::scale(
+                kernels::common::scale(
                         eta_snapshot.grid_data(),
                         ScalarType( 1 ) / prm.physics_parameters.viscosity_parameters.reference_viscosity );
                 const ScalarType eta_snapshot_norm = linalg::norm_2( eta_snapshot );
@@ -748,8 +728,6 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             ownership_mask_data[velocity_level],
             ownership_mask_data[pressure_level] );
 
-        if ( sweep.surface_from_snapshot )
-        {
             // The snapshot velocity carries the plate velocities the run applied on the surface.
             // The boundary data vector must vanish away from the surface.
             linalg::assign( *plate_velocities, ScalarType( 0 ) );
@@ -761,7 +739,6 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             logroot << "Surface velocity boundary values taken from the snapshot, max |u_i| "
                     << linalg::norm_inf( plate_velocities->block_1() ) * prm.physics_parameters.calc_cm_per_year
                     << " cm/a" << std::endl;
-        }
 
     }
 
@@ -840,8 +817,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     }
     if ( !prm.boundary_parameters.plate_parameters.apply_plate_velocities )
         logroot << "Surface velocity    : boundary condition of the configuration (no plates)" << std::endl;
-    else if ( sweep.surface_from_snapshot )
-        logroot << "Surface velocity    : from the snapshot" << std::endl;
+    logroot << "Surface velocity    : from the snapshot" << std::endl;
 
     logroot << "Start vector        : " << ( sweep.guess_from_snapshot ? "snapshot" : "zero" ) << std::endl;
     logroot << "Lagged velocity     : " << ( sweep.lagged_from_snapshot ? "snapshot" : "zero" ) << std::endl;
@@ -877,10 +853,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             linalg::assign( u, gn_guess );
         else linalg::assign( u, ScalarType( 0 ) );
 
-        if ( sweep.lagged_from_snapshot )
-        {
             stokes.set_lagged_velocity( snapshot.block_1() );
-        }
 
         stokes.set_krylov_stopping_criteria( tol, ScalarType( 0 ), max_iterations );
         dp_deflation_off_flag() = sweep.deflproof_off_from >= 0 && static_cast< int >( i ) >= sweep.deflproof_off_from;
@@ -904,8 +877,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         const int        iterations    = history.empty() ? 0 : history.back().iteration;
         const bool       converged     = !history.empty() && final_rel <= tol;
 
-        if ( i == 0 )
-            linalg::assign( reference, u );
+        linalg::assign( reference, u );
 
         linalg::lincomb( err_ref, { 1.0, -1.0 }, { u.block_1(), reference.block_1() } );
 
@@ -1138,8 +1110,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             if ( k > 1 && !g3_cold_k )
             {
                 const double r0 = stokes.residual_norm(), f0 = stokes.rhs_norm();
-                if ( r0 > 0 && f0 > 0 )
-                    tol_k = std::min( 0.1, tol * f0 / r0 );
+                tol_k = std::min( 0.1, tol * f0 / r0 );
                 logroot << "G3 picard " << k << ": warm start |f - K u| / |f| " << r0 / f0 << " -> FGMRES relative tolerance " << tol_k
                         << std::endl;
             }
@@ -1171,7 +1142,6 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
 
     // How well does the snapshot state itself satisfy the discrete Stokes system?
     // Only meaningful with the snapshot pressure. The snapshot is stored in single precision.
-    if ( have_snapshot_pressure )
     {
         linalg::assign( u, snapshot );
         const ScalarType rhs_norm = stokes.rhs_norm();

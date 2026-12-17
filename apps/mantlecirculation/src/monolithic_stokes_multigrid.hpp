@@ -30,7 +30,6 @@ inline int hs_kd_fast_override = -1;
 // (search2 CLEAN-S s1) 1: approximate diamond-seam kd entries (set by the S2_KD_SEAM_LAT lateral-ratio gate), -1 off
 inline int s2_kd_seam_gate = -1;
 
-
 namespace terra::mantlecirculation {
 /// (search2 CLEAN-R r5, gate A of --stokes-s2-gates) > 0: kd bound floor scale on all levels of every monolithic cycle
 /// instance (double, float, auto-double); set by StokesSolver::refresh_preconditioner_viscosity
@@ -566,8 +565,7 @@ class MonolithicStokesMultigrid
                 gb_pre0_  = s_.fine_pre_sweeps;
                 gb_post0_ = s_.fine_post_sweeps;
             }
-            if ( e_pre )
-                s_.fine_pre_sweeps = want ? std::atoi( e_pre ) : gb_pre0_;
+            s_.fine_pre_sweeps = want ? std::atoi( e_pre ) : gb_pre0_;
 
         }
         if ( want == line_on_ )
@@ -648,13 +646,12 @@ class MonolithicStokesMultigrid
     double bs_scale( const int vl )
     {
         auto& L = levels_[vl];
-        if ( L.bs_lmax < 0 )
-        {
+
             linalg::DiagonallyScaledOperator< ViscousT > op( A_of( vl ), h_.inverse_diagonals[vl] );
             L.bs_lmax = linalg::solvers::power_iteration( op, h_.tmp_mg[vl], h_.tmp_mg_2[vl], s_.bs_power );
             util::logroot << "mono Braess-Sarazin vl " << vl << ": lambda_max(D^-1 A) estimate " << L.bs_lmax
                           << ", A_hat = " << s_.bs_c * L.bs_lmax << " D" << std::endl;
-        }
+
         return 1.0 / ( s_.bs_c * L.bs_lmax );
     }
 
@@ -1172,11 +1169,10 @@ class MonolithicStokesMultigrid
             const double lk = est( L.kd_inv );
 
             const double lm = est( L.inv_mass );
-            if ( kd_est_level0 || s2_kd_diag <= 0 )
-            {
+
                 L.kd_lscale    = lm > 0 ? lk / lm : 1.0;
                 L.kd_estimated = true;
-            }
+
             util::logroot << "mono kd vl " << vl << ": lambda_max(P S~) estimate kd " << lk << ", mass " << lm << ", ratio "
                           << L.kd_lscale << std::endl;
         }
@@ -1204,7 +1200,6 @@ class MonolithicStokesMultigrid
         if ( use_kd )
         {
             build_kd( vl );
-            if ( s_.kd_lambda < 0 ) // (GC) kd_lambda_floor: only raise the fixed bound
             {
                 // search2 CLEAN-R r4 (default off): S2_KD_FLOOR_EST / S2_KD_FLOOR_UNEST = floor scale on levels with /
                 // without an estimated ratio (default floor_s); S2_KD_FLOOR_MARGIN m > 0: on estimated levels the floor
@@ -1285,11 +1280,9 @@ class MonolithicStokesMultigrid
                 lincomb_( u, { 1.0, 1.0 }, { u, L.c_w } );
                 return;
             }
-            if ( zero && forward )
-            {
+
                 linalg::assign( L.r, f );
                 L.smoother->set_zero_initial_guess_once();
-            }
 
             L.smoother->solve_impl( A_of( vl ), u, L.r );
         };
@@ -1421,10 +1414,8 @@ class MonolithicStokesMultigrid
                     lincomb_( C.p, { sc }, { C.p } );
                 }
             }
-            if ( !( cm_on && ( cm_mask_ & 8 ) ) )
-                linalg::apply( h_.P[vl - 1], C.u, u );
-            if ( !( cm_on && ( cm_mask_ & 4 ) ) )
-                linalg::apply( Pp_, C.p, p );
+            linalg::apply( h_.P[vl - 1], C.u, u );
+            linalg::apply( Pp_, C.p, p );
         }
 
         double gd_r1u = 0, gd_r1p = 0, gd_c1u = 0, gd_c1p = 0, gd_a = 1, gd_b = 1;
@@ -1470,49 +1461,6 @@ class MonolithicStokesMultigrid
     static double gd_dot_( const VVec& a, const VVec& b ) { return static_cast< double >( linalg::dot( a, b ) ); }
     static double gd_dotp_( const PVec& a, const PVec& b ) { return static_cast< double >( linalg::dot( a, b ) ); }
 
-    /// Consistency checks per level (logged once): <B v, q> vs <v, G q>, <q2, S~ q1> vs <q1, S~ q2>, <q, S~ q> > 0.
-    /// agent GC: boundary handling of a velocity test vector on level vl: mode 0 zero every boundary node,
-    /// mode 1 remove the radial (normal) component at boundary nodes (free-slip admissible).
-    void gc_boundary_( const int vl, VVec& v, const int mode )
-    {
-        auto       d  = v.grid_data();
-        auto       bm = h_.boundary_mask[vl];
-        auto       cs = h_.coords_shell[vl];
-        const auto pol = Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-            { 0, 0, 0, 0 },
-            { static_cast< long >( bm.extent( 0 ) ), static_cast< long >( bm.extent( 1 ) ), static_cast< long >( bm.extent( 2 ) ),
-              static_cast< long >( bm.extent( 3 ) ) } );
-        Kokkos::parallel_for(
-            "gc_boundary", pol, KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
-                const auto f = bm( s, x, y, r );
-                if ( !( util::has_flag( f, grid::shell::ShellBoundaryFlag::CMB ) ||
-                        util::has_flag( f, grid::shell::ShellBoundaryFlag::SURFACE ) ) )
-                    return;
-                if ( mode == 0 )
-                {
-                    for ( int k = 0; k < 3; ++k )
-                        d( s, x, y, r, k ) = 0;
-                    return;
-                }
-                double n[3], nn = 0, vn = 0;
-                for ( int k = 0; k < 3; ++k )
-                {
-                    n[k] = cs( s, x, y, k );
-                    nn += n[k] * n[k];
-                }
-                nn = Kokkos::sqrt( nn );
-                for ( int k = 0; k < 3; ++k )
-                {
-                    n[k] /= nn;
-                    vn += n[k] * d( s, x, y, r, k );
-                }
-                for ( int k = 0; k < 3; ++k )
-                    d( s, x, y, r, k ) -= static_cast< ScalarType >( vn * n[k] );
-            } );
-        Kokkos::fence();
-    }
-
-
     // ===================== agent GC: two-grid, smoother and coarse-Schur diagnostics (--stokes-mono-diag 3) ==========
     struct GcWork
     {
@@ -1543,8 +1491,7 @@ class MonolithicStokesMultigrid
         const auto pl = std::vector< double >{};
 
         const auto km = std::vector< double >{ 4 };
-        if ( km.size() > 0 )
-            hs_kmin_ = static_cast< int >( km[0] );
+        hs_kmin_ = static_cast< int >( km[0] );
 
         ks_parse_env_();
         util::logroot << "HS knobs: sweeps " << hs_sweeps_.size() << " entries, cgc damp " << hs_damp_.size()
@@ -1641,24 +1588,17 @@ class MonolithicStokesMultigrid
     void   ks_parse_env_()
     {
         const auto v = std::vector< double >{ 1, 0, 1 };
-        if ( v.size() > 0 )
-            ks_mode_ = static_cast< int >( v[0] );
-        if ( v.size() > 1 )
-            ks_t_ = v[1];
-        if ( v.size() > 2 )
-            ks_amax_ = v[2];
+        ks_mode_ = static_cast< int >( v[0] );
+        ks_t_ = v[1];
+        ks_amax_ = v[2];
         const auto d = std::vector< double >{};
 
         const auto rh = std::vector< double >{ 0.2 };
-        if ( rh.size() > 0 )
-            ks_rho_ = rh[0];
+        ks_rho_ = rh[0];
         const auto g = std::vector< double >{ 20, 4 };
-        if ( g.size() > 0 )
-            ks_gate_n_ = static_cast< int >( g[0] );
-        if ( g.size() > 1 )
-            ks_gate_x_ = static_cast< int >( g[1] );
-        if ( ks_mode_ > 0 )
-            util::logroot << "[h18-ks] mode " << ks_mode_ << " t " << ks_t_ << " amax " << ks_amax_ << " damp " << ks_damp_
+        ks_gate_n_ = static_cast< int >( g[0] );
+        ks_gate_x_ = static_cast< int >( g[1] );
+        util::logroot << "[h18-ks] mode " << ks_mode_ << " t " << ks_t_ << " amax " << ks_amax_ << " damp " << ks_damp_
                           << " gate " << ks_gate_n_ << "," << ks_gate_x_ << std::endl;
     }
     void ks_gate_check_()

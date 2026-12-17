@@ -404,8 +404,7 @@ class FGMRES
                 // the cycle ends after this column, see the breakdown guard after the restart.
                 if ( h_jp1j < std::numeric_limits< ScalarType >::epsilon() * initial_residual )
                 {
-                    if ( bd_consec == 0 )
-                        util::logroot << "FGMRES: Arnoldi breakdown (h = " << h_jp1j << "). Restarting.\n"
+                    util::logroot << "FGMRES: Arnoldi breakdown (h = " << h_jp1j << "). Restarting.\n"
                                          "        (Details: total_iters = "
                                       << total_iters << ", j = " << j << ")" << std::endl;
                     cycle_bd = true;
@@ -533,11 +532,7 @@ class FGMRES
                 {
                     break;
                 }
-                if ( cycle_bd )
-                {
-                    ++total_iters;
-                    break;
-                }
+
             }
 
             ritz_report( inner_its, total_iters, ritz_store > 0 && total_iters < options_.max_iterations && !plain_done );
@@ -580,8 +575,7 @@ class FGMRES
             if ( row_scale_ )
             {
                 const ScalarType pa = beta0;
-                if ( statistics_ ) // the stop and the reported residual are the plain ones (last row of every cycle)
-                    statistics_->add_row( { { "tag", tag_ },
+                statistics_->add_row( { { "tag", tag_ },
                                             { "iteration", total_iters },
                                             { "relative_residual", pa / plain0 },
                                             { "absolute_residual", pa } } );
@@ -599,8 +593,7 @@ class FGMRES
             {
                 switch_fired_ = false;
                 switch_pred_  = nullptr;
-                if ( switch_hook_ )
-                    switch_hook_();
+                switch_hook_();
             }
 
             // Check for final convergence or abort on NaN
