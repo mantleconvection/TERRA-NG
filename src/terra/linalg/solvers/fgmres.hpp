@@ -106,7 +106,7 @@ class FGMRES
     /// @param m Restart parameter (must be at least 1).
     void set_restart( int m ) { options_.restart = std::max( 1, m ); }
 
-    /// search2 CLEAN-X (cx2): row scaling S (pointwise): FGMRES minimises || S ( b - A x ) || while the stop tests the
+    /// row scaling S (pointwise): FGMRES minimises || S ( b - A x ) || while the stop tests the
     /// plain residual, computed explicitly every `check` iterations (one operator apply). nullptr = off (default).
     void set_row_scale( const SolutionVectorType* s, const SolutionVectorType* s_inv, const int check )
     {
@@ -115,7 +115,7 @@ class FGMRES
         plain_check_   = std::max( 1, check );
     }
 
-    /// search2 CLEAN-H m20 (fallback): pred( it, rel_res ) is called after every iteration; when it returns true the
+    /// (fallback): pred( it, rel_res ) is called after every iteration; when it returns true the
     /// cycle ends early (solution update + true residual as at a restart), hook() is called once (e.g. to swap the
     /// preconditioner) and FGMRES restarts from the current iterate. Empty pred = off.
     void set_switch( std::function< bool( int, double ) > pred, std::function< void() > hook )
@@ -206,14 +206,14 @@ class FGMRES
         Eigen::Matrix< ScalarType, Eigen::Dynamic, Eigen::Dynamic > H( m_req + 1, m_req );
         Eigen::Matrix< ScalarType, Eigen::Dynamic, 1 >              g( m_req + 1 );
         std::vector< ScalarType >                                   cs( m_req + 1, 0 ), sn( m_req + 1, 0 );
-        Eigen::Matrix< ScalarType, Eigen::Dynamic, Eigen::Dynamic > H0( m_req + 1, m_req ); // cx4: unrotated copy
-        // s14 mode 2: KZs = S K Z (row scale) in spare tmp slots, B = V^T KZs, Gk = KZs^T KZs, aug LS solution
+        Eigen::Matrix< ScalarType, Eigen::Dynamic, Eigen::Dynamic > H0( m_req + 1, m_req ); // unrotated copy
+        // mode 2: KZs = S K Z (row scale) in spare tmp slots, B = V^T KZs, Gk = KZs^T KZs, aug LS solution
         const int       offKZ = 2 * m_req + 4;
         Eigen::MatrixXd Baug  = Eigen::MatrixXd::Zero( m_req + 1, std::max( 1, naug ) );
         Eigen::MatrixXd Gk    = Eigen::MatrixXd::Zero( std::max( 1, naug ), std::max( 1, naug ) );
         Eigen::VectorXd ysol, csol; // last augmented LS solution (y: Krylov part, c: Z part)
         bool            aug_valid = false;
-        // s14 mode 3: Q = S K Z C orthonormal (tmp offKZ..), r0 and every w are projected off range(Q);
+        // mode 3: Q = S K Z C orthonormal (tmp offKZ..), r0 and every w are projected off range(Q);
         // E(:, j) = Q^T w_j, a = Q^T r0; x += Z C (a - E y) at the end of the cycle. Residual = the Givens one.
         Eigen::MatrixXd Cdef        = Eigen::MatrixXd::Zero( std::max( 1, ndef ), std::max( 1, ndef ) );
         Eigen::MatrixXd Edef        = Eigen::MatrixXd::Zero( std::max( 1, ndef ), m_req );
@@ -263,7 +263,7 @@ class FGMRES
             aug_valid                                         = true;
             return ( rhs - M * sol ).norm();
         };
-        // cx5 (S2_RITZ_AUG k): GMRES-E: the k harmonic Ritz vectors Z y with the smallest |theta| of every cycle become
+        // k: GMRES-E: the k harmonic Ritz vectors Z y with the smallest |theta| of every cycle become
         // the first (unpreconditioned) search directions of the next cycle (stored in the augmentation ring).
         static const int ritz_aug = [] {
             const char* e = nullptr;
@@ -274,7 +274,7 @@ class FGMRES
         auto ritz_report = [&]( const int m, const int its, const bool store ) { return; };
 
         int total_iters = 0;
-        int bd_consec        = 0; // consecutive restart cycles ended by a breakdown / stagnation (s10 guard)
+        int bd_consec        = 0; // consecutive restart cycles ended by a breakdown / stagnation
         last_breakdown_stop_ = false;
 
         // Outer restart loop
@@ -308,7 +308,7 @@ class FGMRES
                 if ( fixed_col )
                 {
                     assign( zj, ( *fix_z_ )[j] );
-                    --total_iters; // s14: no preconditioner apply, not an iteration (the loop increment restores it)
+                    --total_iters; // no preconditioner apply, not an iteration (the loop increment restores it)
                 }
                 else
                 {
@@ -352,7 +352,7 @@ class FGMRES
                 ScalarType h_jp1j;
                 {
                     util::Timer t_gs( "fgmres_gram_schmidt" );
-                    // TERRA_FGMRES_GS=1: fused classical Gram-Schmidt (one multi-dot + one multi-axpy, one
+                    // fused classical Gram-Schmidt (one multi-dot + one multi-axpy, one
                     // MPI_Allreduce per pass); =2: the same with one reorthogonalisation pass (CGS2).
                     static const int gs_mode    = [] { return 1; }();
                     bool             fused_done = false;
@@ -400,7 +400,7 @@ class FGMRES
                 }
 
                 // SAFE BREAK 1: Arnoldi Breakdown
-                // (s10) the column is still rotated below (h = 0), so the back-solve uses a triangular R;
+                // the column is still rotated below (h = 0), so the back-solve uses a triangular R;
                 // the cycle ends after this column, see the breakdown guard after the restart.
                 if ( h_jp1j < std::numeric_limits< ScalarType >::epsilon() * initial_residual )
                 {
@@ -460,7 +460,7 @@ class FGMRES
                     g( j + 1 )           = -sn[j] * gj + cs[j] * gj1;
                 }
 
-                // Estimate residual norm from least-squares problem (s14 mode 2: augmented, <= plain)
+                // Estimate residual norm from least-squares problem
                 ScalarType abs_res = std::abs( g( j + 1 ) );
 
                 const ScalarType rel_res = abs_res / initial_residual;
@@ -609,7 +609,7 @@ class FGMRES
                 last_iterations_ = total_iters;
                 return;
             }
-            // (s10) with a row scaling the stop is the plain residual (checked above); the weighted beta0 must not stop
+            // with a row scaling the stop is the plain residual (checked above); the weighted beta0 must not stop
             // the solve (it returned "converged" at a restart with weighted < tol but plain > tol)
             if ( !row_scale_ && ( beta0 <= options_.absolute_residual_tolerance ||
                                   beta0 / initial_residual <= options_.relative_residual_tolerance ) )
@@ -617,7 +617,7 @@ class FGMRES
                 last_iterations_ = total_iters;
                 return;
             }
-            // (s10) breakdown guard: a cycle ended by a breakdown (or a stagnation at its first column) is
+            // breakdown guard: a cycle ended by a breakdown (or a stagnation at its first column) is
             // restarted at most once more; no residual decrease in such a cycle or a second one in a row stops.
             bd_consec = 0;
         }
@@ -626,25 +626,25 @@ class FGMRES
     }
 
   private:
-    const SolutionVectorType* row_scale_     = nullptr; ///< cx2: see set_row_scale()
-    const SolutionVectorType* row_scale_inv_ = nullptr;
-    int                       plain_check_   = 5;
-    std::function< void( const SolutionVectorType&, const std::string& ) > ritz_cb_; ///< cx4: see set_ritz_callback()
+    const SolutionVectorType*                                              row_scale_ = nullptr; ///< see set_row_scale
+    const SolutionVectorType*                                              row_scale_inv_ = nullptr;
+    int                                                                    plain_check_   = 5;
+    std::function< void( const SolutionVectorType&, const std::string& ) > ritz_cb_; ///< see set_ritz_callback
     int                                                                    ritz_n_  = 0;
     int                                                                    ritz_at_ = 0;
-    const std::vector< SolutionVectorType >* fix_z_    = nullptr; ///< s14 fixed outer augmentation Z
-    const std::vector< SolutionVectorType >* fix_kz_   = nullptr; ///< s14 A Z (precomputed)
+    const std::vector< SolutionVectorType >* fix_z_    = nullptr; ///< fixed outer augmentation Z
+    const std::vector< SolutionVectorType >* fix_kz_   = nullptr;
     int                                      fix_mode_ = 1;
 
   public:
-    int fix_log_ = 0; ///< s14: print plain vs augmented residual for the first fix_log_ iterations
+    int fix_log_ = 0; ///< print plain vs augmented residual for the first fix_log_ iterations
   private:
     std::vector< SolutionVectorType > aug_;                 ///< LGMRES ring of cycle corrections (unit norm)
     int                               aug_count_       = 0; ///< valid entries
     int                               aug_next_        = 0; ///< slot the next correction goes to
     int                               last_iterations_ = 0;
     bool                              last_breakdown_stop_ =
-        false; ///< (s10) the last solve stopped on the breakdown guard (failure) ///< Iterations of the most recent solve; see last_iterations().
+        false; ///< the last solve stopped on the breakdown guard (failure) ///< Iterations of the most recent solve; see last_iterations().
     std::function< void( int, const SolutionVectorType&, double ) > iterate_callback_; ///< see set_iterate_callback()
     std::function< bool( int, double ) >                            switch_pred_;      ///< see set_switch()
     std::function< void() >                                         switch_hook_;

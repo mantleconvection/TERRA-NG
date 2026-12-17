@@ -251,7 +251,7 @@ class DivergenceKerngen
                 } );
         }
 
-        // T10K: the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
+        // the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
         // a host fence here only adds latency.
         if ( !terra::kernels::common::g_vec_nofence )
             Kokkos::fence();
@@ -276,7 +276,7 @@ class DivergenceKerngen
         // coords_sh(nxy,3) + src_sh(nxy,3,nlev) + r_sh(nlev)
         const size_t nscalars = size_t( nxy ) * 3 + size_t( nxy ) * 3 * nlev + size_t( nlev );
         return sizeof( double ) *
-               nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
+               nscalars; // the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
     }
 
   private:
@@ -482,7 +482,7 @@ class DivergenceKerngen
 
                     for ( int bn = 0; bn < 3; ++bn )
                     {
-                        dense::Vec< ScalarT, 3 > normal; // T10K: ScalarT (float instantiation)
+                        dense::Vec< ScalarT, 3 > normal; // ScalarT (float instantiation)
                         if ( custom_freeslip_normals_ )
                         {
                             const auto& normals = at_cmb ? normals_cmb_ : normals_surface_;

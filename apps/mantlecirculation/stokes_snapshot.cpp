@@ -19,12 +19,7 @@
 ///   --sweep-plate-age-Ma X               plate age for "plates" (default: --initial-plate-age-Ma)
 ///   --sweep-write-xdmf                   write (T, u, eta) per tolerance, step index = position in the sweep
 ///
-/// The Stokes solver options are the mantle circulation ones. The block preconditioner tuned on a 0-400 Ma
-/// MT256 (level 8) plate run with a 1e6 viscosity contrast (21 iterations to 1e-8 from a zero start) is
-///   --stokes-krylov-restart 100 --stokes-viscous-pc-gcr-steps 2
-///   --stokes-velocity-deflation-nodes 0.75,0.8125,0.875,0.90625,0.9375,0.96875
-///   --stokes-schur-chebyshev-steps 3 --stokes-schur-laplacian-iterations 10 --stokes-coarse-max-iterations 5
-///   --refinement-level-mesh-min 3 (optional: --stokes-async-vector-kernels true)
+/// The Stokes solver is the fixed monolithic multigrid configuration of the mantle circulation app.
 ///
 /// Every solve starts from the same state. The solve with the tightest tolerance runs first and serves as the
 /// reference the others are compared against. Results: <outdir>/stokes_sweep.csv (one row per tolerance) and
@@ -97,11 +92,10 @@ struct SweepParameters
     double                plate_age_Ma          = -1;    // -1: take --initial-plate-age-Ma
     bool                  write_xdmf            = false;
     bool                  diagnose              = false;
-    double                hg_baseline_tol =
-        0; // agent BF-C: > 0: first solve the unstabilised system (hourglass C = 0) to this tolerance
-    int deflproof_off_from = -1; // sweep index from which the velocity deflation is switched off
-    int deflproof          = 0;  // bitmask: 1 tracking, 4 profiles, 8 fields, 16 LOBPCG (A,D), 32 LOBPCG V A
-    // agent HB (TARGET-GEN G3, nonlinear rheology): after the sweep, g3_picard Picard solves with a strain-rate dependent
+    double hg_baseline_tol    = 0;  // > 0: first solve the unstabilised system (hourglass C = 0) to this tolerance
+    int    deflproof_off_from = -1; // sweep index from which the velocity deflation is switched off
+    int    deflproof          = 0;  // bitmask: 1 tracking, 4 profiles, 8 fields, 16 LOBPCG (A,D), 32 LOBPCG V A
+    // after the sweep, g3_picard Picard solves with a strain-rate dependent
     // viscosity built from the current velocity: 1 = pseudo-plastic yielding, 2 = power law (exponent g3_n).
     int    g3_mode   = 0;
     int    g3_picard = 0;
@@ -114,7 +108,7 @@ struct SweepParameters
     int    g3_dump_at = -1; // write the Picard-k viscosity per rank (raw) to <outdir>/g3_eta_k<k>_r<rank>.bin
     double g3_quantile =
         0.9; // yield stress = this quantile of the lid stress 2 eta_T eps_II (first Picard step, then fixed)
-    // agent SC: analytic assess problem instead of a snapshot (--sweep-assess)
+    // analytic assess problem instead of a snapshot (--sweep-assess)
     bool   assess            = false;
     double assess_rmu        = 1.0;            // viscosity contrast
     double assess_amp        = 0.0;            // lateral Y_32 amplitude in T (lateral contrast rmu^(2 amp max|Y_32|))
@@ -122,7 +116,7 @@ struct SweepParameters
     double assess_jump_depth = 660.0 / 2891.0; // depth of the step below the surface (nondim)
     int    assess_l = 2, assess_m = 2, assess_k = 2;
 };
-/// agent HB: unit coefficient for the shear-heating linear form (strain-rate invariant).
+/// unit coefficient for the shear-heating linear form (strain-rate invariant).
 struct G3UnitCoefficient
 {
     template < typename Q >
@@ -181,8 +175,7 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
                     sweep.tolerances.push_back( std::stod( item ) );
             }
             else if ( key == "--sweep-max-iterations" )
-                sweep.max_iterations =
-                    "2000" ? std::atoi( "2000" ) : std::stoi( value ); // search2 CLEAN-H m19 diagnostic override
+                sweep.max_iterations = "2000" ? std::atoi( "2000" ) : std::stoi( value ); // diagnostic override
             else if ( key == "--sweep-g3" && ( value == "yield" || value == "power" || value == "powerpure" ) )
                 sweep.g3_mode = ( value == "yield" ) ? 1 : ( value == "power" ? 2 : 3 );
             else if ( key == "--sweep-g3-picard" )
@@ -218,7 +211,7 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
     return sweep;
 }
 
-/// agent SC: analytic Stokes problem (Kramer et al. 2021 "assess" solution, l = m = k = 2 smooth forcing by default)
+/// analytic Stokes problem (Kramer et al. 2021 "assess" solution, l = m = k = 2 smooth forcing by default)
 /// with a manufactured variable viscosity, solved with the production StokesContext and every solver option of
 /// the command line. The exact (u, p) does not depend on the viscosity; the body force is manufactured,
 /// f = eta (f0 - grad p) + grad p - 2 eps(u) grad eta. Boundary conditions: no-slip/no-slip or free-slip/free-slip
@@ -324,7 +317,7 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
                 eta( sd, x, y, r ) = assess_solution::viscosity( vv, c( 0 ), c( 1 ), c( 2 ) );
             } );
         Kokkos::fence();
-        stokes.gn_stress_modify_eta_(); // (SC) HC auto switches see the manufactured viscosity
+        stokes.gn_stress_modify_eta_(); // HC auto switches see the manufactured viscosity
         stokes.refresh_preconditioner_viscosity();
         VectorW1Scalar< ScalarType > inv( "assess_inv_eta", *domains[vl], ownership_mask_data[vl] );
         linalg::assign( inv, stokes.eta_fine() );
@@ -680,7 +673,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     logroot << "Computing the temperature-dependent viscosity ..." << std::endl;
     stokes.update_viscosity( T );
 
-    // agent HB (G3 refresh test): TERRA_HB_ETA_LOAD=<prefix> replaces the fine viscosity by <prefix>_r<rank>.bin
+    // (G3 refresh test): TERRA_HB_ETA_LOAD=<prefix> replaces the fine viscosity by <prefix>_r<rank>.bin
     // (raw dump of --sweep-g3-dump-at, same decomposition) before the first solve: a fresh setup with that viscosity.
     if ( const char* pf = std::getenv( "TERRA_HB_ETA_LOAD" ) )
     {
@@ -822,7 +815,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     logroot << "\n--------- Stokes tolerance sweep ---------" << std::endl;
     logroot << "Snapshot            : " << prm.io_parameters.checkpoint_dir << ", step "
             << prm.io_parameters.checkpoint_step << std::endl;
-    // (agent HS, G6) TERRA_HS_FORCING=nobuoy: zero buoyancy (viscosity unchanged, plate-driven only);
+    // TERRA_HS_FORCING=nobuoy: zero buoyancy (viscosity unchanged, plate-driven only);
     //                 TERRA_HS_FORCING=noplates: plates at rest (surface Dirichlet velocity 0, buoyancy only).
     if ( const char* hf = std::getenv( "TERRA_HS_FORCING" ) )
     {
@@ -865,7 +858,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         csv_hist << std::setprecision( 10 );
     }
 
-    // agent BF-C: reference solution of the UNSTABILISED operator (hourglass C = 0), same state and options.
+    // reference solution of the UNSTABILISED operator (hourglass C = 0), same state and options.
 
     for ( size_t i = 0; i < sweep.tolerances.size(); i++ )
     {
@@ -938,7 +931,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         }
     }
 
-    // ---- agent HB, TARGET-GEN G3: nonlinear rheology, Picard solves with eta(strain rate of the current velocity) ----
+    // ---- nonlinear rheology, Picard solves with eta(strain rate of the current velocity) ----
     if ( sweep.g3_mode > 0 && sweep.g3_picard > 0 )
     {
         const int  vl = velocity_level;

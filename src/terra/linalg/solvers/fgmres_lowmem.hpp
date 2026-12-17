@@ -127,7 +127,7 @@ class FGMRESLowMem
         std::vector< ScalarType >                                   cs( m_req + 1, 0 ), sn( m_req + 1, 0 );
 
         int total_iters = 0;
-        int bd_consec   = 0; // (s10) consecutive breakdown / stagnation cycles
+        int bd_consec   = 0; // consecutive breakdown / stagnation cycles
 
         while ( total_iters < options_.max_iterations )
         {

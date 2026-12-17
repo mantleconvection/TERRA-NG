@@ -12,7 +12,7 @@
 
 namespace terra::kernels::common {
 
-// Asynchronous vector kernels (opt-in, --stokes-async-vector-kernels): no host fence after pure parallel_for
+// Asynchronous vector kernels (opt-in, no host fence after pure parallel_for
 // vector kernels (the default CUDA/HIP/SYCL execution space instance is an in-order queue; reductions,
 // deep_copy to the host and the halo exchange (fence before MPI_Isend) still synchronise). The Grid4DDataVec
 // lincombs and the Chebyshev update then run as one flat kernel per component, and the masked vector dot
@@ -1179,7 +1179,7 @@ void rand( const grid::Grid4DDataVec< ScalarTypeDst, VecDim >& dst )
         rand( dst.comp_[d] );
 }
 
-// Fused classical Gram-Schmidt helpers (TERRA_FGMRES_GS, see fgmres.hpp). Flat, contiguous component
+// Fused classical Gram-Schmidt helpers, see fgmres.hpp. Flat, contiguous component
 // arrays; pointer tables live in a device buffer that is filled with a synchronous deep_copy.
 struct MultiDot8Val
 { double v[8]; };

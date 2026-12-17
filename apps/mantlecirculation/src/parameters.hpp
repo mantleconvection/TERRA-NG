@@ -276,7 +276,7 @@ struct StokesSolverParameters
     /// If > 0, a solve also stops once |r| <= krylov_rhs_relative_tolerance * |f|. This keeps warm-started solves
     /// (whose |r0| shrinks as the time step settles) from chasing |r0|-relative targets into the slowly converging
     /// part of the spectrum, ~3e-10 |f| at the MT256 production state.
-    int    krylov_restart                = 100;
+    int    krylov_restart            = 100;
     int    krylov_max_iterations     = 10;
     double krylov_relative_tolerance = 1e-6;
     double krylov_absolute_tolerance = 1e-12;
@@ -285,7 +285,7 @@ struct StokesSolverParameters
     int viscous_pc_chebyshev_order             = 2;
     int viscous_pc_num_smoothing_steps_prepost = 2;
     int viscous_pc_num_power_iterations        = 10;
-    /// (agent MF) velocity V-cycle smoother of the block preconditioner: Chebyshev interval factors x power estimate,
+    /// velocity V-cycle smoother of the block preconditioner: Chebyshev interval factors x power estimate,
     /// order / sweeps on the finest level only (-1: as on all levels).
 
     /// Iteration cap of the coarse-grid CG of the velocity multigrid.
@@ -328,40 +328,40 @@ struct StokesSolverParameters
     /// K-solve preconditioner: 0 = diagonal, 2 = V-cycle on the BFBT operators K_l = B_l W_l^-1 G_l
     /// rediscretised on every level pair (Chebyshev(2) smoothing with schur_bfbt_mg_smoothing steps).
     /// Coarse-level weights of that V-cycle (scaling 4): 0 = sqrt of the coarsened viscosity, 1 = 1 / arithmetic mean,
-    /// 2 = 1 / geometric mean of the fine 1/sqrt(eta), averaged level by level (agent K's fix: with 0 the cycle diverges
+    /// 2 = 1 / geometric mean of the fine 1/sqrt(eta), averaged level by level (with 0 the cycle diverges
     /// as a stationary iteration). Coarsest-level PCG: at most schur_bfbt_mg_coarse_its steps to schur_bfbt_mg_coarse_rtol.
-    /// (agent W) scaling 5: W_ii = m_i x mean of eta^beta over the support of phi_i (wsmooth averaging passes, mean kind wmean
+    /// scaling 5: W_ii = m_i x mean of eta^beta over the support of phi_i (wsmooth averaging passes, mean kind wmean
     /// 0 arithmetic / 1 geometric / 2 harmonic); scaling 6: W = diag(A). Separate left weight C: scaling_left / beta_left
     /// (-1 = as the right weight D). wcoarse 1: coarse K-level weights from the fine viscosity (scaling 5).
-    /// (agent MF) K V-cycle smoother: Chebyshev interval factors, order on non-finest levels, power iterations
+    /// K V-cycle smoother: Chebyshev interval factors, order on non-finest levels, power iterations
     /// N > 0: before the first solve, compare the mass and BFBT preconditioners with S = B A^-1 G
     /// (A solved with N V-cycles) on seven smooth pressure modes, plus a discrete-gradient check.
-    /// agent HB: N > 0: before the first solve, N-step PCG-Lanczos on the TRUE Schur complement S = B A^-1 G
+    /// N > 0: before the first solve, N-step PCG-Lanczos on the TRUE Schur complement S = B A^-1 G
     /// (A^-1 by PCG + V-cycle to schur_ritz_diag_atol) from a pseudo-random pressure, preconditioned by the
     /// lumped 1/eta pressure mass and (if configured) the base Schur preconditioner (w-BFBT): logs the extreme
     /// Ritz values of P S and the PCG residual history.
-    /// agent HB: 1 = lumped 1/eta pressure mass of the block Schur preconditioner integrated on the VELOCITY level
+    /// 1 = lumped 1/eta pressure mass of the block Schur preconditioner integrated on the VELOCITY level
     /// (fine 1/eta, then restricted, as the mono cycle does) instead of 1/eta of the arithmetically coarsened viscosity.
     /// N > 0: estimate lambda_max(P S~) of the Schur Chebyshev iteration by N power iterations after every
     /// viscosity refresh and log it; with schur_chebyshev_lambda_max <= 0 the bound is 1.1 x that estimate.
-    /// agent S: N > 0: log the Ritz values of P S~ from N PCG steps on S~ after every refresh; ritz_bound 1: Chebyshev
+    /// N > 0: log the Ritz values of P S~ from N PCG steps on S~ after every refresh; ritz_bound 1: Chebyshev
     /// lambda_max = ritz_factor x the largest Ritz value.
 
     /// Replace the block preconditioner by one all-at-once multigrid cycle on the Stokes system
     /// (inexact-Uzawa smoothing, K-cycle on the level below the finest, see monolithic_stokes_multigrid.hpp),
     /// followed by the velocity deflation of velocity_deflation_nodes. Needs mg_precision double and no
     /// MG agglomeration. The smoother is the velocity V-cycle's Chebyshev smoother.
-    /// (agent MF) hybrid: with the block preconditioner AND mono set up, outer call k uses the mono cycle if
+    /// hybrid: with the block preconditioner AND mono set up, outer call k uses the mono cycle if
     /// k % hybrid_mono_period < hybrid_mono_count, else the block solve (period 0: always mono).
-    bool   deflation_skip_residual       = false; ///< agent MC (ported): deflation does not update the residual
-    bool   deflation_float_z             = false; ///< agent MC (ported): deflation basis in single precision
+    bool deflation_skip_residual = false; ///< deflation does not update the residual
+    bool deflation_float_z       = false; ///< deflation basis in single precision
     /// Comma-separated per-level pressure lambda_max of the mono smoother, velocity level 1 (coarsest) first;
     /// missing / non-positive entries fall back to mono_pressure_lambda_max.
     int    mono_pstep_ahat       = 0;
-    double mono_pstep_ahat_scale  = 1.0;
-    int    mono_fine_pre_sweeps   = -1;
-    int    mono_fine_post_sweeps  = -1;
-    int    gca_max_level          = 1000;
+    double mono_pstep_ahat_scale = 1.0;
+    int    mono_fine_pre_sweeps  = -1;
+    int    mono_fine_post_sweeps = -1;
+    int    gca_max_level         = 1000;
     /// Hybrid of the mono cycle M and the block-triangular preconditioner T (whatever the block options
     /// configure, e.g. w-BFBT), applied multiplicatively within one outer iteration (r = b - K x between stages):
     /// 0 off (M only); 1 M then T; 2 T then M; 3 M then a pressure-only P22 correction plus velocity update
@@ -369,8 +369,8 @@ struct StokesSolverParameters
     /// 5 M then a lower-upper block correction (P11, P22, P11); 6 M then T then M (symmetric).
     /// Finest-level Uzawa pressure step of the mono cycle preconditioned by the block Schur preconditioner (w-BFBT)
     /// instead of the 1/eta mass: bound lambda (>0 fixed) or factor x power estimate; sweeps 0 both, 1 pre, 2 post.
-    // agent MB: ceiling (exact S~ pressure step by PCG) and bound-free (1-D fitted) pressure steps of the mono smoother
-    // agent BF-C: coarse-level w-BFBT pressure step of the mono cycle (see MonoSettings::cb_*)
+    // ceiling (exact S~ pressure step by PCG) and bound-free (1-D fitted) pressure steps of the mono smoother
+    // coarse-level w-BFBT pressure step of the mono cycle (see MonoSettings::cb_*)
 
     /// Run the vector kernels and grid transfers without a host fence after each kernel and fuse the
     /// per-component vector kernels (see kernels::common::vec_fence()). Needs an in-order device queue.
@@ -392,13 +392,13 @@ struct StokesSolverParameters
     /// viscosity refreshes.
     std::string coarse_space_nodes;
     /// Coarse-level viscosity from the finer level: 0 arithmetic, 1 geometric, 2 harmonic full-weighting mean.
-    /// search2 CLEAN-X (cx1): gate on free slip: fraction of fine nodes stiffer than s2_stiff_ratio x their radial-layer
+    /// gate on free slip: fraction of fine nodes stiffer than s2_stiff_ratio x their radial-layer
     /// geometric mean above this value -> arithmetic coarse viscosity mean (0 off).
-    /// agent GC: cell-local (Q0) coarse viscosity for the coarse viscous operators: 0 off (nodal full weighting),
+    /// cell-local (Q0) coarse viscosity for the coarse viscous operators: 0 off (nodal full weighting),
     /// 1 arithmetic (Galerkin energy of piecewise linear coarse fields), 2 geometric, 3 harmonic.
-    /// agent GC: Q0 coarse viscosity only on mesh levels <= this (absolute numbering).
-    /// agent GC: 1 = coarse mono pressure masses take 1/eta from the Q0 cells as well.
-    /// agent GC: 1 = GCA levels run the fast stored-matrix kernel (baked hex matrices), 0 = slow generic path.
+    /// Q0 coarse viscosity only on mesh levels <= this (absolute numbering).
+    /// 1 = coarse mono pressure masses take 1/eta from the Q0 cells as well.
+    /// 1 = GCA levels run the fast stored-matrix kernel (baked hex matrices), 0 = slow generic path.
     /// Outer FGMRES: LGMRES augmentation with this many previous cycle corrections (kept across solves).
 
     /// Galerkin coarse-grid approximation mode for the multigrid preconditioner of the
@@ -1274,7 +1274,7 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
     }
 
     // GN (GEN): a scalar option given twice takes the LAST value (instead of a CLI error), so experiment arms can append
-    // overrides to a fixed option string (e.g. ONE_SOLVER + "--stokes-mono-float 0"). Vector options keep their policy.
+    // overrides to a fixed option string (e.g. ONE_SOLVER + ""). Vector options keep their policy.
     for ( auto* o : app.get_options() )
     {
         if ( o->get_items_expected_max() == 1 )
@@ -1364,17 +1364,14 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         parameters.boundary_parameters.velocity_bc_surface = BoundaryConditionsParameters::VelocityBC::NO_SLIP;
     }
 
-    // (GN, TARGET-GEN) --stokes-one-solver 1: everything that used to be per-case / per-BC on the command line.
-    // Overrides the options it sets. Robust parts are switched inside the solver by the measured fine viscosity.
-    // (INFRA, search2 root B0) --stokes-one-solver 2: the plain production solver = TARGET10 final configuration selected by
-    // the BCs, without any robust-mode machinery (no kd blend, no auto switches, no coarse spaces, no line smoother).
+    // Settings selected by the boundary conditions (free slip on both boundaries or not).
     {
         auto&      sp   = parameters.stokes_solver_parameters;
         const auto FS   = BoundaryConditionsParameters::VelocityBC::FREE_SLIP;
         const bool fsfs = parameters.boundary_parameters.velocity_bc_cmb == FS &&
                           parameters.boundary_parameters.velocity_bc_surface == FS;
 
-        sp.gca_max_level = parameters.mesh_parameters.refinement_level_mesh_max - 3; // 5 at L8 (TARGET10)
+        sp.gca_max_level = parameters.mesh_parameters.refinement_level_mesh_max - 3; // 5 at L8
         if ( fsfs )
         {
             sp.rotation_free_operator   = true;

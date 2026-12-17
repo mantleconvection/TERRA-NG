@@ -21,7 +21,7 @@ using terra::grid::shell::ShellBoundaryFlag::CMB;
 using terra::grid::shell::ShellBoundaryFlag::SURFACE;
 using terra::util::has_flag;
 namespace terra::linalg::solvers {
-/// agent GC: fix of the radial coarse-index bug in the element interpolation (--stokes-gc-gca-rfix 1)
+/// fix of the radial coarse-index bug in the element interpolation
 inline bool g_gc_gca_rfix = false;
 
 /// @brief Modes for choosing interpolation weights.
@@ -219,7 +219,7 @@ class TwoGridGCA
                         }
 
                         // else: need radial direction bot (>=) and top (<=) of current fine DoF
-                        // agent GC (rfix): the bottom coarse shell is the coarse HEX's own r index. The old formula took
+                        // (rfix): the bottom coarse shell is the coarse HEX's own r index. The old formula took
                         // fine_r / 2, which for a lateral-midpoint fine node on the hex's TOP shell (fine r = 2 r_c + 2, not
                         // the surface) gives r_c + 1: its weights 0.5 / 0 were then written into the hex's BOTTOM local
                         // DoFs, i.e. those fine nodes were interpolated from the wrong shell (element P inconsistent).
@@ -396,7 +396,7 @@ class TwoGridGCA
                     dense::Mat< ScalarT, Operator::LocalMatrixDim, Operator::LocalMatrixDim > A_fine =
                         fine_op_.get_local_matrix(
                             local_subdomain_id, fine_hex_idx( 1 ), fine_hex_idx( 2 ), fine_hex_idx( 3 ), wedge );
-                    // agent GC: treat_boundary = Galerkin of the boundary-treated fine operator (bc_op_'s BCs)
+                    // treat_boundary = Galerkin of the boundary-treated fine operator (bc_op_'s BCs)
                     if constexpr ( requires { bc_op_.gca_apply_local_bc( A_fine, 0, 0, 0, 0, 0 ); } )
                         if ( treat_boundary_ )
                             bc_op_.gca_apply_local_bc(

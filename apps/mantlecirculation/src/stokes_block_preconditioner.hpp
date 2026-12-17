@@ -66,9 +66,9 @@ class SchurChebyshevPreconditioner
         int        power_iterations = 0;     ///< > 0: estimate lambda_max(P S~) after every viscosity refresh
         bool       use_estimate     = false; ///< lambda_max = 1.1 x the estimate
         bool       estimated        = false;
-        int        ritz_steps  = 0; ///< agent S: > 0: Lanczos (PCG on S~ with P) Ritz values of P S~ after each refresh
-        int        ritz_bound  = 0; ///< agent S: 1: lambda_max = ritz_factor x the largest Ritz value (overrides power)
-        ScalarType ritz_factor = 1.1;
+        int        ritz_steps       = 0; ///< > 0: Lanczos (PCG on S~ with P) Ritz values of P S~ after each refresh
+        int        ritz_bound       = 0; ///< 1: lambda_max = ritz_factor x the largest Ritz value (overrides power)
+        ScalarType ritz_factor      = 1.1;
     };
 
     /// Replacement of the base preconditioner P (e.g. weighted BFBT): x = P b. Used everywhere P is used
@@ -159,7 +159,7 @@ struct WeightedBFBT
     bool                                             logged = false;
     long                                             solves = 0, cg_iterations = 0, nonpositive = 0;
     double                                           seconds = 0;
-    int        kmode    = 0; ///< agent K: 0 = CG, 1 = stationary iteration with the preconditioner (no inner products)
+    int        kmode    = 0; ///< 0 = CG, 1 = stationary iteration with the preconditioner (no inner products)
     ScalarType ones_dot = 0;
 };
 
@@ -276,7 +276,7 @@ class VelocityDeflation
     , make_( make )
     {}
 
-    /// agent MC: skip the residual update r -= A Z c and/or store Z in single precision (port by agent MF).
+    /// skip the residual update r -= A Z c and/or store Z in single precision.
     void set_cheap( const bool skip_residual, const bool float_z )
     {
         skip_residual_ = skip_residual;

@@ -223,7 +223,7 @@ class BlockTriangularPreconditioner2x2
     void set_replacement( std::function< void( SolutionVectorType&, const RHSVectorType& ) > f )
     { *replacement_ = std::move( f ); }
 
-    /// (agent MF) use the replacement only on calls k with k % period < count (period 0: always).
+    /// use the replacement only on calls k with k % period < count (period 0: always).
     void set_replacement_schedule( const int period, const int count )
     {
         *replacement_period_ = period;

@@ -20,7 +20,7 @@
 
 namespace terra::mantlecirculation {
 
-/// T10K: the monolithic Stokes multigrid cycle in single precision (--stokes-mono-precision float).
+/// the monolithic Stokes multigrid cycle in single precision.
 ///
 /// The whole hierarchy (viscous / gradient / divergence operators, Chebyshev smoothers, transfers, pressure masses,
 /// coarsest-level sweeps, level vectors) is stored and worked in float. The viscous operators keep the stored node
@@ -126,7 +126,7 @@ class MonoLowPrec
                 r.set_dirichlet_boundary_zeroing( zero_cmb, zero_surface );
         }
 
-        // Finest level: viscous (the preconditioner operator: penalty only without --stokes-precond-no-penalty),
+        // Finest level: viscous (the preconditioner operator: penalty only without
         // gradient and divergence.
         A_f_.emplace(
             *domains[fine],
@@ -191,7 +191,7 @@ class MonoLowPrec
         bf_ = SVecF( "mono_f_b", *domains[fine], *domains[fine - 1], ownership_mask[fine], ownership_mask[fine - 1] );
     }
 
-    /// agent GC: coarse operators that carry baked (GCA) matrices in this double hierarchy get them copied (scaled by
+    /// coarse operators that carry baked (GCA) matrices in this double hierarchy get them copied (scaled by
     /// 1 / s) in every refresh_viscosity.
     template < typename DoubleViscousVec >
     void set_baked_source( DoubleViscousVec* A_c, const bool galerkin_pmass = false )
@@ -206,18 +206,17 @@ class MonoLowPrec
                                   << std::endl;
                 }
                 else
-                    A_c_f_[l].clear_baked(); // (GN, HC) level switched out of GCA
+                    A_c_f_[l].clear_baked(); // level switched out of GCA
         };
     }
 
     void set_robust( const bool r ) { mono_->set_robust( r ); }
-    /// search2 CLEAN-X (cx3): see MonolithicStokesMultigrid::set_cx_kw
+    /// see MonolithicStokesMultigrid::set_cx_kw
     void set_cx_kw( const double a ) { mono_->set_cx_kw( a ); }
-    /// search2 CLEAN-X (cx2): see MonolithicStokesMultigrid::set_cx_local
+    /// see MonolithicStokesMultigrid::set_cx_local
     void set_cx_local( const int vl, const VVecF& chi, const int sweeps, const double omega, const int l1 )
     { mono_->set_cx_local( vl, chi, sweeps, omega, l1 ); }
-    void set_theta_levels_active( const bool on )
-    { mono_->set_theta_levels_active( on ); } ///< (GN, HC) auto contrast switch
+    void set_theta_levels_active( const bool on ) { mono_->set_theta_levels_active( on ); } ///< auto contrast switch
     void refresh_viscosity( const std::vector< linalg::VectorW1Scalar< double > >& eta )
     {
         convert_eta_( eta );

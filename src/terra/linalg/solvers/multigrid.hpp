@@ -88,11 +88,7 @@ class Multigrid
     int        num_cycles_;                   ///< Number of multigrid cycles to perform.
     std::function< void( SolutionVectorType&, int ) > transfer_proj_;
     int                                               gamma_ = 1,
-                                                      gamma_levels_ =
-                                                          0; ///< search2 CLEAN-H m17: coarse corrections per level (W-cycle 2) on the finest gamma_levels_ levels
-    // search2 CLEAN-H m19 S2_LVDIAG (default off): per coarse correction on level l (first of the gamma corrections,
-    // zero start): q = r^T B r (B = coarse cycle as an operator; <= 0 = loss of positivity) and the Rayleigh quotient
-    // rho = e^T A_l e / r^T e of B A_l (> 2 = the coarse cycle overshoots: I - (I - B A)^gamma is then indefinite).
+                                                      gamma_levels_ = 0; ///< coarse corrections per level (W-cycle 2) on the finest gamma_levels_ levels
     struct S2Diag
     {
         long   calls = 0, bad = 0, over = 0;
@@ -100,7 +96,7 @@ class Multigrid
         double rmin = 1e300, rmax = -1e300;
     };
     std::map< int, S2Diag > s2_diag_;
-    // search2 CLEAN-H m19 S2_WDAMP w (default 1 = off): every coarse correction on a W level (gamma > 1) is scaled by w.
+    // w (default 1 = off): every coarse correction on a W level (gamma > 1) is scaled by w.
     static double s2_wdamp_()
     {
         static const double v = nullptr ? std::atof( nullptr ) : 1.0;
@@ -492,7 +488,7 @@ class Multigrid
                 util::Timer t_p( "mg_prolongate_correct" + level_suffix );
                 if ( transfer_proj_ )
                 {
-                    // search2 CLEAN-H m16 (S2_PTP): correction Pi_f P Pi_c, restriction = its transpose
+                    // correction Pi_f P Pi_c, restriction = its transpose
                     if ( transfer_proj_both_ )
                         transfer_proj_( tmp_e_[level - 1], level - 1 );
                     assign( tmp_[level], 0.0 );
@@ -505,7 +501,7 @@ class Multigrid
             }
         }
 
-        } // s2 gamma loop
+        } // gamma loop
 
         // relax on A x = b
         {

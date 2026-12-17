@@ -22,28 +22,28 @@
 #include "linalg/solvers/power_iteration.hpp"
 #include "stokes_block_preconditioner.hpp"
 
-/// (HS) run-time kd probing mode override (-1: the settings value); set by the solver from the lateral viscosity ratio
+/// run-time kd probing mode override (-1: the settings value); set by the solver from the lateral viscosity ratio
 inline int hs_kd_fast_override = -1;
-// (search2 CLEAN-S s1) 1: approximate diamond-seam kd entries (set by the S2_KD_SEAM_LAT lateral-ratio gate), -1 off
+// 1: approximate diamond-seam kd entries (set by the lateral-ratio gate), -1 off
 inline int s2_kd_seam_gate = -1;
 
 namespace terra::mantlecirculation {
-/// (search2 CLEAN-R r5, gate A of --stokes-s2-gates) > 0: kd bound floor scale on all levels of every monolithic cycle
+/// > 0: kd bound floor scale on all levels of every monolithic cycle
 /// instance (double, float, auto-double); set by StokesSolver::refresh_preconditioner_viscosity
 inline double s2_floor_override = -1.0;
-/// (search2 CLEAN-R r6, gate B of --stokes-s2-gates) -1: as configured; 0: line smoother installed at setup switched off
+/// -1: as configured; 0: line smoother installed at setup switched off
 /// (plain D^-1); 1: switched on. Set by StokesSolver::refresh_preconditioner_viscosity, read by every cycle instance.
 inline int s2_line_gate = -1;
-/// (search2 CLEAN-S s2) 1: deep K levels (HS_KMIN, below fine-1) run the plain cycle; set by the S2_KDEEP_GATE property
+/// 1: deep K levels, below fine-1 run the plain cycle; set by the property
 /// gate (BC type, global viscosity contrast, lateral neighbour ratio) in StokesSolver; read by every cycle instance.
 inline int s2_kdeep_gate = -1;
-/// (search2 CLEAN-S s2) >= 0: finest-level pre-smoothing sweeps (S2_FPRE_GATE lateral-ratio gate), -1: as configured
+/// >= 0: finest-level pre-smoothing sweeps lateral-ratio gate, -1: as configured
 inline int s2_fine_pre_override = -1;
-/// (search2 CLEAN-S s9) S2_GEO_FPRE / S2_GEO_FPOST: finest-level sweeps on thin / thick shells (-1 = keep)
+/// finest-level sweeps on thin / thick shells (-1 = keep)
 inline int s2_geo_fpre = -1, s2_geo_fpost = -1;
-/// (search2 CLEAN-S s6) scale of the coarse correction added on the FINEST level of every cycle instance (relative level
-/// index), set by the S2_CGC_FINE BC-class / contrast gate in StokesSolver; 1 = off. s2_cgc_lower1 / s2_cgc_lowerk: the same
-/// on fine-1 and below fine-1 (S2_CGC_LOWER), applied only where the fine gate is on.
+/// scale of the coarse correction added on the FINEST level of every cycle instance (relative level
+/// index, set by the BC-class / contrast gate in StokesSolver; 1 = off. s2_cgc_lower1 / s2_cgc_lowerk: the same
+/// on fine-1 and below fine-1, applied only where the fine gate is on.
 inline double s2_cgc_fine = 1.0, s2_cgc_lower1 = 1.0, s2_cgc_lowerk = 1.0;
 
 /// All-at-once (monolithic) multigrid preconditioner for the Stokes system [A G; B 0] (u, p) = (f, g).
@@ -67,8 +67,8 @@ inline double s2_cgc_fine = 1.0, s2_cgc_lower1 = 1.0, s2_cgc_lowerk = 1.0;
 struct MonoSettings
 {
     int                   coarse_sweeps   = 7;
-    int                   coarsest_level  = 1;  ///< agent GC: the V-cycle stops here (coarse sweeps on this level)
-    int                   low_pre_sweeps  = -1; ///< agent GC: Uzawa pre sweeps on vl <= fine - 2 (-1: sweeps)
+    int                   coarsest_level  = 1;  ///< the V-cycle stops here (coarse sweeps on this level)
+    int                   low_pre_sweeps  = -1; ///< Uzawa pre sweeps on vl <= fine - 2 (-1: sweeps)
     int                   low_post_sweeps = -1;
     int                   low_max_level   = 1000; ///< (GN/HS, GEN) low sweeps only on vl <= min(fine - 2, this)
     int                   kcycle_steps    = 3;
@@ -79,9 +79,9 @@ struct MonoSettings
     int                   smoother_steps            = 2;
     int                   smoother_power_iterations = 10;
     std::vector< double > pressure_lambda_levels; ///< [vl - 1], <= 0 or missing: pressure_lambda_max
-    double                smoother_lmin = 0.1;    ///< (agent MF) Chebyshev interval factors
+    double                smoother_lmin = 0.1;    ///< Chebyshev interval factors
     double                smoother_lmax = 1.5;
-    // (agent T10I) per-level velocity Chebyshev factors ([vl], <= 0 or missing: global), per-level estimated
+    // per-level velocity Chebyshev factors ([vl], <= 0 or missing: global), per-level estimated
     // pressure bound (plam_est > 0: lambda_max(vl) = plam_est x power estimate of lambda_max(M^-1 S~) on level vl,
     // plam_est_its power iterations, plam_est_min_level: coarser levels keep the fixed bound), and a separate
     // viscosity coarsening for the 1/eta pressure mass (pmass_mean 0: velocity eta, 1 geometric, 2 harmonic, 3 arithmetic, 5 max).
@@ -89,16 +89,16 @@ struct MonoSettings
     double                plam_est           = 0;
     int                   plam_est_its       = 10;
     int                   plam_est_min_level = 1;
-    int    plam_est_floor    = 0;  ///< (GN, HC) 1: bound = max(fixed bound, plam_est x estimate) (bounds only raised)
-    int    robust_fine_pre   = -1; ///< (GN, HC) >= 0: fine pre/post Uzawa sweeps and fine smoother steps in robust mode
+    int                   plam_est_floor = 0; ///< 1: bound = max(fixed bound, plam_est x estimate) (bounds only raised)
+    int    robust_fine_pre   = -1; ///< >= 0: fine pre/post Uzawa sweeps and fine smoother steps in robust mode
     int    robust_fine_post  = -1;
     int    robust_fine_steps = -1;
-    int    robust_low_pre    = -1; ///< (GN, HC) >= 0: Uzawa sweeps below the K-cycle level in robust mode
+    int    robust_low_pre    = -1; ///< >= 0: Uzawa sweeps below the K-cycle level in robust mode
     int    robust_low_post   = -1;
-    int    robust_pstep_ahat = -1; ///< (GN, HC) >= 0: pstep_ahat used in robust mode (auto_contrast > 0 only)
-    double auto_contrast = 0; ///< (GN, HC) > 0: kd and plam_est only active while set_robust(true) (contrast switch)
-    int    pmass_mean    = 0;
-    // (agent T10I) velocity smoother preconditioner: line_mode 1 = radial-line block-tridiagonal (3x3 blocks) solve per
+    int    robust_pstep_ahat = -1; ///< >= 0: pstep_ahat used in robust mode (auto_contrast > 0 only)
+    double auto_contrast     = 0;  ///< > 0: kd and plam_est only active while set_robust(true) (contrast switch)
+    int    pmass_mean        = 0;
+    // velocity smoother preconditioner: line_mode 1 = radial-line block-tridiagonal (3x3 blocks) solve per
     // lateral node, 2 = 3x3 nodal block Jacobi; on the line_levels finest levels. Shared subdomain-boundary nodes keep D^-1.
     int line_mode   = 0;
     int line_levels = 1;
@@ -116,19 +116,19 @@ struct MonoSettings
     int    pstep_ahat_levels = 1;   ///< on the n finest levels
     double pstep_ahat_scale  = 1.0; ///< w = scale / lambda_max(D^-1 A or P A)
     int line_seg = 0; ///< > 0: independent radial segments of this many nodes (parallel, block-Jacobi between segments)
-    // (agent T10I) sweep structure: pre_mode 0 velocity first (default), 1 pressure first, 2 symmetric (forward + backward);
+    // sweep structure: pre_mode 0 velocity first (default), 1 pressure first, 2 symmetric (forward + backward);
     // post_mode 0 pressure first (default), 1 velocity first, 2 symmetric; fine_pre / fine_post sweeps (-1: sweeps), finest level.
     int pre_mode         = 0;
     int post_mode        = 0;
     int fine_pre_sweeps  = -1;
     int fine_post_sweeps = -1;
-    // (agent MB) ceiling / bound-free pressure steps, levels vl >= *_min_level (vl = velocity level):
+    // ceiling / bound-free pressure steps, levels vl >= *_min_level (vl = velocity level):
     // exact: dp = omega x, x = PCG(S~ = B A_hat^-1 G, mass preconditioner) on r = B u - g, exact_its steps or rtol;
     // adaptive: dp = damping * w * P r with w from a 1-D fit (1: min ||r - w S~ P r||, 2: (r,Pr)/(Pr,S~Pr)).
     int exact_its       = 0;
     int exact_min_level = 1000;
-    int exact_max_level = 1000; ///< (agent HB) exact PCG only on levels exact_min_level..exact_max_level
-    // (agent HB) local-Schur / SIMPLE pressure step on levels ls_min_level..ls_max_level: A_hat^-1 in S~ = B A_hat^-1 G
+    int exact_max_level = 1000; ///< exact PCG only on levels exact_min_level..exact_max_level
+    // local-Schur / SIMPLE pressure step on levels ls_min_level..ls_max_level: A_hat^-1 in S~ = B A_hat^-1 G
     // and in u -= A_hat^-1 G dp is w D^-1 (ls_mode 1), w (3x3 nodal blocks)^-1 (2) or w (radial line blocks)^-1 (3),
     // w = ls_scale / lambda_max(P A). Combine with exact_its (PCG, kd/mass preconditioner) on the same levels.
     int    ls_min_level       = 1000;
@@ -163,13 +163,13 @@ struct MonoSettings
     double kmg_margin            = 1.2; ///< lmax = margin x power estimate of lambda_max(M^-1 K)
     int    kmg_coarse_its        = 50;  ///< coarsest-level PCG (mass preconditioner)
     double kmg_coarse_rtol       = 1e-3;
-    int    fused_residual        = 0;  ///< (agent MB) A u + G p with one halo exchange (restrict, K-cycle)
-    int    coarse_smoother_order = -1; ///< (agent MB) velocity smoother order / steps on levels < finest (-1: same)
+    int    fused_residual        = 0;  ///< A u + G p with one halo exchange (restrict, K-cycle)
+    int    coarse_smoother_order = -1; ///< velocity smoother order / steps on levels < finest (-1: same)
     int    coarse_smoother_steps = -1;
     int    fine_smoother_order   = -1; ///< finest level (-1: smoother_order / smoother_steps)
     int    fine_smoother_steps   = -1;
     double kmg_cpow = 0; ///< > 0: coarse K weights x eta_c / eta_eff, eta_eff = (avg eta^-p)^(-1/p) from the finest eta
-    // (agent BF-C) w-BFBT pressure preconditioner on the coarse levels cb_min_level <= vl <= cb_max_level (0: off):
+    // w-BFBT pressure preconditioner on the coarse levels cb_min_level <= vl <= cb_max_level (0: off):
     // P = K^-1 B W^-1 A W^-1 G K^-1, W = lumped velocity mass with weight 1/c, K = B W^-1 G (one V-cycle over the levels
     // vl .. 1, Chebyshev smoother preconditioned by the inverse lumped c-mass, PCG on level 1). c = 1/sqrt(eta_w):
     // cb_cpow > 0: power mean (avg c_fine^p)^(1/p) of the FINEST viscosity restricted level by level; else the level's eta.
@@ -185,22 +185,21 @@ struct MonoSettings
     int    cb_kcycles     = 1; ///< stationary K V-cycles per K solve
     int    cb_fit         = 0; ///< 1: pressure step dp = cb_damping x (r,Pr)/(Pr,S~Pr) x P r instead of Chebyshev
     double cb_damping     = 0.7;
-    // (agent BF-C) pressure-step preconditioner from the exact diagonal of K_D = B D^-1 G (probing, once per viscosity)
+    // pressure-step preconditioner from the exact diagonal of K_D = B D^-1 G (probing, once per viscosity)
     // on levels kd_min_level <= vl <= kd_max_level: P = M^-1 x (r / gm)^kd_theta with r = diag(K_D)^-1 / M^-1 per node,
     // gm = its global geometric mean (keeps the tuned lambda bound); kd_layers n > 0: only the n pressure layers at
     // the CMB and at the surface (mass elsewhere). kd_lambda > 0 overrides the pressure lambda_max on these levels.
     int                   kd_min_level = 1000;
     int                   kd_max_level = 1000;
     double                kd_theta     = 1.0;
-    std::vector< double > kd_theta_levels; ///< (agent HB) [vl - 1], < 0 or missing: kd_theta
-    int kd_fast = 0; ///< agent HB: 1 = interior-only probing, band nodes take the nearest interior ratio;
-    ///< agent BF-C: 2 = exact, band rounds per subdomain COLOUR (greedy colouring of the node-sharing graph);
-    ///< 3 = exact, diamond-global mod-3 colours, band rounds only for diamond seams (agent HW)
+    std::vector< double > kd_theta_levels; ///< [vl - 1], < 0 or missing: kd_theta
+    int                   kd_fast = 0;     ///< 1 = interior-only probing, band nodes take the nearest interior ratio;
+    ///< 2 = exact, band rounds per subdomain COLOUR (greedy colouring of the node-sharing graph);
+    ///< 3 = exact, diamond-global mod-3 colours, band rounds only for diamond seams
     int    kd_layers         = 0;
     double kd_lambda         = 0;
-    double kd_lambda_floor_s = 1.0; ///< (agent HB) floor = max(s, estimate ratio) x fixed
-    int    kd_lambda_floor =
-        0; ///< (GC) 1: with kd_lambda < 0 the bound is max(fixed, |kd_lambda| x estimate ratio x fixed)
+    double kd_lambda_floor_s = 1.0; ///< floor = max(s, estimate ratio) x fixed
+    int    kd_lambda_floor = 0; ///< 1: with kd_lambda < 0 the bound is max(fixed, |kd_lambda| x estimate ratio x fixed)
 };
 
 template <
@@ -219,9 +218,9 @@ class MonolithicStokesMultigrid
     using PVec = linalg::VectorW1Scalar< ScalarType >;
     using SVec = linalg::VectorW1IsoW2W1< ScalarType >;
 
-    using Settings = MonoSettings; // T10K: namespace scope, shared by the double and float cycles
+    using Settings = MonoSettings; // namespace scope, shared by the double and float cycles
 
-    /// T10K: lincomb with double coefficients for any vector scalar type (the float cycle).
+    /// lincomb with double coefficients for any vector scalar type (the float cycle).
     template < typename V >
     static void lincomb_( V& y, std::initializer_list< double > c, const std::vector< V >& x )
     {
@@ -361,7 +360,7 @@ class MonolithicStokesMultigrid
                 L.k_rp = ps( "mono_krp_" );
                 L.k_tp = ps( "mono_ktp_" );
             }
-            // search2 CLEAN-H h13: S2_CKRY=m: GCR(m) on the coarsest level 1, preconditioned by the coarse sweeps
+            // GCR(m) on the coarsest level 1, preconditioned by the coarse sweeps
             if ( vl == 1 && L.k_zu.empty() )
             {
                 const int nk = 0;
@@ -395,7 +394,7 @@ class MonolithicStokesMultigrid
     /// Viscosity-dependent parts: inverse lumped 1/eta pressure mass of every level (integrated with the
     /// velocity-level viscosity, restricted to the pressure level) and the smoothers' eigenvalue bounds.
     /// The Jacobi diagonals are shared with the velocity V-cycle and refreshed there.
-    /// (GN, HC) automatic robust mode: with auto_contrast > 0 the kd pressure scaling and plam_est are used only when robust.
+    /// automatic robust mode: with auto_contrast > 0 the kd pressure scaling and plam_est are used only when robust.
     void set_robust( const bool r )
     {
         if ( base_pstep_ahat_ < 0 )
@@ -422,14 +421,14 @@ class MonolithicStokesMultigrid
         if ( s_.robust_fine_steps > 0 && levels_[h_.velocity_level].smoother )
             levels_[h_.velocity_level].smoother->set_iterations( r ? s_.robust_fine_steps : base_fine_steps_ );
     }
-    /// (GN, HC) per-level kd exponents only in the strong robust mode (auto geo); default on.
+    /// per-level kd exponents only in the strong robust mode (auto geo); default on.
     void set_theta_levels_active( const bool on ) { theta_lv_on_ = on; }
 
-    /// search2 CLEAN-X (cx2): local smoothing on the stiff set. chi = 1 on stiff nodes (all components); the masked
+    /// local smoothing on the stiff set. chi = 1 on stiff nodes (all components); the masked
     /// set is chi or (A chi != 0) (stiff nodes + their one-ring), weight D^-1 (l1 = 0) or 1 / (D + |A chi|) (l1 = 1:
     /// block-boundary-aware l1-type diagonal). Each uzawa velocity step on level vl is followed by `sweeps` masked
     /// Jacobi steps u += omega / lambda_max(D^-1 A) W (f - G p - A u). Default off (never called).
-    /// search2 CLEAN-X (cx3): velocity inner products of the K-cycle in the row-scaled norm sum |D_A^-1|^a x y on every
+    /// velocity inner products of the K-cycle in the row-scaled norm sum |D_A^-1|^a x y on every
     /// level where the K-cycle runs (a = 0: plain).
     void set_cx_kw( const double a )
     {
@@ -567,13 +566,13 @@ class MonolithicStokesMultigrid
             L.line_zero,
             L.line_mones );
     }
-    /// (search2 CLEAN-R r6) follow s2_line_gate: switch the setup-installed line smoother off / on (lazy, per instance)
+    /// follow s2_line_gate: switch the setup-installed line smoother off / on (lazy, per instance)
     void sync_line_gate_()
     {
         if ( s2_line_gate < 0 || line_vls_.empty() )
             return;
         const bool want = s2_line_gate == 1;
-        // (r6) S2_GATE_B_FPRE / S2_GATE_B_FPOST: fine pre/post sweeps while the gate-B line smoother is on
+        // (r6) / fine pre/post sweeps while the gate-B line smoother is on
         {
             static const char* e_pre = "1";
             if ( gb_pre0_ < 0 )
@@ -633,14 +632,14 @@ class MonolithicStokesMultigrid
         double                          pl_lmax = -1;
         PVec                            kv_x, kv_b, kv_r, kv_t, kv_d;
         VVec                            kv_v;
-        // (agent BF-C) coarse w-BFBT: W^-1 (velocity), inverse lumped c-mass (pressure), work vectors, estimates
+        // coarse w-BFBT: W^-1 (velocity), inverse lumped c-mass (pressure), work vectors, estimates
         VVec   cb_wi, cb_v, cb_v2;
         PVec   cb_minv, cb_x, cb_b, cb_r, cb_t, cb_d, cb_y, cb_q, cb_e1, cb_e2, cb_e3, cb_x2;
         double cb_klmax = -1, cb_est = -1;
         PVec   kd_inv;
         bool   kd_ok        = false;
         double kd_lscale    = 1;
-        bool   kd_estimated = false; ///< search2 CLEAN-R r4: the kd ratio was estimated on this level
+        bool   kd_estimated = false; ///< the kd ratio was estimated on this level
         VVec   u, f, r, c_y, c_w, c_g;
         // K-cycle work vectors (this level as the coarse level of a Krylov-accelerated correction)
         std::vector< VVec > k_zu, k_qu;
@@ -648,7 +647,7 @@ class MonolithicStokesMultigrid
         VVec                k_ru, k_tu;
         PVec                k_rp, k_tp;
         using VPlanT = fe::wedge::operators::shell::RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, 3 > >;
-        std::shared_ptr< VPlanT > vplan; ///< (agent MB) velocity exchange of the fused A u + G p
+        std::shared_ptr< VPlanT > vplan; ///< velocity exchange of the fused A u + G p
         std::shared_ptr< communication::shell::SubdomainNeighborhoodSendRecvBuffer< ScalarType, 3 > > vrecv;
     };
 
@@ -694,7 +693,7 @@ class MonolithicStokesMultigrid
         return L.bs_lmax;
     }
 
-    /// (agent BF-C) exact diag(K_D), K_D = B D^-1 G on level vl, by probing: 27 colours (x, y, r mod 3) on the nodes at
+    /// exact diag(K_D), K_D = B D^-1 G on level vl, by probing: 27 colours (x, y, r mod 3) on the nodes at
     /// least 2 cells away from every subdomain interface (their K_D couplings stay inside the subdomain), then for every
     /// subdomain separately 27 colours on its interface band (probe made consistent on the copies by an additive
     /// exchange; only the active subdomain's copy is read). Same-colour nodes are >= 3 cells apart, K_D couples <= 2.
@@ -738,13 +737,13 @@ class MonolithicStokesMultigrid
         const int NrG = nrad * Nr; // global radial index rg = sr * Nr + r, 0 .. NrG
         // rounds: active = -2 interior, else the local index of the band subdomain (-1: not on this rank)
         std::vector< int > rounds{ -2 };
-        // agent HB (kd_fast): interior probes only when the subdomain has an interior (N >= 4, and Nr >= 4 if banded)
+        // (kd_fast): interior probes only when the subdomain has an interior (N >= 4, and Nr >= 4 if banded)
         const bool fast =
             ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) == 1 && N >= 4 && ( !rband || Nr >= 4 );
-        // agent BF-C (kd_fast 2): exact; the band rounds probe all subdomains of one colour at once. Subdomains of one
+        // (kd_fast 2): exact; the band rounds probe all subdomains of one colour at once. Subdomains of one
         // colour share no node, so their band probes (stencil reach 2 < subdomain width) cannot interfere.
         const bool coloured = ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) == 2;
-        // agent BF-C (kd_fast 3, idea of agent HW): exact; the x, y, r mod 3 colours use the DIAMOND-global indices
+        // (kd_fast 3): exact; the x, y, r mod 3 colours use the DIAMOND-global indices
         // (gx = sx N + x, gy = sy N + y, gr = sr Nr + r), consistent on all copies of a node inside a diamond, so the
         // interior round covers everything except the nodes within 1 cell of a diamond seam; those are probed in one
         // round per DIAMOND colour (diamonds of one colour share no node). Copies are made consistent by an additive
@@ -826,9 +825,9 @@ class MonolithicStokesMultigrid
             Kokkos::deep_copy( col_of, h );
         }
 
-        // (search2 CLEAN-S s1) S2_KD_SEAM=1: with kd_fast 3, skip the diamond-seam colour rounds (27 probes each) and give
+        // with kd_fast 3, skip the diamond-seam colour rounds (27 probes each) and give
         // the nodes within 1 cell of a diamond seam the ratio of the nearest diamond-interior node (averaged over copies).
-        // Only on levels with NG >= S2_KD_SEAM_NG (default 6); coarser levels keep the exact seam rounds.
+        // Only on levels with NG >= (default 6); coarser levels keep the exact seam rounds.
         static const char* e_seam = nullptr;
         const bool         seamx =
             dglob && ( ( e_seam && std::atoi( e_seam ) > 0 ) || s2_kd_seam_gate == 1 ) && NG >= ( 6 ) && N >= 2;
@@ -847,14 +846,14 @@ class MonolithicStokesMultigrid
                         rounds.push_back( loc );
                     }
         int kd_skipped = 0;
-        // (search2 CLEAN-S s8) S2_KDX: exact, cheaper probing (kd_fast 3 only).
+        // exact, cheaper probing (kd_fast 3 only).
         //  1 = readout without the divergence: the probed nodes of one probe have disjoint velocity supports, so
         //      (B D^-1 G e)_i = sum_{j in supp(i)} (G e)_j^2 D^-1_j (B = G^T). Summed per subdomain over the local closed
         //      coarse hexagon (fine triangle distance <= 2, |dr| <= 2) with the subdomain multiplicity of the pair (i, j)
         //      divided out, accumulated over the round and made complete by ONE additive exchange per round.
         //  2 = 1 + lateral colouring (gx + 3 gy) mod 7 (perfect distance-3 code of the triangular lattice, wedge
         //      diagonal (1,-1)): 21 instead of 27 probes per round.   3 = old readout (G, D^-1, B) + 7-colouring.
-        // S2_KDX_CHECK=1: also run the old probing (27 colours, G D^-1 B) and print the max relative difference.
+        // also run the old probing (27 colours, G D^-1 B) and print the max relative difference.
         static const char* e_kdx    = "2";
         const int          kdx_mode = ( e_kdx && dglob ) ? std::atoi( e_kdx ) : 0;
         double             kdx_t[5] = {
@@ -904,7 +903,7 @@ class MonolithicStokesMultigrid
                         } );
                     Kokkos::fence();
                     {
-                        // agent GC: skip probes without any active node on any rank (seam rounds on coarse levels, residues
+                        // skip probes without any active node on any rank (seam rounds on coarse levels, residues
                         // that do not occur in the 2-node seam bands); the result is unchanged
                         double nact = 0;
                         Kokkos::parallel_reduce(
@@ -1017,8 +1016,6 @@ class MonolithicStokesMultigrid
             }
         };
         {
-            // (search2 s10) S2_KDX_SKIP=1: probe G applies skip tiles whose coarse probe values are all zero (exact;
-            // the seam rounds touch only a thin band). Default off.
             static const char* e_skip = nullptr;
             const bool         kskip  = e_skip && std::atoi( e_skip ) > 0;
             if constexpr ( requires( GradientT& g ) { g.set_skip_zero_tiles( true ); } )
@@ -1153,8 +1150,6 @@ class MonolithicStokesMultigrid
             st[3 * cls + 1] = std::exp( sn[0] / std::max( sn[1], 1.0 ) );
             st[3 * cls + 2] = mx;
         }
-        // search2 CLEAN-S s16 (diagnostic, default off): S2_KD_DEPTH=1 prints the geometric mean of the normalised ratio
-        // diag(K_D)^-1 / M^-1 per radial bin (8 bins, CMB first)
 
         timer.stop();
         util::logroot << "mono kd vl " << vl << ": diag(B D^-1 G) by " << kdx_np << " probes (" << kd_skipped
@@ -1169,19 +1164,17 @@ class MonolithicStokesMultigrid
                       << ", surface-1 " << st[9] << "/" << st[10] << "/" << st[11] << ", surface " << st[12] << "/"
                       << st[13] << "/" << st[14] << "; theta " << th << ", layers " << nl << std::endl;
         // lambda_max(P S~) for P = kd_inv and P = M^-1 (15 power its from the same consistent random start);
-        // agent HB: only needed for kd_lambda < 0 (skipped with kd_fast otherwise)
-        // search2 CLEAN-R (cr2): S2_KD_EST_LEVELS n: estimate only on the n finest velocity levels (ratio 1 below);
-        // S2_KD_POWER_ITS k: power iterations per estimate (default 15)
-        const char* e_kel         = "1";
-        const char* e_kpi         = "5";
-        const bool  kd_est_level0 = !e_kel || vl > h_.velocity_level - std::atoi( e_kel );
-        // search2 CLEAN-S s16 (diagnostic, default off): S2_KD_DIAG=k estimates on every level with k power its and prints
-        // lk, lm, the per-depth-bin share of the top eigenvector; the bound only changes on levels estimated without it
-        static const int s2_kd_diag   = nullptr ? std::atoi( nullptr ) : 0;
-        const bool       kd_est_level = kd_est_level0 || s2_kd_diag > 0;
-        const int        kd_pits      = ( s2_kd_diag > 0 && !kd_est_level0 ) || ( s2_kd_diag > 0 ) ?
-                                            s2_kd_diag :
-                                            ( e_kpi ? std::atoi( e_kpi ) : 15 );
+        // only needed for kd_lambda < 0 (skipped with kd_fast otherwise)
+        // estimate only on the n finest velocity levels (ratio 1 below);
+        // power iterations per estimate (default 15)
+        const char*      e_kel         = "1";
+        const char*      e_kpi         = "5";
+        const bool       kd_est_level0 = !e_kel || vl > h_.velocity_level - std::atoi( e_kel );
+        static const int s2_kd_diag    = nullptr ? std::atoi( nullptr ) : 0;
+        const bool       kd_est_level  = kd_est_level0 || s2_kd_diag > 0;
+        const int        kd_pits       = ( s2_kd_diag > 0 && !kd_est_level0 ) || ( s2_kd_diag > 0 ) ?
+                                             s2_kd_diag :
+                                             ( e_kpi ? std::atoi( e_kpi ) : 15 );
         if ( kd_est_level &&
              !( ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) > 0 && s_.kd_lambda >= 0 ) )
         {
@@ -1224,7 +1217,7 @@ class MonolithicStokesMultigrid
         auto&  L    = levels_[vl];
         double lmax = s_.pressure_lambda_max;
         {
-            // search2 CLEAN-H ch4: S2_PLAM_C=f multiplies the pressure bound on all levels below the finest (f = 2 halves
+            // multiplies the pressure bound on all levels below the finest (f = 2 halves
             // the pressure step there); default off
             static const double plc = "0.8" ? std::atof( "0.8" ) : 0.0;
             if ( plc > 0 && vl < h_.velocity_level )
@@ -1240,8 +1233,8 @@ class MonolithicStokesMultigrid
         {
             build_kd( vl );
             {
-                // search2 CLEAN-R r4 (default off): S2_KD_FLOOR_EST / S2_KD_FLOOR_UNEST = floor scale on levels with /
-                // without an estimated ratio (default floor_s); S2_KD_FLOOR_MARGIN m > 0: on estimated levels the floor
+                // (default off): / scale on levels with /
+                // without an estimated ratio (default floor_s); m > 0: on estimated levels the floor
                 // is taken only if ratio < floor - m (an estimate close to the floor is trusted as it is)
                 static const char* e_fm = nullptr;
                 const double       fl   = s2_floor_override > 0 ? s2_floor_override :
@@ -1310,7 +1303,7 @@ class MonolithicStokesMultigrid
         const auto velocity = [&]() {
             if ( hs_fuse_vg_ > 0 && !( zero && forward ) && s_.fused_residual > 0 )
             {
-                // (HS) TERRA_HS_FUSE_VG=1: r = f - A u - G p with ONE halo exchange (apply_AG), then the smoother on the
+                // r = f - A u - G p with ONE halo exchange (apply_AG), then the smoother on the
                 // correction from zero (its first A apply skipped): same Chebyshev iterates, one exchange less per call
                 apply_AG( vl, L.r, u, p );
                 lincomb_( L.r, { 1.0, -1.0 }, { f, L.r } );
@@ -1394,7 +1387,7 @@ class MonolithicStokesMultigrid
         if ( fine_lvl && s2_fine_pre_override >= 0 )
             npre = s2_fine_pre_override;
 
-        // agent GC: sweeps on the levels below the K-cycle level (vl <= fine - 2), -1: sweeps
+        // sweeps on the levels below the K-cycle level (vl <= fine - 2), -1: sweeps
         if ( vl <= std::min( h_.velocity_level - 2, s_.low_max_level ) && s_.low_pre_sweeps >= 0 )
             npre = s_.low_pre_sweeps;
         if ( vl <= std::min( h_.velocity_level - 2, s_.low_max_level ) && s_.low_post_sweeps >= 0 )
@@ -1415,7 +1408,7 @@ class MonolithicStokesMultigrid
             lincomb_( L.rp, { 1.0, -1.0 }, { g, L.rp } );
             linalg::apply( h_.R[vl - 1], L.r, C.f );
             linalg::apply( *L.Rp, L.rp, C.g );
-            // search2 CLEAN-H ch4: S2_CGC_MASK bits on levels >= S2_GUARD_MINL: 1 zero coarse pressure residual, 2 zero
+            // bits on levels >= 1 zero coarse pressure residual, 2 zero
             // coarse velocity residual, 4 do not prolongate the pressure correction, 8 not the velocity correction
 
             linalg::assign( C.u, ScalarType( 0 ) );
@@ -1425,10 +1418,10 @@ class MonolithicStokesMultigrid
             kcycle( vl - 1 );
         else
             cycle( vl - 1, C.u, C.p, C.f, C.g, true );
-        // search2 CLEAN-H ch3: smoothed prolongation of the velocity correction (S2_SPROL=1: S2_SPROL_N velocity smoother
+        // smoothed prolongation of the velocity correction velocity smoother
         // calls on the corrected u with rhs f - G p_new = smoothing the correction e_u against the pre-correction residual;
-        // S2_SPROL=2: homogeneous smoothing e_u <- S(A, e_u, 0) (aggregation-style smoothed prolongator); levels
-        // S2_SPROL_MINL..fine - S2_SPROL_SKIPFINE). Applied before the guard, so the guard sees the smoothed correction.
+        // homogeneous smoothing e_u <- S(A, e_u, 0) (aggregation-style smoothed prolongator); levels
+        // fine -. Applied before the guard, so the guard sees the smoothed correction.
 
         {
             util::Timer timer( "mono_prolongate" );
@@ -1464,9 +1457,6 @@ class MonolithicStokesMultigrid
         }
     }
 
-    // ---- search2 CLEAN-H ch2: residual-ratio diagnostic (S2_RDIAG=n cycles per level) and guarded coarse correction
-    // (S2_GUARD=1 one step length, 2 separate velocity/pressure step lengths; S2_GUARD_SKIPFINE=1 not on the finest
-    // level; S2_GUARD_MINL lowest guarded level; S2_GUARD_AMAX cap on |alpha|). Default off.
     void gd_init_()
     {
         if ( gd_inited_ )
@@ -1491,7 +1481,7 @@ class MonolithicStokesMultigrid
     static double gd_dot_( const VVec& a, const VVec& b ) { return static_cast< double >( linalg::dot( a, b ) ); }
     static double gd_dotp_( const PVec& a, const PVec& b ) { return static_cast< double >( linalg::dot( a, b ) ); }
 
-    // ===================== agent GC: two-grid, smoother and coarse-Schur diagnostics (--stokes-mono-diag 3) ==========
+    // two-grid, smoother and coarse-Schur diagnostics ==========
     struct GcWork
     {
         VVec                e, t, f0, r, z, d, q, x, rot[3];
@@ -1505,11 +1495,7 @@ class MonolithicStokesMultigrid
     bool diag_done_     = false;
     bool s2_cgc_logged_ = false;
 
-    // (agent HS) env knobs (opt-in, inert when unset):
-    //   HS_SWEEPS=s1,s2,..   Uzawa sweeps before / after the coarse correction on level vl (list index = vl, 0 unused; <= 0: default)
-    //   HS_CGC_DAMP=d1,d2,.. scale of the coarse correction prolongated into level vl (list index = vl)
-    //   HS_PLAM_LZ=f[,its[,min[,max]]]  pressure bound = f x Lanczos lambda_max(M^-1 S~) on levels min..max (per viscosity)
-    //   HS_KMIN=n[,steps]    K-cycle (GCR, steps) also on the coarse levels n .. fine-2
+    // per-level sweeps and coarse-correction scales, Lanczos pressure bound, K-cycle on the deeper levels
     std::vector< double > hs_sweeps_, hs_damp_;
     double                hs_plam_lz_     = 0;
     int                   hs_plam_lz_its_ = 30, hs_plam_lz_min_ = 1, hs_plam_lz_max_ = 1000;
@@ -1540,11 +1526,11 @@ class MonolithicStokesMultigrid
         linalg::assign( C.k_rp, C.g );
         linalg::assign( C.u, ScalarType( 0 ) );
         linalg::assign( C.p, ScalarType( 0 ) );
-        // search2 CLEAN-H h18: safeguard / W variant / gate for the K levels below fine-1 (HS_KMIN levels).
-        //   S2_KSAFE=mode[,t[,amax]]: mode 1 = safeguarded GCR: reject the first step (use the plain V correction)
+        // safeguard / W variant / gate for the K levels below fine-1 levels.
+        // mode 1 = safeguarded GCR: reject the first step (use the plain V correction)
         //   when its step length is <= 0 or > amax; stop after the first step when ||r1|| <= t ||r0|| (Notay);
-        //   mode 2 = W: two plain coarse corrections u = z0 + S2_KW_DAMP z1 (no Krylov). Default off.
-        //   S2_KGATE=n,x: if more than x of the first n deep calls are rejected, deep K levels run the plain cycle.
+        // mode 2 = W: two plain coarse corrections u = z0 + z1 (no Krylov). Default off.
+        // if more than x of the first n deep calls are rejected, deep K levels run the plain cycle.
         const bool deep = ks_mode_ > 0 && c < h_.velocity_level - 1;
         if ( deep && ( ks_off_ || s2_kdeep_gate == 1 ) )
         {
@@ -1620,7 +1606,7 @@ class MonolithicStokesMultigrid
             ks_gate_check_();
     }
 
-    // ===== search2 CLEAN-H h18: deep K-level safeguard state (S2_KSAFE, S2_KGATE) =====
+    // deep K-level safeguard state, =====
     int    ks_mode_ = 0, ks_calls_ = 0, ks_rej_ = 0, ks_skip_ = 0, ks_gate_n_ = 0, ks_gate_x_ = 0, ks_log_ = 20;
     double ks_t_ = 0, ks_amax_ = 0, ks_damp_ = 1.0, ks_rho_ = 0;
     bool   ks_off_ = false, ks_reported_ = false;
@@ -1656,7 +1642,6 @@ class MonolithicStokesMultigrid
         }
     }
 
-    // ===== search2 CLEAN-H h13: coarsest-level convergence diagnostics (S2_CDIAG=n calls) and the coarsest GCR gate =====
     double                ck_tol_ = 0, ck_gate_ = 0;
     int                   ck_log_ = 10, ck_calls_ = 0, ck_gate_state_ = -1;
     long                  ck_its_ = 0;
@@ -1723,8 +1708,8 @@ class MonolithicStokesMultigrid
     int                                  line_mode_cfg_ = 0;
     int                                  gb_pre0_ = -1, gb_post0_ = -1;
     bool                                 line_on_ = true;
-    std::vector< std::optional< VVec > > cx_m_;     ///< cx2 masked weights per level
-    std::vector< std::optional< VVec > > kw_, kwt_; ///< cx3 K-cycle weights per level
+    std::vector< std::optional< VVec > > cx_m_;     ///< masked weights per level
+    std::vector< std::optional< VVec > > kw_, kwt_; ///< K-cycle weights per level
     bool                                 kw_on_     = false;
     int                                  cx_sweeps_ = 0;
     double                               cx_omega_  = 1.0;
@@ -1749,7 +1734,7 @@ class MonolithicStokesMultigrid
     bool                hg_alloc_ = false;
     long                hg_calls_ = 0;
     const PVec*         g_hg_     = nullptr;
-    // search2 CLEAN-H ch2 guard/diagnostic state
+    // guard/diagnostic state
     bool                gd_inited_ = false, gd_alloc_done_ = false;
     int                 gd_w_ = 0, gd_smooth_ = 0, gd_diag_ = 0, gd_mode_ = 0, gd_skipfine_ = 0, gd_minl_ = 2;
     int                 sp_mode_ = 0, sp_minl_ = 2, sp_skipfine_ = 0, sp_n_ = 1;

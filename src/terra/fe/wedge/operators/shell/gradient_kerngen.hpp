@@ -95,7 +95,7 @@ class GradientKerngen
     grid::Grid3DDataVec< ScalarT, 3 > normals_surface_;
     // false: free-slip uses r̂ (original code paths), see set_freeslip_normals().
     bool custom_freeslip_normals_ = false;
-    bool skip_zero_tiles_         = false; ///< (s10) see set_skip_zero_tiles()
+    bool skip_zero_tiles_         = false; ///< see set_skip_zero_tiles()
 
     BoundaryConditions bcs_;
 
@@ -204,7 +204,7 @@ class GradientKerngen
 
     bool has_custom_freeslip_normals() const { return custom_freeslip_normals_; }
 
-    /// (search2 s10) fast path: a team whose coarse pressure tile is identically zero adds nothing and returns at once
+    /// fast path: a team whose coarse pressure tile is identically zero adds nothing and returns at once
     /// (exact: its contributions are zeros). Meant for sparse probe vectors (kd setup); default off.
     void set_skip_zero_tiles( const bool on ) { skip_zero_tiles_ = on; }
 
@@ -259,7 +259,7 @@ class GradientKerngen
                 } );
         }
 
-        // T10K: the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
+        // the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
         // a host fence here only adds latency.
         if ( !terra::kernels::common::g_vec_nofence )
             Kokkos::fence();
@@ -284,7 +284,7 @@ class GradientKerngen
         // coords_sh(nxy,3) + r_sh(nlev) + p_sh(nxy_c, nlev_c)
         const size_t nscalars = size_t( nxy ) * 3 + size_t( nlev ) + size_t( nxy_c ) * nlev_c;
         return sizeof( double ) *
-               nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
+               nscalars; // the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
     }
 
   private:
@@ -453,7 +453,7 @@ class GradientKerngen
 
                     for ( int bn = 0; bn < 3; ++bn )
                     {
-                        dense::Vec< ScalarT, 3 > normal; // T10K: ScalarT (float instantiation)
+                        dense::Vec< ScalarT, 3 > normal; // ScalarT (float instantiation)
                         if ( custom_freeslip_normals_ )
                         {
                             const auto& normals = at_cmb ? normals_cmb_ : normals_surface_;

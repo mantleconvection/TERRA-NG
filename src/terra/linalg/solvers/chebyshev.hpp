@@ -147,7 +147,7 @@ class Chebyshev
             // First Chebyshev direction => beta = 0 (old d not read).
             if ( precond_ )
             {
-                // (agent T10I) z = P (b - A x) with a general preconditioner (line / nodal block solves)
+                // z = P (b - A x) with a general preconditioner (line / nodal block solves)
                 precond_res_( z, b ); // z = P (b - A x)
                 chebyshev_fused_update( x, d, z, *pc_zero_, *pc_mones_, ScalarType( 1.0 / theta ), ScalarType( 0 ) );
             }
@@ -185,14 +185,14 @@ class Chebyshev
     /// The caller guarantees x == 0 in the next solve call (saves one operator application).
     void set_zero_initial_guess_once() { zero_initial_guess_once_ = true; }
 
-    /// Chebyshev interval [lmin, lmax] x power estimate (default [0.1, 1.5]); order / sweeps (agent MF).
+    /// Chebyshev interval [lmin, lmax] x power estimate (default [0.1, 1.5]); order / sweeps .
     void set_bounds_factors( const double lmin, const double lmax )
     {
         lmin_factor_ = lmin;
         lmax_factor_ = lmax;
     }
     void set_order( const int order ) { order_ = order < 1 ? 1 : order; }
-    /// (agent T10I) replace D^-1 by a general preconditioner P (in place on its argument); the power estimate is then of P A.
+    /// replace D^-1 by a general preconditioner P (in place on its argument); the power estimate is then of P A.
     /// p(z): z <- P z; pr(z, b): z <- P (b - z) (fused residual); zero / mones: a zero vector and a vector of -1
     /// (the fused Chebyshev update then reproduces z unchanged: -1 * (0 - z)).
     void set_preconditioner(
@@ -207,7 +207,7 @@ class Chebyshev
         pc_mones_               = mones;
         need_max_ev_estimation_ = true;
     }
-    /// (search2 CLEAN-R r6) back to plain D^-1 (power estimate redone in the next solve)
+    /// back to plain D^-1 (power estimate redone in the next solve)
     void clear_preconditioner()
     {
         precond_                = nullptr;

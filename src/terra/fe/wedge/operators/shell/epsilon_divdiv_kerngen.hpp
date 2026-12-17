@@ -46,7 +46,7 @@ inline int g_epsdivdiv_r_passes_override = 0;
 inline int g_epsdivdiv_hybrid_min_blocks = 1000;
 
 inline int g_edd_penalty_mode = 1;
-/// (agent BF-C, from EpsilonDivDivKerngenHG) 1-point wedge hourglass control: C of the stabilisation
+/// 1-point wedge hourglass control: C of the stabilisation
 /// eps_w = C * k * |det J| * sum_n |grad N_n|^2 / 8 on the two hourglass patterns (xi-1/3) zeta, (eta-1/3) zeta,
 /// added to every operator instance (system, preconditioner, all levels, every BC set). 0 = off (old operator).
 inline double g_edd_hg_c        = 0.0;
@@ -183,11 +183,11 @@ class EpsilonDivDivKerngen
 
     KernelPath kernel_path_ = KernelPath::FastDirichletNeumann;
 
-    // (agent BF-C) fused 1-point hourglass control, see g_edd_hg_c; copied into the kernels with *this.
+    // fused 1-point hourglass control, see g_edd_hg_c; copied into the kernels with *this.
     static constexpr double HG_G1[6] = { 1.0 / 3.0, -2.0 / 3.0, 1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0, -1.0 / 3.0 };
     static constexpr double HG_G2[6] = { 1.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0 };
     double                  hg_c_    = 0.0;
-    double hg_c_local_ = 0.0; ///< agent GC: HG term in get_local_matrix (GCA source), = g_edd_hg_c at construction
+    double hg_c_local_               = 0.0; ///< HG term in get_local_matrix (GCA source), = g_edd_hg_c at construction
 
     // Split free-slip dispatch: tiles that contain CMB cells (league indices), and which cells the
     // current launch computes (0 all, 1 only the CMB cell layer, 2 all but the CMB cell layer).
@@ -315,7 +315,7 @@ class EpsilonDivDivKerngen
         init_penalty();
     }
 
-    // ===================== agent GC: fast stored-matrix path =====================
+    // ===================== fast stored-matrix path =====================
     // The stored (GCA) local matrices with the boundary treatment of the slow path baked in, merged per hex into one
     // 24 x 24 matrix acting on cartesian nodal values (row/column = hex node * 3 + dim, hex node = dx + 2 dy + 4 dr).
     // Applied by one work item per (cell, hex node): 3 rows x 24, gather 24 source values, 3 atomic adds. Replaces the
@@ -382,7 +382,7 @@ class EpsilonDivDivKerngen
         s = static_cast< int >( c / hex_lat_ );
     }
 
-    /// agent GC: boundary treatment of one wedge matrix in nodewise ordering (row = node*3+dim), as in the slow path:
+    /// boundary treatment of one wedge matrix in nodewise ordering (row = node*3+dim), as in the slow path:
     /// Dirichlet masks, free slip rotates, masks the normal rows/cols (keeping the diagonal) and rotates back.
     KOKKOS_INLINE_FUNCTION void bc_nodewise_(
         dense::Mat< ScalarT, 18, 18 >& M,
@@ -456,7 +456,7 @@ class EpsilonDivDivKerngen
             M = R.transposed() * Mr * R;
         }
     }
-    /// agent GC: the same boundary treatment on a dimension-wise local matrix (get_local_matrix layout), for a
+    /// the same boundary treatment on a dimension-wise local matrix (get_local_matrix layout), for a
     /// BC-consistent Galerkin coarsening (P^T A_bc P).
     KOKKOS_INLINE_FUNCTION void gca_apply_local_bc(
         dense::Mat< ScalarT, LocalMatrixDim, LocalMatrixDim >& A,
@@ -565,7 +565,6 @@ class EpsilonDivDivKerngen
         Kokkos::atomic_add( &dst_( sid, x + ax, y + ay, r + ar, 1 ), acc1 );
         Kokkos::atomic_add( &dst_( sid, x + ax, y + ay, r + ar, 2 ), acc2 );
     }
-    // ===================== end agent GC =====================
 
     void set_penalty_epsilon( ScalarT eps ) { penalty_epsilon_ = eps; }
     void disable_penalty() { penalty_active_ = false; }
@@ -697,7 +696,7 @@ class EpsilonDivDivKerngen
             Kokkos::fence();
         }
 
-        // Gram matrix of the raw rotations e_j x X over the owned nodes (for TERRA_EDD_PENALTY=1).
+        // Gram matrix of the raw rotations e_j x X over the owned nodes (for.
         {
             double     g00 = 0, g11 = 0, g22 = 0, g01 = 0, g02 = 0, g12 = 0;
             const auto mask = ownership_mask_;
@@ -890,7 +889,7 @@ class EpsilonDivDivKerngen
             add_hourglass_local_( A, local_subdomain_id, x_cell, y_cell, r_cell, wedge );
         return A;
     }
-    /// agent GC: the BF-C hourglass control term of one wedge as an element matrix (BC-free), so that GCA
+    /// the BF-C hourglass control term of one wedge as an element matrix (BC-free), so that GCA
     /// (P^T A P of get_local_matrix) is the Galerkin coarsening of the stabilised operator.
     KOKKOS_INLINE_FUNCTION void add_hourglass_local_(
         dense::Mat< ScalarT, LocalMatrixDim, LocalMatrixDim >& A,
@@ -1236,7 +1235,7 @@ class EpsilonDivDivKerngen
         }
     }
 
-    /// (agent BF-C) additive hourglass control (see g_edd_hg_c), one MDRange over the hex cells after the main kernel.
+    /// additive hourglass control (see g_edd_hg_c), one MDRange over the hex cells after the main kernel.
     /// Dirichlet nodes: no coupling, but their (strongly enforced) rows get the same diagonal term as the diagonal
     /// mode; free-slip nodes: tangential projection on the trial and the test side (normal rows unchanged).
     void apply_hourglass_()
@@ -1518,7 +1517,7 @@ class EpsilonDivDivKerngen
         Kokkos::fence( "penalty" );
     }
 
-    /// TERRA_EDD_PENALTY=1: dst += eps R G^-1 R^T src with R = [e_j x X] computed from the coordinates.
+    /// dst += eps R G^-1 R^T src with R = [e_j x X] computed from the coordinates.
     void apply_rotation_penalty_angular_momentum_()
     {
         double     L0 = 0, L1 = 0, L2 = 0;
@@ -2324,7 +2323,7 @@ class EpsilonDivDivKerngen
 
                         if ( hg_c_ > 0.0 )
                         {
-                            // (T10K) sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
+                            // sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
                             const double hgg = i00 * ( i00 + i01 ) + i01 * i01 + i10 * ( i10 + i11 ) + i11 * i11 +
                                                i20 * ( i20 + i21 ) + i21 * i21 +
                                                ( i02 * i02 + i12 * i12 + i22 * i22 ) * ( 1.0 / 6.0 );
@@ -2829,7 +2828,7 @@ class EpsilonDivDivKerngen
                     double       hg_eps = 0.0;
                     if ( hg_c_ > 0.0 )
                     {
-                        // (T10K) sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
+                        // sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
                         const double hgg = i00 * ( i00 + i01 ) + i01 * i01 + i10 * ( i10 + i11 ) + i11 * i11 +
                                            i20 * ( i20 + i21 ) + i21 * i21 +
                                            ( i02 * i02 + i12 * i12 + i22 * i22 ) * ( 1.0 / 6.0 );

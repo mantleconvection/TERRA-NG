@@ -54,7 +54,7 @@ struct Coeffs
 // Viscosity of the manufactured problem: eta = rmu^(0.5 - T), T = (Rp - r)/(Rp - Rm) + amp Y_32
 // (the test's Frank-Kamenetskii law on the A7 initial temperature, without the clamp so that
 // eta stays smooth). rmu = 1 is the constant-viscosity analytic problem.
-// agent SC: jump_w > 0 replaces the linear radial T by a smooth step (a near-jump of width jump_w):
+// jump_w > 0 replaces the linear radial T by a smooth step (a near-jump of width jump_w):
 //   T = 0.5 (1 + tanh((r - jump_r) / jump_w)),  i.e. eta = rmu^0.5 below jump_r and rmu^-0.5 above it
 // (stiff lower / weak upper mantle, contrast rmu), times the lateral factor rmu^(-amp Y_32).
 struct Visc

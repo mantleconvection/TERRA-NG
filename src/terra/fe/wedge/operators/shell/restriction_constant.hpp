@@ -21,7 +21,7 @@
 
 namespace terra::fe::wedge::operators::shell {
 
-/// T10K: additive communication of the restricted vector with the batched ShellBoundaryCommPlan (one message per
+/// additive communication of the restricted vector with the batched ShellBoundaryCommPlan (one message per
 /// neighbour rank, fused pack/unpack kernels) instead of the per-subdomain-boundary exchange.
 
 /// The plan keeps a pointer to its domain: hold a private copy of the domain next to it, so copies of the

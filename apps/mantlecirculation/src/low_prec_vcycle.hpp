@@ -123,7 +123,7 @@ class LowPrecVCycle : public linalg::solvers::VelocityPrecHandle< ViscousDouble 
                 smoother_tmps,
                 prm.stokes_solver_parameters.viscous_pc_num_smoothing_steps_prepost,
                 prm.stokes_solver_parameters.viscous_pc_num_power_iterations );
-            // agent MP: the double V-cycle's interval / finest-level options (agent MF)
+            // the double V-cycle's interval / finest-level options
             const auto& spm = prm.stokes_solver_parameters;
             smoothers_.back().set_bounds_factors( 0.1, 1.5 );
             if ( l == num_levels_ - 1 )

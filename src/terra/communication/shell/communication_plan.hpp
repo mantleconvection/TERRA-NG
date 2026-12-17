@@ -316,13 +316,13 @@ void launch_unpack_chunks_batched(
 //   longer used by this fully batched plan.
 // - It does not depend on send_buffers_ (your argument is unused currently anyway).
 //
-/// T10K: fused exchange (TERRA_COMM_FUSED): all remote ranks packed by ONE kernel into one flat send buffer and,
+/// fused exchange all remote ranks packed by ONE kernel into one flat send buffer and,
 /// after MPI_Waitall, unpacked by ONE kernel (instead of one pack and one unpack kernel per neighbour rank with
 /// MPI_Waitany overlap). 0 = off, 1 = always, n > 1 = only if the total remote receive size is below n scalars
 /// (latency-bound coarse levels). The unpack reduces with atomics either way: same sums, other order.
 inline long g_comm_fused = []() {
     const char* e = nullptr;
-    return e ? std::atol( e ) : 1L; // default on (T10K: -10 % on the mono cycle, PVC)
+    return e ? std::atol( e ) : 1L; // default on
 }();
 inline long g_comm_host_stage = []() {
     const char* e = nullptr; // stage MPI buffers on the host below this many scalars
@@ -367,7 +367,7 @@ class ShellBoundaryCommPlan
         // now uses its own flat local scratch buffer and the per-rank buffers.
         (void)boundary_recv_buffers;
 
-        // T10K (fused, TERRA_COMM_NOFENCE=1 default): no host fence at the end of the exchange in async mode; the
+        // (fused, no host fence at the end of the exchange in async mode; the
         // receives are posted after the pack fence instead, which also guarantees that the previous exchange's
         // unpack kernel (in-order queue) has finished reading the receive buffer before MPI may overwrite it.
 
@@ -1179,7 +1179,7 @@ class ShellBoundaryCommPlan
     mutable int                         recv_req_count_ = 0;
     mutable bool                        pers_send_init_ = false, pers_recv_init_ = false;
 
-    // Fused exchange (TERRA_COMM_FUSED)
+    // Fused exchange
     rank_buffer_view              big_, send_flat_, recv_flat_;
     host_stage_view               host_sr_;
     bool                          host_stage_     = false;

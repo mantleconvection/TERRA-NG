@@ -1,6 +1,6 @@
 #pragma once
 
-/// Low-degree Galerkin coarse space for the free-slip Stokes system (--stokes-coarse-space-*).
+/// Low-degree Galerkin coarse space for the free-slip Stokes system *.
 ///
 /// With free slip at both boundaries the slowest error of the block and monolithic preconditioners is
 /// whole-mantle flow of spherical-harmonic degree 1-2 together with its pressure. The coarse space Z holds
@@ -10,7 +10,7 @@
 ///   o  toroidal velocity             psi_j n x grad_h Y (degree >= 2)
 ///   1  degree-1 toroidal velocity    as o, without the lowest hat (keeps the rigid rotations out of the span)
 ///   p  pressure                      psi_j Y
-///   q  degree-1 toroidal velocity    all hats (agent GC; for a Dirichlet boundary, see eval_u)
+///   q  degree-1 toroidal velocity    all hats
 /// psi_j are the piecewise linear hats of the relative height f = (r - r_min) / (r_max - r_min) on the given
 /// nodes. Velocity fields lose their component along the operator's free-slip normals on the boundaries.
 /// Every field is scaled to unit Euclidean norm. E = Z^T K Z is assembled with one Stokes operator application
@@ -48,12 +48,12 @@ struct Hats
 {
     double t[32];
     int    n = 0;
-    // agent HB: tabulated radial profiles (hat index j < 0 -> profile -j-1) on pn uniform points in f = 0..1
+    // tabulated radial profiles (hat index j < 0 -> profile -j-1) on pn uniform points in f = 0..1
     double pv[2][129];
     int    pn = 0;
 };
 
-/// agent HB: radial profiles set by the solver before a (re)build: [0] rigid rotation r / r_max,
+/// radial profiles set by the solver before a (re)build: [0] rigid rotation r / r_max,
 /// [1] lowest toroidal degree-1 mode of the 1D layer-mean viscosity (Couette eigenproblem). Uniform in f.
 inline std::vector< double > g_hb_profile[2];
 
@@ -304,7 +304,7 @@ class StokesCoarseSpace
                 nn[d] = cmb ? double( nc( s, x, y, d ) ) : double( ns( s, x, y, d ) );
                 q += nn[d] * nn[d];
             }
-            // agent GC: a zero normal marks a Dirichlet boundary (no-slip / plates): the field vanishes there
+            // a zero normal marks a Dirichlet boundary (no-slip / plates): the field vanishes there
             if ( q == 0.0 )
             {
                 w[0] = w[1] = w[2] = 0.0;
