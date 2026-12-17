@@ -51,7 +51,6 @@ class TwoGridGCA
 
   private:
     grid::shell::DistributedDomain    domain_fine_;
-    Kokkos::View< double*** >         lat_scale_; // agent GC
     bool                              rfix_ = g_gc_gca_rfix;
     Operator                          fine_op_;
     Operator                          coarse_op_;
@@ -114,10 +113,6 @@ class TwoGridGCA
             throw std::runtime_error( "Prolongation: src and dst must have a compatible number of radial cells." );
         }
 
-        lat_scale_ = fe::wedge::shell::gc_find_lateral_scale(
-            (long) domain_fine_.subdomains().size(),
-            (long) domain_fine_.domain_info().subdomain_num_nodes_per_side_laterally(),
-            (long) domain_fine_.domain_info().subdomain_num_nodes_per_side_laterally() );
         // Looping over the coarse grid.
         Kokkos::parallel_for(
             "gca_coarsening",
@@ -398,14 +393,6 @@ class TwoGridGCA
                         }
                     }
 
-                    if ( lat_scale_.extent( 0 ) )
-                        for ( int i = 0; i < num_nodes_per_wedge; ++i )
-                        {
-                            const auto fi = wedge_local_vertex_indices_fine[i];
-                            const auto sc = ScalarT( lat_scale_( local_subdomain_id, fi( 1 ), fi( 2 ) ) );
-                            for ( int j = 0; j < num_nodes_per_wedge; ++j )
-                                P( i, j ) *= sc;
-                        }
                     dense::Mat< ScalarT, Operator::LocalMatrixDim, Operator::LocalMatrixDim > A_fine =
                         fine_op_.get_local_matrix(
                             local_subdomain_id, fine_hex_idx( 1 ), fine_hex_idx( 2 ), fine_hex_idx( 3 ), wedge );

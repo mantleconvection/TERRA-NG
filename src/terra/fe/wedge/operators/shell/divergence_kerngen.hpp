@@ -1,5 +1,4 @@
 #pragma once
-#include "util/s20_config.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -43,17 +42,6 @@
 #include "util/timer.hpp"
 
 namespace terra::fe::wedge::operators::shell {
-#ifndef TERRA_T10K_GB_FENCE
-#define TERRA_T10K_GB_FENCE
-inline int g_gb_fence = []() {
-    const char* e = terra::s20_env( "TERRA_GB_FENCE" );
-    return e ? std::atoi( e ) : 0;
-}();
-inline int g_gb_prof = []() {
-    const char* e = terra::s20_env( "TERRA_EDD_PROF" );
-    return e ? std::atoi( e ) : 0;
-}();
-#endif
 
 
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
@@ -264,14 +252,14 @@ class DivergenceKerngen
         }
 
         // T10K: the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
-        // a host fence here only adds latency (TERRA_GB_FENCE=1 restores it).
-        if ( g_gb_fence || g_gb_prof || !terra::kernels::common::g_vec_nofence )
+        // a host fence here only adds latency.
+        if ( !terra::kernels::common::g_vec_nofence )
         Kokkos::fence();
         timer_kernel.stop();
 
         if ( operator_communication_mode_ == linalg::OperatorCommunicationMode::CommunicateAdditively )
         {
-            util::Timer timer_comm( g_gb_prof ? "divergence_comm_L" + std::to_string( hex_lat_ ) : std::string( "divergence_comm" ) );
+            util::Timer timer_comm( "divergence_comm" );
             terra::communication::shell::send_recv_with_plan( comm_plan_, dst_, recv_buffers_ );
         }
     }
