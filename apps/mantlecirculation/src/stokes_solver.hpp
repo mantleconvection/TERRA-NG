@@ -249,8 +249,8 @@ class StokesContext
         // Element-wise copy of the BCs C-array (reference assignment is forbidden).
         bcs_[0]                    = bcs[0];
         bcs_[1]                    = bcs[1];
-        fe::wedge::operators::shell::g_edd_hg_c = prm.stokes_solver_parameters.hourglass_c; // agent BF-C
-        util::logroot << "EpsDivDiv hourglass control C = " << prm.stokes_solver_parameters.hourglass_c
+        fe::wedge::operators::shell::g_edd_hg_c = 0.3; // agent BF-C
+        util::logroot << "EpsDivDiv hourglass control C = " << 0.3
                       << " (all EpsDivDiv instances, all levels)" << std::endl;
         const int   lat_sdr        = ( prm.mesh_parameters.lat_sdr >= 0 ) ? prm.mesh_parameters.lat_sdr :
                                                                             prm.mesh_parameters.refinement_level_subdomains;
@@ -263,7 +263,7 @@ class StokesContext
         using linalg::VectorW1Vec;
         using util::logroot;
 
-        kernels::common::g_vec_nofence = prm.stokes_solver_parameters.async_vector_kernels ? 1 : 0;
+        kernels::common::g_vec_nofence = true ? 1 : 0;
 
         num_dofs_pressure_ =
             kernels::common::count_masked< long >( ownership_mask_[pressure_level_], grid::NodeOwnershipFlag::OWNED );
@@ -459,12 +459,12 @@ class StokesContext
                     grid::shell::BoundaryConditionFlag::FREESLIP;
         if ( fsfs_ )
         {
-            K_->block_11().set_penalty_epsilon( prm_.stokes_solver_parameters.penalty_epsilon );
+            K_->block_11().set_penalty_epsilon( ( 1e-7 ) );
 
             A_prec_.emplace( K_->block_11() );
             A_prec_->disable_penalty();
             logroot << "Preconditioner operators without the fs/fs rotation penalty (mode "
-                    << prm_.stokes_solver_parameters.precond_no_penalty << ")" << std::endl;
+                    << 1 << ")" << std::endl;
 
             rotations_ = std::make_shared< RigidRotations< ScalarType > >(
                 *domains_[velocity_level_],
@@ -478,8 +478,8 @@ class StokesContext
                 [rot = rotations_]( linalg::VectorW1Vec< ScalarType >& v ) { rot->project( v ); } );
             logroot << "Free-slip/free-slip: rigid rotations projected out of rhs, preconditioner and solution; "
                        "penalty eps = "
-                    << prm_.stokes_solver_parameters.penalty_epsilon << " (coarsest level "
-                    << prm_.stokes_solver_parameters.penalty_epsilon_coarse << ")" << std::endl;
+                    << ( 1e-7 ) << " (coarsest level "
+                    << 1.0 << ")" << std::endl;
         }
 
         M_ = std::make_unique< ViscousMass >(
@@ -491,7 +491,7 @@ class StokesContext
         // its memory is never allocated.
         // agent MP: the w-BFBT K solves and weights need the double hierarchy, also with a float velocity V-cycle.
         const bool build_double_mg = ( prm_.stokes_solver_parameters.mg_precision == MGPrecision::DOUBLE ) ||
-                                     prm_.stokes_solver_parameters.schur_bfbt_iterations > 0;
+                                     0 > 0;
         if ( build_double_mg )
         {
             // ---------------- Coarse grid operators / transfer ----------------
@@ -509,12 +509,12 @@ class StokesContext
                     false );
                 if ( fsfs_ )
                     A_c_.back().set_penalty_epsilon(
-                        level == 0 ? prm_.stokes_solver_parameters.penalty_epsilon_coarse :
-                                     prm_.stokes_solver_parameters.penalty_epsilon );
+                        level == 0 ? 1.0 :
+                                     ( 1e-7 ) );
                 // agent MP: --stokes-precond-no-penalty 1 (levels >= 1) / 2 (all): rotation penalty off in the
                 // preconditioner operators (rotations are projected / deflated there anyway).
-                if ( fsfs_ && ( prm_.stokes_solver_parameters.precond_no_penalty >= 2 ||
-                                ( prm_.stokes_solver_parameters.precond_no_penalty == 1 && level > 0 ) ) )
+                if ( fsfs_ && ( 1 >= 2 ||
+                                ( 1 == 1 && level > 0 ) ) )
                     A_c_.back().disable_penalty();
                 const bool gca_here = gca_on_level_( level );
                 if ( gca == 2 && gca_here )
@@ -578,7 +578,7 @@ class StokesContext
                     prm_.stokes_solver_parameters.viscous_pc_num_smoothing_steps_prepost,
                     prm_.stokes_solver_parameters.viscous_pc_num_power_iterations );
                 const auto& spm = prm_.stokes_solver_parameters;
-                smoothers_.back().set_bounds_factors( spm.viscous_pc_cheby_lmin, spm.viscous_pc_cheby_lmax );
+                smoothers_.back().set_bounds_factors( 0.1, 1.5 );
                 if ( level == num_levels_ - 1 ) {}
             }
 
@@ -619,7 +619,7 @@ class StokesContext
             }
             coarse_grid_solver_ = std::make_unique< CoarseGridSolver >(
                 linalg::solvers::IterativeSolverParameters{
-                    prm_.stokes_solver_parameters.coarse_max_iterations, 1e-6, 1e-16 },
+                    50, 1e-6, 1e-16 },
                 table_,
                 coarse_grid_tmps_ );
             coarse_grid_solver_->set_tag( "coarse_grid_pcg" );
@@ -1329,7 +1329,7 @@ class StokesContext
                 for ( int i = 0; i <= NB; ++i )
                     hlm( i ) = buf[NB + 1 + i] > 0 ? buf[i] / buf[NB + 1 + i] : 0.0;
                 Kokkos::deep_copy( lmd, hlm );
-                const double lr  = Kokkos::log( prm_.stokes_solver_parameters.s2_stiff_ratio );
+                const double lr  = Kokkos::log( 100.0 );
                 const double l10 = Kokkos::log( 10.0 ), l100 = Kokkos::log( 100.0 ), l1000 = Kokkos::log( 1000.0 );
                 Kokkos::parallel_for(
                     "cx_stiff", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
@@ -1360,7 +1360,7 @@ class StokesContext
                 cx_maxratio_   = std::exp( cm );
                 util::logroot << "CX stiff fraction (eta > k x layer geo-mean): k=10 " << cb[1] / cb[0] << " k=100 "
                               << cb[2] / cb[0] << " k=1000 " << cb[3] / cb[0]
-                              << " k=" << prm_.stokes_solver_parameters.s2_stiff_ratio << " " << cx_stiff_frac_
+                              << " k=" << 100.0 << " " << cx_stiff_frac_
                               << ", max ratio " << std::exp( cm ) << ", fsfs " << fsfs_ << std::endl;
                 // search2 CLEAN-X (cx3): surface-to-volume ratio of the stiff set: stiff nodes with a non-stiff
                 // neighbour (x/y/r +-1 inside the subdomain) / stiff nodes. Compact inclusions small, random patches large.
@@ -1466,7 +1466,7 @@ class StokesContext
             MPI_Allreduce( MPI_IN_PLACE, &nlat, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
             MPI_Allreduce( MPI_IN_PLACE, &nrad, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
             const int nm =
-                prm_.stokes_solver_parameters.hc_nbr_mode; // 1 lateral, 2 global contrast (GN, GEN), else max(lat, rad)
+                0; // 1 lateral, 2 global contrast (GN, GEN), else max(lat, rad)
             const double nb = nm == 1 ? nlat : nm == 2 ? gn_contrast_ : std::max( nlat, nrad );
             gn_nbr_         = nb;
             gn_nlat_        = nlat;
@@ -1501,7 +1501,7 @@ class StokesContext
             }
             // (HS) TERRA_HS_KDFAST_LAT=x: free slip with lateral neighbour ratio < x -> approximate kd probing (interior probes
             // only, kd_fast 1): saves ~1.4 s setup at L8; exact probing kept for sharp lateral contrasts (B, thin-shell A: 37 -> 50 its)
-            const double hs_t = prm_.stokes_solver_parameters.hc_kdfast_lat;
+            const double hs_t = 10.0;
             {
                 // (search2 CLEAN-S s1) S2_KD_SEAM_LAT=x: lateral neighbour ratio < x -> approximate diamond-seam kd entries
             }
@@ -1679,7 +1679,7 @@ class StokesContext
     {
         const int gmax = gca_max_eff_ > -1000 ? gca_max_eff_ : prm_.stokes_solver_parameters.gca_max_level;
         const int L    = level + prm_.mesh_parameters.refinement_level_mesh_min;
-        return L <= gmax && L >= prm_.stokes_solver_parameters.gc_gca_min_level;
+        return L <= gmax && L >= 0;
     }
 
     /// GCA assembly top-down; agent GC: bake the boundary-treated hex matrices for the fast stored-matrix kernel
@@ -1693,13 +1693,13 @@ class StokesContext
                 continue;
             util::logroot << "Assembling GCA on level " << prm_.mesh_parameters.refinement_level_mesh_min + level
                           << std::endl;
-            linalg::solvers::g_gc_gca_rfix = prm_.stokes_solver_parameters.gc_gca_rfix;
+            linalg::solvers::g_gc_gca_rfix = 1;
             linalg::solvers::TwoGridGCA< ScalarType, Viscous >(
                 ( level == num_levels_ - 2 ) ? K_neumann_->block_11() : A_c_[level + 1],
                 A_c_[level],
                 level,
                 GCAElements_.grid_data(),
-                prm_.stokes_solver_parameters.gca_bc > 0,
+                0 > 0,
                 linalg::solvers::InterpolationMode::Constant,
                 ( level == num_levels_ - 2 ) ? &K_->block_11() : &A_c_[level + 1] );
             A_c_[level].bake_stored_matrices();
@@ -1714,11 +1714,11 @@ class StokesContext
         //    (inside the subdomain), level by level. --stokes-coarse-viscosity-mean 1 = geometric (weighted mean
         //    of log eta), 2 = harmonic (weighted mean of 1/eta).
         const auto& spv     = prm_.stokes_solver_parameters;
-        const bool  geo_on  = spv.hc_auto_geo > 0 && gn_contrast_ > spv.hc_auto_geo;
-        bool        cx_gate = spv.s2_stiff_gate > 0 && fsfs_ && cx_stiff_frac_ > spv.s2_stiff_gate;
+        const bool  geo_on  = 0.0 > 0 && gn_contrast_ > 0.0;
+        bool        cx_gate = ( 5e-3 ) > 0 && fsfs_ && cx_stiff_frac_ > ( 5e-3 );
         // s20 S2_GATE_LOW=fmin,rmax: the stiff gate also fires for fmin < stiff fraction <= s2_stiff_gate when the
         // max viscosity ratio (eta / layer geo-mean) < rmax (moderate-contrast thin stiff structures, e.g. slabs)
-        if ( const char* gl = "5e-4,3000"; gl && !cx_gate && spv.s2_stiff_gate > 0 && fsfs_ )
+        if ( const char* gl = "5e-4,3000"; gl && !cx_gate && ( 5e-3 ) > 0 && fsfs_ )
         {
             double fmin = 0, rmax = 0;
             if ( std::sscanf( gl, "%lf,%lf", &fmin, &rmax ) == 2 && cx_stiff_frac_ > fmin && cx_maxratio_ < rmax )
@@ -1729,11 +1729,11 @@ class StokesContext
             }
         }
         const int mean_kind = cx_gate ? ( nullptr ? std::atoi( nullptr ) : 0 ) :
-                                        ( geo_on ? spv.hc_robust_coarse_mean : spv.coarse_viscosity_mean );
+                                        ( geo_on ? 1 : 1 );
         util::logroot << "CX gate: free slip " << fsfs_ << ", stiff fraction " << cx_stiff_frac_
-                      << ( cx_gate ? " > " : " <= " ) << spv.s2_stiff_gate << " -> coarse viscosity mean " << mean_kind
+                      << ( cx_gate ? " > " : " <= " ) << ( 5e-3 ) << " -> coarse viscosity mean " << mean_kind
                       << std::endl;
-        const double rh_ratio = spv.coarse_visc_radial_harmonic;
+        const double rh_ratio = 0.0;
 
         // search2 CLEAN-R (cr2): S2_CVM_GEO_MAX_LEVEL L: the geometric mean only on coarse levels <= L (arithmetic
         // above); S2_CVM_GEO_W w in (0,1): log-blend exp(w log geo + (1-w) log arith). Both default off.
@@ -2345,10 +2345,10 @@ class StokesContext
         MPI_Allreduce( MPI_IN_PLACE, &rmin, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD );
         MPI_Allreduce( MPI_IN_PLACE, &rmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
         const auto cs  = coords_shell_[velocity_level_];
-        const auto rot = ( rotations_ && sp.deflate_rigid_rotations ) ? rotations_ : nullptr;
+        const auto rot = ( rotations_ && false ) ? rotations_ : nullptr;
         const int  nh  = 3 * static_cast< int >( nodes.size() );
         const int  nr  = rot ? 3 : 0;
-        const int  nl  = sp.low_degree_deflation ? 34 : 0;
+        const int  nl  = false ? 34 : 0;
         const int  nx  = 0; // diagnostics: extra fields (Ritz vectors, see deflation_proof.inc)
         util::logroot << "Velocity deflation: 3 rotations x " << nodes.size() << " radial functions"
                       << ( rot ? " + 3 global rigid rotations" : "" )
@@ -2375,11 +2375,11 @@ class StokesContext
              !domains_upper_.empty() )
             Kokkos::abort( "--stokes-monolithic-multigrid needs --stokes-mg-precision double and no MG agglomeration" );
         typename Mono::Settings settings;
-        settings.coarse_sweeps            = sp.mono_coarse_sweeps;
-        settings.kcycle_steps             = sp.mono_kcycle_steps;
-        settings.pressure_chebyshev_steps = sp.mono_pressure_chebyshev_steps;
-        settings.pressure_lambda_max      = sp.mono_pressure_lambda_max;
-        settings.pressure_chebyshev_ratio = sp.mono_pressure_chebyshev_ratio;
+        settings.coarse_sweeps            = 4;
+        settings.kcycle_steps             = 3;
+        settings.pressure_chebyshev_steps = 1;
+        settings.pressure_lambda_max      = 0.5;
+        settings.pressure_chebyshev_ratio = 10.0;
 
         {
             const auto parse = []( const std::string& str, std::vector< double >& out ) {
@@ -2388,22 +2388,22 @@ class StokesContext
                 while ( std::getline( ss, item, ',' ) )
                     out.push_back( std::stod( item ) );
             };
-            parse( sp.mono_smoother_lmin_levels, settings.smoother_lmin_levels );
-            parse( sp.mono_smoother_lmax_levels, settings.smoother_lmax_levels );
-            settings.plam_est           = sp.mono_plam_est;
-            settings.plam_est_its       = sp.mono_plam_est_its;
-            settings.plam_est_min_level = sp.mono_plam_est_min_level;
-            settings.plam_est_floor     = sp.mono_plam_est_floor;
-            settings.auto_contrast      = sp.hc_auto_contrast;
-            settings.robust_pstep_ahat  = sp.hc_robust_pstep_ahat;
-            settings.robust_fine_pre    = sp.hc_robust_fine_pre;
-            settings.robust_fine_post   = sp.hc_robust_fine_post;
-            settings.robust_fine_steps  = sp.hc_robust_fine_steps;
-            settings.robust_low_pre     = sp.hc_robust_low_pre;
-            settings.robust_low_post    = sp.hc_robust_low_post;
-            settings.pmass_mean         = sp.mono_pmass_mean;
-            settings.line_mode          = sp.mono_line_mode;
-            settings.line_levels        = sp.mono_line_levels;
+            parse( std::string( "" ), settings.smoother_lmin_levels );
+            parse( std::string( "" ), settings.smoother_lmax_levels );
+            settings.plam_est           = 0.0;
+            settings.plam_est_its       = 10;
+            settings.plam_est_min_level = 1;
+            settings.plam_est_floor     = 0;
+            settings.auto_contrast      = 0.0;
+            settings.robust_pstep_ahat  = ( -1 );
+            settings.robust_fine_pre    = ( -1 );
+            settings.robust_fine_post   = ( -1 );
+            settings.robust_fine_steps  = ( -1 );
+            settings.robust_low_pre     = ( -1 );
+            settings.robust_low_post    = ( -1 );
+            settings.pmass_mean         = 0;
+            settings.line_mode          = 0;
+            settings.line_levels        = 1;
             // (search2 CLEAN-R r5) --stokes-s2-gates 1, gate B: radius ratio r_min/r_max outside [0.45, 0.65] (stretched cells of
             // thick/thin shells) -> radial-line velocity smoother on the finest level (line-mode 1, levels 1); Earth ratio unchanged
             {
@@ -2419,79 +2419,79 @@ class StokesContext
                 util::logroot << "S2 gate B: radius ratio " << rr << ( gB ? " outside" : " inside" )
                               << " [0.45, 0.65] -> fine line smoother " << ( gB ? "ON" : "off" ) << std::endl;
             }
-            settings.line_seg          = sp.mono_line_seg;
+            settings.line_seg          = 0;
             settings.pstep_ahat        = sp.mono_pstep_ahat;
-            settings.hg_mode           = sp.mono_hg_mode;
-            settings.hg_dirs           = sp.mono_hg_dirs;
-            settings.hg_min_level      = sp.mono_hg_min_level;
-            settings.hg_steps          = sp.mono_hg_steps;
-            settings.hg_envlevel       = sp.mono_hg_envlevel;
-            settings.hg_pstep          = sp.mono_hg_pstep;
-            settings.hg_damp           = sp.mono_hg_damp;
-            settings.defl_pre          = sp.mono_defl_pre;
-            settings.pstep_ahat_levels = sp.mono_pstep_ahat_levels;
+            settings.hg_mode           = 0;
+            settings.hg_dirs           = 1;
+            settings.hg_min_level      = 1;
+            settings.hg_steps          = 1;
+            settings.hg_envlevel       = 0;
+            settings.hg_pstep          = 0;
+            settings.hg_damp           = 1.0;
+            settings.defl_pre          = 0;
+            settings.pstep_ahat_levels = 1;
             settings.pstep_ahat_scale  = sp.mono_pstep_ahat_scale;
-            settings.pre_mode          = sp.mono_pre_mode;
-            settings.post_mode         = sp.mono_post_mode;
+            settings.pre_mode          = 0;
+            settings.post_mode         = 0;
             settings.fine_pre_sweeps   = sp.mono_fine_pre_sweeps;
             settings.fine_post_sweeps  = sp.mono_fine_post_sweeps;
         }
-        settings.smoother_order = sp.mono_smoother_order > 0 ? sp.mono_smoother_order : sp.viscous_pc_chebyshev_order;
+        settings.smoother_order = ( -1 ) > 0 ? ( -1 ) : sp.viscous_pc_chebyshev_order;
         settings.smoother_steps =
-            sp.mono_smoother_steps > 0 ? sp.mono_smoother_steps : sp.viscous_pc_num_smoothing_steps_prepost;
+            ( -1 ) > 0 ? ( -1 ) : sp.viscous_pc_num_smoothing_steps_prepost;
         settings.smoother_power_iterations = sp.viscous_pc_num_power_iterations;
-        settings.smoother_lmin             = sp.mono_smoother_lmin;
-        settings.smoother_lmax             = sp.mono_smoother_lmax;
-        settings.exact_its                 = sp.mono_exact_its;
-        settings.exact_min_level           = sp.mono_exact_min_level;
-        settings.exact_max_level           = sp.mono_exact_max_level;
-        settings.ls_min_level              = sp.mono_ls_min_level;
-        settings.ls_max_level              = sp.mono_ls_max_level;
-        settings.ls_mode                   = sp.mono_ls_mode;
-        settings.ls_scale                  = sp.mono_ls_scale;
-        settings.exact_rtol                = sp.mono_exact_rtol;
-        settings.exact_omega               = sp.mono_exact_omega;
-        settings.adaptive                  = sp.mono_adaptive;
-        settings.adaptive_min_level        = sp.mono_adaptive_min_level;
-        settings.adaptive_damping          = sp.mono_adaptive_damping;
-        settings.log_calls                 = sp.mono_log_calls;
-        settings.bs_min_level              = sp.mono_bs_min_level;
-        settings.bs_c                      = sp.mono_bs_c;
-        settings.bs_power                  = sp.mono_bs_power;
-        settings.sweeps                    = sp.mono_sweeps;
-        settings.diag                      = sp.mono_diag;
-        settings.kmg                       = sp.mono_kmg;
-        settings.kmg_min_level             = sp.mono_kmg_min_level;
-        settings.kmg_fixed                 = sp.mono_kmg_fixed;
-        settings.kmg_omega                 = sp.mono_kmg_omega;
-        settings.kmg_wscale                = sp.mono_kmg_wscale;
-        settings.kmg_order                 = sp.mono_kmg_order;
-        settings.kmg_steps                 = sp.mono_kmg_steps;
-        settings.kmg_ratio                 = sp.mono_kmg_ratio;
-        settings.kmg_margin                = sp.mono_kmg_margin;
-        settings.kmg_coarse_its            = sp.mono_kmg_coarse_its;
-        settings.kmg_coarse_rtol           = sp.mono_kmg_coarse_rtol;
-        settings.kmg_cpow                  = sp.mono_kmg_cpow;
-        settings.cb_max_level              = sp.mono_cb_max_level;
-        settings.cb_min_level              = sp.mono_cb_min_level;
-        settings.cb_cpow                   = sp.mono_cb_cpow;
-        settings.cb_factor                 = sp.mono_cb_factor;
-        settings.cb_ratio                  = sp.mono_cb_ratio;
-        settings.cb_power                  = sp.mono_cb_power;
-        settings.cb_coarse_its             = sp.mono_cb_coarse_its;
-        settings.cb_coarse_rtol            = sp.mono_cb_coarse_rtol;
-        settings.cb_kcycles                = sp.mono_cb_kcycles;
-        settings.cb_fit                    = sp.mono_cb_fit;
-        settings.cb_damping                = sp.mono_cb_damping;
-        settings.kd_min_level              = sp.mono_kd_min_level;
-        settings.coarsest_level            = sp.mono_coarsest_level;
-        settings.low_pre_sweeps            = sp.mono_low_pre_sweeps;
-        settings.low_post_sweeps           = sp.mono_low_post_sweeps;
-        settings.low_max_level             = sp.mono_low_max_level;
-        settings.kd_max_level              = sp.mono_kd_max_level;
-        settings.kd_theta                  = sp.mono_kd_theta;
+        settings.smoother_lmin             = 0.1;
+        settings.smoother_lmax             = 1.5;
+        settings.exact_its                 = 0;
+        settings.exact_min_level           = 1000;
+        settings.exact_max_level           = 1000;
+        settings.ls_min_level              = 1000;
+        settings.ls_max_level              = ( -1 );
+        settings.ls_mode                   = 2;
+        settings.ls_scale                  = 1.0;
+        settings.exact_rtol                = ( 1e-3 );
+        settings.exact_omega               = 0.7;
+        settings.adaptive                  = 0;
+        settings.adaptive_min_level        = 1000;
+        settings.adaptive_damping          = 0.7;
+        settings.log_calls                 = 0;
+        settings.bs_min_level              = 1000;
+        settings.bs_c                      = 1.0;
+        settings.bs_power                  = 30;
+        settings.sweeps                    = 1;
+        settings.diag                      = 0;
+        settings.kmg                       = 0;
+        settings.kmg_min_level             = 2;
+        settings.kmg_fixed                 = 0;
+        settings.kmg_omega                 = 1.0;
+        settings.kmg_wscale                = 1.0;
+        settings.kmg_order                 = 2;
+        settings.kmg_steps                 = 1;
+        settings.kmg_ratio                 = 10.0;
+        settings.kmg_margin                = 1.2;
+        settings.kmg_coarse_its            = 50;
+        settings.kmg_coarse_rtol           = ( 1e-3 );
+        settings.kmg_cpow                  = 0.0;
+        settings.cb_max_level              = 0;
+        settings.cb_min_level              = 1;
+        settings.cb_cpow                   = 128.0;
+        settings.cb_factor                 = 1.5;
+        settings.cb_ratio                  = 10.0;
+        settings.cb_power                  = 10;
+        settings.cb_coarse_its             = 30;
+        settings.cb_coarse_rtol            = ( 1e-2 );
+        settings.cb_kcycles                = 1;
+        settings.cb_fit                    = 0;
+        settings.cb_damping                = 0.7;
+        settings.kd_min_level              = 1;
+        settings.coarsest_level            = 1;
+        settings.low_pre_sweeps            = 2;
+        settings.low_post_sweeps           = 2;
+        settings.low_max_level             = 4;
+        settings.kd_max_level              = 1000;
+        settings.kd_theta                  = 0.5;
         {
-            std::stringstream ss( sp.mono_kd_theta_levels );
+            std::stringstream ss( std::string( "1" ) );
             std::string       item;
             while ( std::getline( ss, item, ',' ) )
                 settings.kd_theta_levels.push_back( std::stod( item ) );
@@ -2499,8 +2499,8 @@ class StokesContext
         {
             // (GN, HC) --stokes-mono-kd-relative 1: levels relative to the fine velocity level, so a config holds at every level
             const int fine        = velocity_level_;
-            settings.kd_min_level = fine - sp.mono_kd_min_level;
-            settings.kd_max_level = sp.mono_kd_max_level >= 1000 ? 1000 : fine - sp.mono_kd_max_level;
+            settings.kd_min_level = fine - 1;
+            settings.kd_max_level = 1000 >= 1000 ? 1000 : fine - 1000;
             {
                 std::vector< double > abs( std::max( fine, 0 ), -1.0 ); // [vl - 1]
                 for ( int i = 0; i < static_cast< int >( settings.kd_theta_levels.size() ); ++i )
@@ -2513,16 +2513,16 @@ class StokesContext
                 util::logroot << " " << t;
             util::logroot << std::endl;
         }
-        settings.kd_fast               = sp.mono_kd_fast;
-        settings.kd_layers             = sp.mono_kd_layers;
-        settings.kd_lambda             = sp.mono_kd_lambda;
-        settings.kd_lambda_floor       = sp.mono_kd_lambda_floor;
-        settings.kd_lambda_floor_s     = sp.mono_kd_lambda_floor_s;
-        settings.coarse_smoother_order = sp.mono_coarse_smoother_order;
-        settings.fused_residual        = sp.mono_fused_residual;
-        settings.coarse_smoother_steps = sp.mono_coarse_smoother_steps;
-        settings.fine_smoother_order   = sp.mono_fine_smoother_order;
-        settings.fine_smoother_steps   = sp.mono_fine_smoother_steps;
+        settings.kd_fast               = 3;
+        settings.kd_layers             = 0;
+        settings.kd_lambda             = -1.0;
+        settings.kd_lambda_floor       = 1;
+        settings.kd_lambda_floor_s     = 1.2;
+        settings.coarse_smoother_order = 2;
+        settings.fused_residual        = 1;
+        settings.coarse_smoother_steps = 1;
+        settings.fine_smoother_order   = ( -1 );
+        settings.fine_smoother_steps   = ( -1 );
         const typename Mono::Hierarchy h{
             domains_,
             coords_shell_,
@@ -2542,7 +2542,7 @@ class StokesContext
             K_->block_21(),
             velocity_level_ };
         // T10K: single-precision cycle, deflation and rotation projection in double around it.
-        if ( sp.mono_fine_bfbt > 0 || sp.mono_hybrid > 0 || sp.hybrid_mono_period > 0 )
+        if ( 0 > 0 || 0 > 0 || 0 > 0 )
             Kokkos::abort( "--stokes-mono-float supports the plain mono preconditioner only" );
         const bool any_freeslip =
             grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
@@ -2554,9 +2554,9 @@ class StokesContext
             nrm.emplace( freeslip_normals_cmb_, freeslip_normals_surface_ );
         typename MonoLowPrec< float >::Config cfg;
         cfg.fsfs                   = fsfs_;
-        cfg.precond_no_penalty     = sp.precond_no_penalty;
-        cfg.penalty_epsilon        = sp.penalty_epsilon;
-        cfg.penalty_epsilon_coarse = sp.penalty_epsilon_coarse;
+        cfg.precond_no_penalty     = 1;
+        cfg.penalty_epsilon        = ( 1e-7 );
+        cfg.penalty_epsilon_coarse = 1.0;
         {
             auto m = std::make_shared< MonoLowPrec< float > >(
                 domains_,
@@ -2575,7 +2575,7 @@ class StokesContext
             };
             mono_lp_kw_ = [m]( double a ) { m->set_cx_kw( a ); };
 
-            m->set_baked_source( &A_c_, sp.gca_pmass > 0 );
+            m->set_baked_source( &A_c_, 0 > 0 );
             mono_lp_apply_   = [m]( auto& x, const auto& b ) { m->apply( x, b ); };
             mono_lp_refresh_ = [m]( const auto& e ) { m->refresh_viscosity( e ); };
             mono_lp_robust_  = [m]( const bool r ) { m->set_robust( r ); };
@@ -2923,7 +2923,7 @@ class StokesContext
         const auto lmd = cx_lmd_;
         const int  NB  = int( cx_lmd_.extent( 0 ) ) - 1;
         // s20 S2_BLK_RATIO r: labelling ratio of the stiff core (default s2_stiff_ratio)
-        const double lr  = std::log( prm_.stokes_solver_parameters.s2_stiff_ratio );
+        const double lr  = std::log( 100.0 );
         const double rmx = prm_.mesh_parameters.radius_max, rmn = prm_.mesh_parameters.radius_min;
         const long   S = eta.extent( 0 ), NX = eta.extent( 1 ), NY = eta.extent( 2 ), NR = eta.extent( 3 );
         const double BIG    = 1e300;
