@@ -612,15 +612,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     const bool gn_transfer = gn_load_level != prm.mesh_parameters.refinement_level_mesh_max;
     if ( !gn_transfer )
     {
-        load_temperature_checkpoint(
-            snapshot.block_1(),
-            T,
-            snapshot_timestep,
-            snapshot_model_time,
-            ( *domains[velocity_level] ),
-            coords_shell[velocity_level],
-            coords_radii[velocity_level],
-            prm );
+        { const auto st_ = load_temperature_checkpoint( snapshot.block_1(), T, ( *domains[velocity_level] ), prm ); snapshot_timestep = st_.timestep; snapshot_model_time = ScalarType( st_.model_time ); }
     }
     else
     {
@@ -641,7 +633,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         auto own_l = grid::setup_node_ownership_mask_data( *dom_l );
         VectorW1Scalar< ScalarType >  T_l( "T_load", *dom_l, own_l );
         VectorW1Vec< ScalarType, 3 > u_l( "u_load", *dom_l, own_l );
-        load_temperature_checkpoint( u_l, T_l, snapshot_timestep, snapshot_model_time, *dom_l, cs_l, cr_l, prm );
+        { const auto st_ = load_temperature_checkpoint( u_l, T_l, *dom_l, prm ); snapshot_timestep = st_.timestep; snapshot_model_time = ScalarType( st_.model_time ); }
         auto       Ts  = T_l.grid_data();
         auto       us  = u_l.grid_data();
         auto       Tt  = T.grid_data();
@@ -778,15 +770,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         int        ts2 = 0;
         ScalarType mt2 = 0;
         linalg::assign( gn_guess, ScalarType( 0 ) );
-        load_temperature_checkpoint(
-            gn_guess.block_1(),
-            T2,
-            ts2,
-            mt2,
-            ( *domains[velocity_level] ),
-            coords_shell[velocity_level],
-            coords_radii[velocity_level],
-            prm2 );
+        { const auto st_ = load_temperature_checkpoint( gn_guess.block_1(), T2, ( *domains[velocity_level] ), prm2 ); ts2 = st_.timestep; mt2 = ScalarType( st_.model_time ); }
         if ( io::read_xdmf_checkpoint_metadata( pressure_dir ).is_ok() )
         {
             const auto metadata_p = io::read_xdmf_checkpoint_metadata( pressure_dir ).unwrap();

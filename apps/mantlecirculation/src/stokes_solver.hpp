@@ -2316,7 +2316,7 @@ class StokesContext
         const double nr = residual_norm(); // triangular_prec_tmp_ = f - K u
         auto&        r  = triangular_prec_tmp_;
         const int    vl = velocity_level_, pl = pressure_level_;
-        auto vm = []( const auto& g ) { auto h = grid::create_mirror( Kokkos::HostSpace{}, g ); grid::deep_copy( h, g ); return h; };
+        auto vm = []( const auto& g ) { auto h = grid::create_mirror( g ); grid::deep_copy( h, g ); return h; };
         auto hru = vm( r.block_1().grid_data() );
         auto hfu = vm( stok_vecs_["f"].block_1().grid_data() );
         auto hdu = vm( inverse_diagonals_[vl].grid_data() );
@@ -5532,7 +5532,7 @@ class StokesContext
     {
         const int  vl = velocity_level_, pl = pressure_level_;
         const bool resid = !label.empty() && label[0] == 'r';
-        auto vm = []( const auto& g ) { auto h = grid::create_mirror( Kokkos::HostSpace{}, g ); grid::deep_copy( h, g ); return h; };
+        auto vm = []( const auto& g ) { auto h = grid::create_mirror( g ); grid::deep_copy( h, g ); return h; };
         auto hu  = vm( v.block_1().grid_data() );
         auto hp  = vm( v.block_2().grid_data() );
         auto hdu = vm( inverse_diagonals_[vl].grid_data() );
@@ -6443,7 +6443,7 @@ class StokesContext
         blk_vonly_      = int( env_d( "S2_BLK_VONLY", 0 ) );
         const double lr  = std::log( prm_.stokes_solver_parameters.s2_stiff_ratio );
         const double rmx = prm_.mesh_parameters.radius_max, rmn = prm_.mesh_parameters.radius_min;
-        auto vm  = []( const auto& g ) { auto h = grid::create_mirror( Kokkos::HostSpace{}, g ); grid::deep_copy( h, g ); return h; };
+        auto vm  = []( const auto& g ) { auto h = grid::create_mirror( g ); grid::deep_copy( h, g ); return h; };
         auto hev = vm( eta_[vl].grid_data() );
         auto hrv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_radii_[vl] );
         auto hbm = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, boundary_mask_[vl] );
@@ -6914,7 +6914,7 @@ class StokesContext
         linalg::assign( t1, ScalarType( 0 ) );
         linalg::assign( t1.block_1(), v.block_1() );
         linalg::apply( *K_, t1, t2 );
-        auto vm  = []( const auto& g ) { auto h = grid::create_mirror( Kokkos::HostSpace{}, g ); grid::deep_copy( h, g ); return h; };
+        auto vm  = []( const auto& g ) { auto h = grid::create_mirror( g ); grid::deep_copy( h, g ); return h; };
         auto hu  = vm( v.block_1().grid_data() );
         auto hau = vm( t2.block_1().grid_data() );
         auto hbu = vm( t2.block_2().grid_data() );
@@ -7161,7 +7161,7 @@ class StokesContext
         linalg::assign( t1, ScalarType( 0 ) );
         linalg::assign( t1.block_1(), v.block_1() );
         linalg::apply( *K_, t1, t2 );
-        auto vm  = []( const auto& g ) { auto h = grid::create_mirror( Kokkos::HostSpace{}, g ); grid::deep_copy( h, g ); return h; };
+        auto vm  = []( const auto& g ) { auto h = grid::create_mirror( g ); grid::deep_copy( h, g ); return h; };
         auto hu  = vm( v.block_1().grid_data() );
         auto hau = vm( t2.block_1().grid_data() );
         auto hbu = vm( t2.block_2().grid_data() );
@@ -7362,9 +7362,9 @@ class StokesContext
         int rank = 0;
         MPI_Comm_rank( MPI_COMM_WORLD, &rank );
         const std::string fn = std::string( d ) + "/ritz" + std::to_string( k ) + "_r" + std::to_string( rank ) + ".bin";
-        auto hu = grid::create_mirror( Kokkos::HostSpace{}, v.block_1().grid_data() );
+        auto hu = grid::create_mirror( v.block_1().grid_data() );
         grid::deep_copy( hu, v.block_1().grid_data() );
-        auto hp = grid::create_mirror( Kokkos::HostSpace{}, v.block_2().grid_data() );
+        auto hp = grid::create_mirror( v.block_2().grid_data() );
         grid::deep_copy( hp, v.block_2().grid_data() );
         FILE* f = std::fopen( fn.c_str(), "wb" );
         if ( !f )
@@ -7424,8 +7424,8 @@ class StokesContext
             m5_kz_.push_back( m5_mk_( "m5kz" ) );
             auto&             z  = m5_z_.back();
             const std::string fn = dir + "/ritz" + std::to_string( k ) + "_r" + std::to_string( rank ) + ".bin";
-            auto              hu = grid::create_mirror( Kokkos::HostSpace{}, z.block_1().grid_data() );
-            auto              hp = grid::create_mirror( Kokkos::HostSpace{}, z.block_2().grid_data() );
+            auto              hu = grid::create_mirror( z.block_1().grid_data() );
+            auto              hp = grid::create_mirror( z.block_2().grid_data() );
             FILE*             f  = std::fopen( fn.c_str(), "rb" );
             long              nu = 0, np = 0;
             if ( !f || std::fread( &nu, sizeof nu, 1, f ) != 1 || std::fread( &np, sizeof np, 1, f ) != 1 || nu != long( hu.comp_[0].size() ) * 3 ||
