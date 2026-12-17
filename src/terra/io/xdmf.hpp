@@ -15,6 +15,87 @@ namespace terra::io {
 
 static constexpr int32_t checkpoint_version = 2;
 
+class HostBufferManager
+{
+  public:
+    template < typename InputScalarDataType >
+        requires( std::same_as< InputScalarDataType, float > || std::same_as< InputScalarDataType, double > )
+    auto obtain_buffer( const grid::Grid4DDataScalar< InputScalarDataType >& device_data )
+    {
+        // if view is accessible on host, we can just hand it back
+        constexpr bool view_is_host_accessible = Kokkos::SpaceAccessibility<
+            Kokkos::HostSpace,
+            typename grid::Grid4DDataScalar< InputScalarDataType >::memory_space >::accessible;
+
+        if constexpr ( view_is_host_accessible )
+        {
+            return device_data;
+        }
+        else if constexpr ( std::is_same_v< InputScalarDataType, double > )
+        {
+            // check if a buffer was allocated on host
+            if ( !host_buffer_scalar_double_.has_value() )
+            {
+                host_buffer_scalar_double_ = grid::create_mirror( device_data );
+            }
+
+            return host_buffer_scalar_double_.value();
+        }
+        else
+        {
+            // check if a buffer was allocated on host
+            if ( !host_buffer_scalar_float_.has_value() )
+            {
+                host_buffer_scalar_float_ = grid::create_mirror( device_data );
+            }
+
+            return host_buffer_scalar_float_.value();
+        }
+    }
+
+    template < typename InputScalarDataType >
+        requires( std::same_as< InputScalarDataType, float > || std::same_as< InputScalarDataType, double > )
+    auto obtain_buffer( const grid::Grid4DDataVec< InputScalarDataType, 3 >& device_data )
+    {
+        // if view is accessible on host, we can just hand it back
+        if constexpr ( Kokkos::SpaceAccessibility<
+                           Kokkos::HostSpace,
+                           typename grid::Grid4DDataVec< InputScalarDataType, 3 >::memory_space >::accessible )
+        {
+            return device_data;
+        }
+
+        // if not, we need to hand back our host mirror
+        else if constexpr ( std::is_same_v< InputScalarDataType, double > )
+        {
+            // check if a buffer was allocated on host
+            if ( !host_buffer_vec_double_.has_value() )
+            {
+                host_buffer_vec_double_ = grid::create_mirror( device_data );
+            }
+
+            return host_buffer_vec_double_.value();
+        }
+        else
+        {
+            // check if a buffer was allocated on host
+            if ( !host_buffer_vec_float_.has_value() )
+            {
+                host_buffer_vec_float_ = grid::create_mirror( device_data );
+            }
+
+            return host_buffer_vec_float_.value();
+        }
+    }
+
+  private:
+    // just a single mirror for buffering during write
+    std::optional< grid::Grid4DDataScalar< double >::host_mirror_type > host_buffer_scalar_double_;
+    std::optional< grid::Grid4DDataScalar< float >::host_mirror_type >  host_buffer_scalar_float_;
+    std::optional< grid::Grid4DDataVec< double, 3 >::host_mirror_type > host_buffer_vec_double_;
+    std::optional< grid::Grid4DDataVec< float, 3 >::host_mirror_type >  host_buffer_vec_float_;
+};
+
 /// @brief XDMF output that simultaneously serves for visualization with software like Paraview and as a simulation
 /// checkpoint.
 ///
@@ -682,14 +763,9 @@ class XDMFOutput
         // Copy data to host.
         if constexpr ( std::is_same_v< ScalarTypeIn, double > )
         {
-            if ( !host_data_mirror_scalar_double_.has_value() )
-            {
-                host_data_mirror_scalar_double_ = Kokkos::create_mirror( device_data );
-            }
+            auto host_data = host_buffer_manager_.obtain_buffer( device_data );
 
-            Kokkos::deep_copy( host_data_mirror_scalar_double_.value(), device_data );
-
-            const auto& host_data = host_data_mirror_scalar_double_.value();
+            Kokkos::deep_copy( host_data, device_data );
 
             for ( int local_subdomain_id = 0; local_subdomain_id < host_data.extent( 0 ); local_subdomain_id++ )
             {
@@ -708,14 +784,9 @@ class XDMFOutput
         }
         else if constexpr ( std::is_same_v< ScalarTypeIn, float > )
         {
-            if ( !host_data_mirror_scalar_float_.has_value() )
-            {
-                host_data_mirror_scalar_float_ = Kokkos::create_mirror( device_data );
-            }
+            auto host_data = host_buffer_manager_.obtain_buffer( device_data );
 
-            Kokkos::deep_copy( host_data_mirror_scalar_float_.value(), device_data );
-
-            const auto& host_data = host_data_mirror_scalar_float_.value();
+            Kokkos::deep_copy( host_data, device_data );
 
             for ( int local_subdomain_id = 0; local_subdomain_id < host_data.extent( 0 ); local_subdomain_id++ )
             {
@@ -799,14 +870,9 @@ class XDMFOutput
         // Copy data to host.
         if constexpr ( std::is_same_v< ScalarTypeIn, double > )
         {
-            if ( !host_data_mirror_vec_double_.has_value() )
-            {
-                host_data_mirror_vec_double_ = grid::create_mirror( device_data );
-            }
+            auto host_data = host_buffer_manager_.obtain_buffer( device_data );
 
-            grid::deep_copy( host_data_mirror_vec_double_.value(), device_data );
-
-            const auto& host_data = host_data_mirror_vec_double_.value();
+            grid::deep_copy( host_data, device_data );
 
             for ( int local_subdomain_id = 0; local_subdomain_id < host_data.extent( 0 ); local_subdomain_id++ )
             {
@@ -829,14 +895,9 @@ class XDMFOutput
         }
         else if constexpr ( std::is_same_v< ScalarTypeIn, float > )
         {
-            if ( !host_data_mirror_vec_float_.has_value() )
-            {
-                host_data_mirror_vec_float_ = grid::create_mirror( device_data );
-            }
+            auto host_data = host_buffer_manager_.obtain_buffer( device_data );
 
-            grid::deep_copy( host_data_mirror_vec_float_.value(), device_data );
-
-            const auto& host_data = host_data_mirror_vec_float_.value();
+            grid::deep_copy( host_data, device_data );
 
             for ( int local_subdomain_id = 0; local_subdomain_id < host_data.extent( 0 ); local_subdomain_id++ )
             {
@@ -1110,13 +1171,6 @@ class XDMFOutput
     std::vector< std::pair< grid::Grid4DDataVec< double, 3 >, OutputTypeFloat > > device_data_views_vec_double_;
     std::vector< std::pair< grid::Grid4DDataVec< float, 3 >, OutputTypeFloat > >  device_data_views_vec_float_;
 
-    // Just a single mirror for buffering during write.
-    std::optional< grid::Grid4DDataScalar< double >::host_mirror_type > host_data_mirror_scalar_double_;
-    std::optional< grid::Grid4DDataScalar< float >::host_mirror_type >  host_data_mirror_scalar_float_;
-
-    std::optional< grid::Grid4DDataVec< double, 3 >::host_mirror_type > host_data_mirror_vec_double_;
-    std::optional< grid::Grid4DDataVec< float, 3 >::host_mirror_type >  host_data_mirror_vec_float_;
-
     bool first_write_happened_ = false;
     bool is_dimensional_       = false;
 
@@ -1127,6 +1181,8 @@ class XDMFOutput
     int64_t number_of_nodes_global_      = -1;
     int64_t number_of_elements_global_   = -1;
     int64_t number_of_subdomains_global_ = -1;
+
+    HostBufferManager host_buffer_manager_;
 };
 
 /// Captures the format of the checkpoint metadata.
