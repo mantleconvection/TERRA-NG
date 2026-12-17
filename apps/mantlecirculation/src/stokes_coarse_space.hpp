@@ -22,7 +22,6 @@
 ///   post (mode 2): x = inner( b ), x += Z E^-1 Z^T ( b - K x )
 /// with one extra operator application per stage.
 
-#include "util/s20_config.hpp"
 #include <Kokkos_Core.hpp>
 #include <cmath>
 #include <cstdlib>

@@ -75,11 +75,6 @@
         Eigen::MatrixXd                                     Ginv; ///< pseudo-inverse of the Euclidean Gram matrix
     };
     std::unique_ptr< DPPSpace > dp_pspace_;
-    static int dp_env( const char* name, int def )
-    {
-        const char* v = terra::s20_env( name );
-        return v ? std::atoi( v ) : def;
-    }
     std::unique_ptr< linalg::VectorW1IsoW2W1< ScalarType > > dp_ref_;
     double                  dp_ref_unorm_A_ = 0, dp_ref_pnorm_ = 0;
     std::ofstream           dp_track_csv_;

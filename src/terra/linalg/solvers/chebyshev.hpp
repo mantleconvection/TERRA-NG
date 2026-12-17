@@ -1,6 +1,5 @@
 #pragma once
 
-#include "util/s20_config.hpp"
 #include "linalg/diagonally_scaled_operator.hpp"
 #include "linalg/operator.hpp"
 #include "power_iteration.hpp"

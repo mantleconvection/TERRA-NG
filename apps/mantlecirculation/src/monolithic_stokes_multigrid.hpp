@@ -1,5 +1,4 @@
 #pragma once
-#include "util/s20_config.hpp"
 #include <iomanip>
 
 #include <Kokkos_Core.hpp>
@@ -31,13 +30,6 @@ inline int hs_kd_fast_override = -1;
 // (search2 CLEAN-S s1) 1: approximate diamond-seam kd entries (set by the S2_KD_SEAM_LAT lateral-ratio gate), -1 off
 inline int s2_kd_seam_gate = -1;
 
-// search2 CLEAN-S s18 (default off): comma list from an env variable, entry k = depth k below the finest level
-// (last entry repeats; <= 0 keeps the default)
-inline double s2_depth_value( const char* name, const int depth )
-{
-    const char* e = terra::s20_env( name );
-    return 0.0;
-}
 
 namespace terra::mantlecirculation {
 /// (search2 CLEAN-R r5, gate A of --stokes-s2-gates) > 0: kd bound floor scale on all levels of every monolithic cycle
@@ -313,7 +305,7 @@ class MonolithicStokesMultigrid
             if ( vl < fine && s_.coarse_smoother_steps > 0 )
                 sm_steps = s_.coarse_smoother_steps;
 
-            const double s2_vpow = s2_depth_value( "S2_VPOW_D", fine - vl );
+            const double s2_vpow = 0.0;
             L.smoother.emplace( sm_order, h_.inverse_diagonals[vl], smoother_tmps, sm_steps,
                                 s2_vpow > 0 ? static_cast< int >( s2_vpow ) : s_.smoother_power_iterations );
             if ( vl == fine )
@@ -321,7 +313,7 @@ class MonolithicStokesMultigrid
             {
                 double lo = s_.smoother_lmin, hi = s_.smoother_lmax;
 
-                const double s2_lo = s2_depth_value( "S2_VLMIN_D", fine - vl ), s2_hi = s2_depth_value( "S2_VLMAX_D", fine - vl );
+                const double s2_lo = 0.0, s2_hi = 0.0;
 
                 L.smoother->set_bounds_factors( lo, hi );
             }
@@ -353,8 +345,8 @@ class MonolithicStokesMultigrid
             // search2 CLEAN-H h13: S2_CKRY=m: GCR(m) on the coarsest level 1, preconditioned by the coarse sweeps
             if ( vl == 1 && L.k_zu.empty() )
             {
-                const char* ek = terra::s20_env( "S2_CKRY" );
-                const int   nk = ek ? std::atoi( ek ) : 0;
+                const char* ek = nullptr;
+                const int   nk = 0;
                 for ( int i = 0; i < nk; ++i )
                 {
                     L.k_zu.push_back( vs( "mono_kzu_" ) );
@@ -363,12 +355,12 @@ class MonolithicStokesMultigrid
                     L.k_qp.push_back( ps( "mono_kqp_" ) );
                 }
 
-                const char* et = terra::s20_env( "S2_CKRY_TOL" );
-                ck_tol_        = et ? std::atof( et ) : 0.0;
-                const char* eg = terra::s20_env( "S2_CKRY_GATE" );
-                ck_gate_       = eg ? std::atof( eg ) : 0.0;
-                const char* el = terra::s20_env( "S2_CKRY_LOG" );
-                ck_log_        = el ? std::atoi( el ) : 10;
+                const char* et = nullptr;
+                ck_tol_        = 0.0;
+                const char* eg = nullptr;
+                ck_gate_       = 0.0;
+                const char* el = nullptr;
+                ck_log_        = 10;
                 util::logroot << "[h13] coarsest GCR: steps " << nk << ", rel tol " << ck_tol_ << ", gate (4-sweep reduction >) "
                               << ck_gate_ << std::endl;
             }
@@ -567,8 +559,8 @@ class MonolithicStokesMultigrid
         const bool want = s2_line_gate == 1;
         // (r6) S2_GATE_B_FPRE / S2_GATE_B_FPOST: fine pre/post sweeps while the gate-B line smoother is on
         {
-            static const char* e_pre  = terra::s20_env( "S2_GATE_B_FPRE" );
-            static const char* e_post = terra::s20_env( "S2_GATE_B_FPOST" );
+            static const char* e_pre  = "1";
+            static const char* e_post = nullptr;
             if ( gb_pre0_ < 0 )
             {
                 gb_pre0_  = s_.fine_pre_sweeps;
@@ -825,9 +817,9 @@ class MonolithicStokesMultigrid
         // (search2 CLEAN-S s1) S2_KD_SEAM=1: with kd_fast 3, skip the diamond-seam colour rounds (27 probes each) and give
         // the nodes within 1 cell of a diamond seam the ratio of the nearest diamond-interior node (averaged over copies).
         // Only on levels with NG >= S2_KD_SEAM_NG (default 6); coarser levels keep the exact seam rounds.
-        static const char* e_seam    = terra::s20_env( "S2_KD_SEAM" );
-        static const char* e_seam_ng = terra::s20_env( "S2_KD_SEAM_NG" );
-        const bool seamx = dglob && ( ( e_seam && std::atoi( e_seam ) > 0 ) || s2_kd_seam_gate == 1 ) && NG >= ( e_seam_ng ? std::atoi( e_seam_ng ) : 6 ) && N >= 2;
+        static const char* e_seam    = nullptr;
+        static const char* e_seam_ng = nullptr;
+        const bool seamx = dglob && ( ( e_seam && std::atoi( e_seam ) > 0 ) || s2_kd_seam_gate == 1 ) && NG >= ( 6) && N >= 2;
         for ( int c = 0; c < ( seamx ? 0 : ncol ); ++c )
             rounds.push_back( -100 - c ); // colour round c
         for ( int d = 0; d < ( ( fast || coloured || dglob ) ? 0 : 10 ); ++d )
@@ -851,8 +843,8 @@ class MonolithicStokesMultigrid
         //  2 = 1 + lateral colouring (gx + 3 gy) mod 7 (perfect distance-3 code of the triangular lattice, wedge
         //      diagonal (1,-1)): 21 instead of 27 probes per round.   3 = old readout (G, D^-1, B) + 7-colouring.
         // S2_KDX_CHECK=1: also run the old probing (27 colours, G D^-1 B) and print the max relative difference.
-        static const char* e_kdx  = terra::s20_env( "S2_KDX" );
-        static const char* e_kdxc = terra::s20_env( "S2_KDX_CHECK" );
+        static const char* e_kdx  = "2";
+        static const char* e_kdxc = nullptr;
         const int  kdx_mode = ( e_kdx && dglob ) ? std::atoi( e_kdx ) : 0;
         const bool kdx_chk  = e_kdxc && std::atoi( e_kdxc ) > 0 && kdx_mode > 0;
         double     kdx_t[5] = { 0, 0, 0, 0, 0 }; // fill+count, e exchange+norm, G, readout (D^-1 B acc | ball), round exchange
@@ -1007,7 +999,7 @@ class MonolithicStokesMultigrid
         {
             // (search2 s10) S2_KDX_SKIP=1: probe G applies skip tiles whose coarse probe values are all zero (exact;
             // the seam rounds touch only a thin band). Default off.
-            static const char* e_skip = terra::s20_env( "S2_KDX_SKIP" );
+            static const char* e_skip = nullptr;
             const bool         kskip  = e_skip && std::atoi( e_skip ) > 0;
             if constexpr ( requires( GradientT& g ) { g.set_skip_zero_tiles( true ); } )
                 G_of( vl ).set_skip_zero_tiles( kskip );
@@ -1131,7 +1123,7 @@ class MonolithicStokesMultigrid
         }
         // search2 CLEAN-S s16 (diagnostic, default off): S2_KD_DEPTH=1 prints the geometric mean of the normalised ratio
         // diag(K_D)^-1 / M^-1 per radial bin (8 bins, CMB first)
-        static const bool s2_kd_depth = terra::s20_env( "S2_KD_DEPTH" ) && std::atoi( terra::s20_env( "S2_KD_DEPTH" ) ) > 0;
+        static const bool s2_kd_depth = nullptr && std::atoi( nullptr ) > 0;
 
         timer.stop();
         util::logroot << "mono kd vl " << vl << ": diag(B D^-1 G) by " << kdx_np << " probes (" << kd_skipped << " empty skipped)"
@@ -1147,12 +1139,12 @@ class MonolithicStokesMultigrid
         // agent HB: only needed for kd_lambda < 0 (skipped with kd_fast otherwise)
         // search2 CLEAN-R (cr2): S2_KD_EST_LEVELS n: estimate only on the n finest velocity levels (ratio 1 below);
         // S2_KD_POWER_ITS k: power iterations per estimate (default 15)
-        const char* e_kel = terra::s20_env( "S2_KD_EST_LEVELS" );
-        const char* e_kpi = terra::s20_env( "S2_KD_POWER_ITS" );
+        const char* e_kel = "1";
+        const char* e_kpi = "5";
         const bool  kd_est_level0 = !e_kel || vl > h_.velocity_level - std::atoi( e_kel );
         // search2 CLEAN-S s16 (diagnostic, default off): S2_KD_DIAG=k estimates on every level with k power its and prints
         // lk, lm, the per-depth-bin share of the top eigenvector; the bound only changes on levels estimated without it
-        static const int s2_kd_diag = terra::s20_env( "S2_KD_DIAG" ) ? std::atoi( terra::s20_env( "S2_KD_DIAG" ) ) : 0;
+        static const int s2_kd_diag = nullptr ? std::atoi( nullptr ) : 0;
         const bool  kd_est_level = kd_est_level0 || s2_kd_diag > 0;
         const int   kd_pits      = ( s2_kd_diag > 0 && !kd_est_level0 ) || ( s2_kd_diag > 0 ) ? s2_kd_diag : ( e_kpi ? std::atoi( e_kpi ) : 15 );
         if ( kd_est_level && !( ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) > 0 && s_.kd_lambda >= 0 ) )
@@ -1199,8 +1191,8 @@ class MonolithicStokesMultigrid
         {
             // search2 CLEAN-H ch4: S2_PLAM_C=f multiplies the pressure bound on all levels below the finest (f = 2 halves
             // the pressure step there); default off
-            static const double plc = terra::s20_env( "S2_PLAM_C" ) ? std::atof( terra::s20_env( "S2_PLAM_C" ) ) : 0.0;
-            const double plcl = vl < h_.velocity_level ? s2_depth_value( "S2_PLAM_CL", h_.velocity_level - vl - 1 ) : 0.0;
+            static const double plc = "0.8" ? std::atof( "0.8" ) : 0.0;
+            const double plcl = vl < h_.velocity_level ? 0.0 : 0.0;
             if ( plc > 0 && vl < h_.velocity_level )
                 lmax *= plc;
         }
@@ -1217,11 +1209,11 @@ class MonolithicStokesMultigrid
                 // search2 CLEAN-R r4 (default off): S2_KD_FLOOR_EST / S2_KD_FLOOR_UNEST = floor scale on levels with /
                 // without an estimated ratio (default floor_s); S2_KD_FLOOR_MARGIN m > 0: on estimated levels the floor
                 // is taken only if ratio < floor - m (an estimate close to the floor is trusted as it is)
-                static const char* e_fe = terra::s20_env( "S2_KD_FLOOR_EST" );
-                static const char* e_fu = terra::s20_env( "S2_KD_FLOOR_UNEST" );
-                static const char* e_fm = terra::s20_env( "S2_KD_FLOOR_MARGIN" );
-                const double fl = s2_floor_override > 0 ? s2_floor_override : L.kd_estimated ? ( e_fe ? std::atof( e_fe ) : s_.kd_lambda_floor_s )
-                                                 : ( e_fu ? std::atof( e_fu ) : s_.kd_lambda_floor_s );
+                static const char* e_fe = nullptr;
+                static const char* e_fu = "1.05";
+                static const char* e_fm = nullptr;
+                const double fl = s2_floor_override > 0 ? s2_floor_override : L.kd_estimated ? ( s_.kd_lambda_floor_s)
+                                                 : ( 1.05);
                 const double rr = -s_.kd_lambda * L.kd_lscale;
                 const double fm = e_fm ? std::atof( e_fm ) : 0.0;
                 const bool   take = s2_floor_override > 0 || !( L.kd_estimated && fm > 0 && rr >= fl - fm );
@@ -1229,7 +1221,7 @@ class MonolithicStokesMultigrid
             }
         }
         {
-            static const bool s2pb = terra::s20_env( "S2_KD_DIAG" ) != nullptr;
+            static const bool s2pb = nullptr != nullptr;
             static std::vector< int > s2pb_done( 64, 0 );
 
         }
@@ -1273,8 +1265,8 @@ class MonolithicStokesMultigrid
     /// One inexact-Uzawa sweep (forward: velocity then pressure; backward: the reverse).
     /// zero: u == 0 and p == 0 on entry (forward sweeps only).
     int hs_fuse_vg_ = []() {
-        const char* e = terra::s20_env( "TERRA_HS_FUSE_VG" );
-        return e ? std::atoi( e ) : 1; // v4r2: default on (HS 575052: identical its, -2 %)
+        const char* e = nullptr;
+        return 1; // v4r2: default on (HS 575052: identical its, -2 %)
     }();
     void uzawa( const int vl, VVec& u, PVec& p, const VVec& f, const PVec& g, const bool forward, const bool zero = false )
     {
@@ -1457,20 +1449,19 @@ class MonolithicStokesMultigrid
         if ( gd_inited_ )
             return;
         gd_inited_     = true;
-        const auto gi  = []( const char* n, int d ) { const char* e = terra::s20_env( n ); return e ? std::atoi( e ) : d; };
-        gd_diag_       = gi( "S2_RDIAG", 0 );
-        gd_mode_       = gi( "S2_GUARD", 0 );
-        gd_skipfine_   = gi( "S2_GUARD_SKIPFINE", 0 );
-        gd_minl_       = gi( "S2_GUARD_MINL", 2 );
-        gd_smooth_     = gi( "S2_GUARD_SMOOTH", 0 );
-        gd_w_          = gi( "S2_GUARD_W", 0 );
-        const char* ea = terra::s20_env( "S2_GUARD_AMAX" );
-        gd_amax_       = ea ? std::atof( ea ) : 0.0;
-        sp_mode_       = gi( "S2_SPROL", 0 );
-        sp_minl_       = gi( "S2_SPROL_MINL", 2 );
-        sp_skipfine_   = gi( "S2_SPROL_SKIPFINE", 0 );
-        sp_n_          = gi( "S2_SPROL_N", 1 );
-        cm_mask_       = gi( "S2_CGC_MASK", 0 );
+        gd_diag_       = 0;
+        gd_mode_       = 0;
+        gd_skipfine_   = 0;
+        gd_minl_       = 2;
+        gd_smooth_     = 0;
+        gd_w_          = 0;
+        const char* ea = nullptr;
+        gd_amax_       = 0.0;
+        sp_mode_       = 0;
+        sp_minl_       = 2;
+        sp_skipfine_   = 0;
+        sp_n_          = 1;
+        cm_mask_       = 0;
 
         gd_cnt_.assign( h_.velocity_level + 1, 0 );
 
@@ -1545,25 +1536,13 @@ class MonolithicStokesMultigrid
     double                hs_plam_lz_ = 0;
     int                   hs_plam_lz_its_ = 30, hs_plam_lz_min_ = 1, hs_plam_lz_max_ = 1000;
     int                   hs_kmin_ = 0, hs_ksteps_ = 2;
-    static std::vector< double > hs_list_( const char* name )
-    {
-        std::vector< double > out;
-        const char*           e = terra::s20_env( name );
-        if ( !e )
-            return out;
-        std::string s( e ), item;
-        std::stringstream ss( s );
-        while ( std::getline( ss, item, ',' ) )
-            out.push_back( item.empty() ? 0.0 : std::stod( item ) );
-        return out;
-    }
     void hs_parse_env_()
     {
-        hs_sweeps_ = hs_list_( "HS_SWEEPS" );
-        hs_damp_   = hs_list_( "HS_CGC_DAMP" );
-        const auto pl = hs_list_( "HS_PLAM_LZ" );
+        hs_sweeps_ = std::vector< double >{};
+        hs_damp_   = std::vector< double >{};
+        const auto pl = std::vector< double >{};
 
-        const auto km = hs_list_( "HS_KMIN" );
+        const auto km = std::vector< double >{ 4 };
         if ( km.size() > 0 )
             hs_kmin_ = static_cast< int >( km[0] );
 
@@ -1661,19 +1640,19 @@ class MonolithicStokesMultigrid
     bool   ks_off_ = false, ks_reported_ = false;
     void   ks_parse_env_()
     {
-        const auto v = hs_list_( "S2_KSAFE" );
+        const auto v = std::vector< double >{ 1, 0, 1 };
         if ( v.size() > 0 )
             ks_mode_ = static_cast< int >( v[0] );
         if ( v.size() > 1 )
             ks_t_ = v[1];
         if ( v.size() > 2 )
             ks_amax_ = v[2];
-        const auto d = hs_list_( "S2_KW_DAMP" );
+        const auto d = std::vector< double >{};
 
-        const auto rh = hs_list_( "S2_KRHO" );
+        const auto rh = std::vector< double >{ 0.2 };
         if ( rh.size() > 0 )
             ks_rho_ = rh[0];
-        const auto g = hs_list_( "S2_KGATE" );
+        const auto g = std::vector< double >{ 20, 4 };
         if ( g.size() > 0 )
             ks_gate_n_ = static_cast< int >( g[0] );
         if ( g.size() > 1 )
@@ -1726,9 +1705,9 @@ class MonolithicStokesMultigrid
     {
         if ( cd_n_ < 0 )
         {
-            const char* e = terra::s20_env( "S2_CDIAG" );
-            cd_n_         = e ? std::atoi( e ) : 0;
-            const char* e2 = terra::s20_env( "S2_CDIAG_SWEEPS" );
+            const char* e = nullptr;
+            cd_n_         = 0;
+            const char* e2 = nullptr;
 
         }
         return;

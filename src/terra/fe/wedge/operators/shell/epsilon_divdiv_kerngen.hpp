@@ -1,6 +1,5 @@
 #pragma once
 
-#include "util/s20_config.hpp"
 #include <impl/Kokkos_Profiling.hpp>
 
 #include <cstdio>
@@ -47,32 +46,17 @@ inline int g_epsdivdiv_r_passes_override = 0;
 // small levels are launch-latency bound, two launches cost more than the faster kernel saves.
 inline int g_epsdivdiv_hybrid_min_blocks = 1000;
 
-// T10K switches (environment, read once):
-//  TERRA_EDD_PROF=1          per-level timer names (suffix _L<lateral refinement level>) and a fence after the kernel
-//                            so the kernel time is not hidden in the next synchronising call.
-//  TERRA_EDD_PENALTY=0|1     fs/fs rotation penalty: 0 = stored orthonormal modes (3 vectors read per dot and
-//                            per axpy), 1 (default) = on the fly from the node coordinates: with the raw rotations
-//                            R = [e_j x X], N N^T = R G^-1 R^T (G = R^T R over owned nodes), so the dots are the
-//                            angular momentum L = sum_owned X x u and the update is dst += (eps G^-1 L) x X.
-//                            Same operator up to round-off (r̂ free-slip normals make e_j x X exactly tangential).
-//  TERRA_EDD_FSFS_HYBRID=0|1 fs/fs: run the free-slip kernel only on boundary-layer cells (tiles touching the CMB
-//                            or the surface) and the Dirichlet/Neumann kernel on all interior cells (default 1).
-inline int edd_env_int( const char* name, const int def )
-{
-    const char* e = terra::s20_env( name );
-    return e ? std::atoi( e ) : def;
-}
-inline int g_edd_prof         = edd_env_int( "TERRA_EDD_PROF", 0 );
-inline int g_edd_penalty_mode = edd_env_int( "TERRA_EDD_PENALTY", 1 );
+inline int g_edd_prof         = 0;
+inline int g_edd_penalty_mode = 1;
 /// (agent BF-C, from EpsilonDivDivKerngenHG) 1-point wedge hourglass control: C of the stabilisation
 /// eps_w = C * k * |det J| * sum_n |grad N_n|^2 / 8 on the two hourglass patterns (xi-1/3) zeta, (eta-1/3) zeta,
 /// added to every operator instance (system, preconditioner, all levels, every BC set). 0 = off (old operator).
 inline double g_edd_hg_c = 0.0;
-inline int g_edd_fsfs_hybrid  = edd_env_int( "TERRA_EDD_FSFS_HYBRID", 1 );
+inline int g_edd_fsfs_hybrid  = 1;
 //  TERRA_EDD_TILE=lat,r,passes   tile override for the GPU kernels (PVC tile sweep); TERRA_EDD_HYB_MIN=n split
 //                            dispatch threshold in tiles (default 1000).
 inline int g_edd_tile_env = []() {
-    if ( const char* e = terra::s20_env( "TERRA_EDD_TILE" ) )
+    if ( const char* e = nullptr )
     {
         int a = 0, b = 0, c = 0;
         if ( std::sscanf( e, "%d,%d,%d", &a, &b, &c ) == 3 )
@@ -82,7 +66,7 @@ inline int g_edd_tile_env = []() {
             g_epsdivdiv_r_passes_override = c;
         }
     }
-    if ( const char* e = terra::s20_env( "TERRA_EDD_HYB_MIN" ) )
+    if ( const char* e = nullptr )
         g_epsdivdiv_hybrid_min_blocks = std::atoi( e );
     return 0;
 }();

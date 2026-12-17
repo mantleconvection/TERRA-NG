@@ -1,5 +1,4 @@
 #pragma once
-#include "util/s20_config.hpp"
 #include <functional>
 
 #include <mpi.h>
@@ -96,8 +95,8 @@ class Multigrid
     struct S2Diag { long calls = 0, bad = 0, over = 0; int printed = 0; double rmin = 1e300, rmax = -1e300; };
     std::map< int, S2Diag > s2_diag_;
     // search2 CLEAN-H m19 S2_WDAMP w (default 1 = off): every coarse correction on a W level (gamma > 1) is scaled by w.
-    static double s2_wdamp_() { static const double v = terra::s20_env( "S2_WDAMP" ) ? std::atof( terra::s20_env( "S2_WDAMP" ) ) : 1.0; return v; }
-    static int s2_lvdiag_on_() { static const int v = terra::s20_env( "S2_LVDIAG" ) ? std::atoi( terra::s20_env( "S2_LVDIAG" ) ) : 0; return v; }
+    static double s2_wdamp_() { static const double v = nullptr ? std::atof( nullptr ) : 1.0; return v; }
+    static int s2_lvdiag_on_() { static const int v = nullptr ? std::atoi( nullptr ) : 0; return v; }
     template < typename OpT >
     void s2_lvdiag_( OpT& Ac, int l )
     {

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "util/s20_config.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <map>
@@ -322,20 +321,20 @@ void launch_unpack_chunks_batched(
 /// MPI_Waitany overlap). 0 = off, 1 = always, n > 1 = only if the total remote receive size is below n scalars
 /// (latency-bound coarse levels). The unpack reduces with atomics either way: same sums, other order.
 inline long g_comm_fused = []() {
-    const char* e = terra::s20_env( "TERRA_COMM_FUSED" );
+    const char* e = nullptr;
     return e ? std::atol( e ) : 1L; // default on (T10K: -10 % on the mono cycle, PVC)
 }();
 inline long g_comm_host_stage = []() {
-    const char* e = terra::s20_env( "TERRA_COMM_HOST_STAGE" ); // stage MPI buffers on the host below this many scalars
+    const char* e = nullptr; // stage MPI buffers on the host below this many scalars
     return e ? std::atol( e ) : 0L;
 }();
 inline int g_comm_persistent = []() {
-    const char* e = terra::s20_env( "TERRA_COMM_PERSISTENT" ); // persistent MPI requests + MPI_Startall (fused mode)
-    return e ? std::atoi( e ) : 0;
+    const char* e = nullptr; // persistent MPI requests + MPI_Startall (fused mode)
+    return 0;
 }();
 inline int g_comm_nofence = []() {
-    const char* e = terra::s20_env( "TERRA_COMM_NOFENCE" );
-    return e ? std::atoi( e ) : 1;
+    const char* e = nullptr;
+    return 1;
 }();
 
 template < class GridDataType >
