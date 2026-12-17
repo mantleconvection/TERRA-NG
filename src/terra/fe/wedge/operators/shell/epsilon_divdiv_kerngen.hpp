@@ -1,5 +1,6 @@
 #pragma once
 
+#include "util/s20_config.hpp"
 #include <impl/Kokkos_Profiling.hpp>
 
 #include <cstdio>
@@ -58,7 +59,7 @@ inline int g_epsdivdiv_hybrid_min_blocks = 1000;
 //                            or the surface) and the Dirichlet/Neumann kernel on all interior cells (default 1).
 inline int edd_env_int( const char* name, const int def )
 {
-    const char* e = std::getenv( name );
+    const char* e = terra::s20_env( name );
     return e ? std::atoi( e ) : def;
 }
 inline int g_edd_prof         = edd_env_int( "TERRA_EDD_PROF", 0 );
@@ -71,7 +72,7 @@ inline int g_edd_fsfs_hybrid  = edd_env_int( "TERRA_EDD_FSFS_HYBRID", 1 );
 //  TERRA_EDD_TILE=lat,r,passes   tile override for the GPU kernels (PVC tile sweep); TERRA_EDD_HYB_MIN=n split
 //                            dispatch threshold in tiles (default 1000).
 inline int g_edd_tile_env = []() {
-    if ( const char* e = std::getenv( "TERRA_EDD_TILE" ) )
+    if ( const char* e = terra::s20_env( "TERRA_EDD_TILE" ) )
     {
         int a = 0, b = 0, c = 0;
         if ( std::sscanf( e, "%d,%d,%d", &a, &b, &c ) == 3 )
@@ -81,7 +82,7 @@ inline int g_edd_tile_env = []() {
             g_epsdivdiv_r_passes_override = c;
         }
     }
-    if ( const char* e = std::getenv( "TERRA_EDD_HYB_MIN" ) )
+    if ( const char* e = terra::s20_env( "TERRA_EDD_HYB_MIN" ) )
         g_epsdivdiv_hybrid_min_blocks = std::atoi( e );
     return 0;
 }();

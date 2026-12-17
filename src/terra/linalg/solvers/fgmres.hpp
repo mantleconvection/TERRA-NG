@@ -1,5 +1,6 @@
 #pragma once
 
+#include "util/s20_config.hpp"
 #include <cstdlib>
 #include <type_traits>
 #include <vector>
@@ -313,7 +314,7 @@ class FGMRES
         };
         // cx5 (S2_RITZ_AUG k): GMRES-E: the k harmonic Ritz vectors Z y with the smallest |theta| of every cycle become
         // the first (unpreconditioned) search directions of the next cycle (stored in the augmentation ring).
-        static const int ritz_aug = [] { const char* e = std::getenv( "S2_RITZ_AUG" ); return e ? std::atoi( e ) : 0; }();
+        static const int ritz_aug = [] { const char* e = terra::s20_env( "S2_RITZ_AUG" ); return e ? std::atoi( e ) : 0; }();
         const int        ritz_store = std::min( ritz_aug, static_cast< int >( aug_.size() ) );
         if ( ritz_aug > 0 && ritz_store < ritz_aug )
             util::logroot << "FGMRES: S2_RITZ_AUG " << ritz_aug << " but only " << aug_.size() << " augmentation vectors" << std::endl;
@@ -538,7 +539,7 @@ class FGMRES
                     // TERRA_FGMRES_GS=1: fused classical Gram-Schmidt (one multi-dot + one multi-axpy, one
                     // MPI_Allreduce per pass); =2: the same with one reorthogonalisation pass (CGS2).
                     static const int gs_mode = [] {
-                        const char* e = std::getenv( "TERRA_FGMRES_GS" );
+                        const char* e = terra::s20_env( "TERRA_FGMRES_GS" );
                         return e ? std::atoi( e ) : 0;
                     }();
                     bool fused_done = false;

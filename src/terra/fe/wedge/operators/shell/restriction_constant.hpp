@@ -1,6 +1,7 @@
 
 
 #pragma once
+#include "util/s20_config.hpp"
 #include "fe/wedge/shell/grid_transfer_constant.hpp"
 
 #include "../../quadrature/quadrature.hpp"
@@ -24,7 +25,7 @@ namespace terra::fe::wedge::operators::shell {
 /// T10K: additive communication of the restricted vector with the batched ShellBoundaryCommPlan (one message per
 /// neighbour rank, fused pack/unpack kernels) instead of the per-subdomain-boundary exchange (TERRA_RESTRICT_PLAN=0).
 inline int g_restrict_plan = []() {
-    const char* e = std::getenv( "TERRA_RESTRICT_PLAN" );
+    const char* e = terra::s20_env( "TERRA_RESTRICT_PLAN" );
     return e ? std::atoi( e ) : 1;
 }();
 

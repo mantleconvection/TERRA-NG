@@ -86,7 +86,7 @@
     std::unique_ptr< DPPSpace > dp_pspace_;
     static int dp_env( const char* name, int def )
     {
-        const char* v = std::getenv( name );
+        const char* v = terra::s20_env( name );
         return v ? std::atoi( v ) : def;
     }
     std::unique_ptr< linalg::VectorW1IsoW2W1< ScalarType > > dp_ref_;
@@ -1066,7 +1066,7 @@
             logroot << "[dp] fields done " << MPI_Wtime() - t_start << " s" << std::endl;
         }
         const auto envi = []( const char* name, int def ) {
-            const char* v = std::getenv( name );
+            const char* v = terra::s20_env( name );
             return v ? std::atoi( v ) : def;
         };
         if ( mask & 16 )

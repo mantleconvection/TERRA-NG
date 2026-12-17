@@ -1,4 +1,5 @@
 #pragma once
+#include "util/s20_config.hpp"
 #include <cmath>
 
 #include <string>
@@ -278,7 +279,7 @@ struct StokesSolverParameters
     /// (whose |r0| shrinks as the time step settles) from chasing |r0|-relative targets into the slowly converging
     /// part of the spectrum, ~3e-10 |f| at the MT256 production state.
     double krylov_rhs_relative_tolerance = 0.0;
-    int    krylov_restart            = 10;
+    int    krylov_restart            = 100;
     int    krylov_max_iterations     = 10;
     double krylov_relative_tolerance = 1e-6;
     double krylov_absolute_tolerance = 1e-12;
@@ -411,8 +412,8 @@ struct StokesSolverParameters
     /// (inexact-Uzawa smoothing, K-cycle on the level below the finest, see monolithic_stokes_multigrid.hpp),
     /// followed by the velocity deflation of velocity_deflation_nodes. Needs mg_precision double and no
     /// MG agglomeration. The smoother is the velocity V-cycle's Chebyshev smoother.
-    bool   mono_multigrid                = false;
-    int    mono_coarse_sweeps            = 7;   ///< Uzawa sweeps on the coarsest level
+    bool   mono_multigrid                = true;
+    int    mono_coarse_sweeps            = 4;   ///< Uzawa sweeps on the coarsest level
     /// (agent MF) hybrid: with the block preconditioner AND mono set up, outer call k uses the mono cycle if
     /// k % hybrid_mono_period < hybrid_mono_count, else the block solve (period 0: always mono).
     bool   deflation_skip_residual       = false; ///< agent MC (ported): deflation does not update the residual
@@ -442,8 +443,8 @@ struct StokesSolverParameters
     double      hc_lrr_gca                = 0; ///< (GN) free slip: raise GCA when the layer-mean radial viscosity ratio exceeds this (0 off)
     int         hc_lrr_gca_offset         = 2; ///< ... to fine - offset
     double      hc_auto_double_lrr        = 0; ///< (GN) also double when the layer-mean radial ratio exceeds this (0 off)
-    int         s2_gates                  = 0; ///< (search2 CLEAN-R r5) measured-property gates A+B, see stokes_solver.hpp (0 off)
-    double      hc_kdfast_lat             = 0; ///< (HS) free slip: interior-only kd probing while the lateral neighbour ratio < this (0 off)
+    int         s2_gates                  = 1; ///< (search2 CLEAN-R r5) measured-property gates A+B, see stokes_solver.hpp (0 off)
+    double      hc_kdfast_lat             = 10; ///< (HS) free slip: interior-only kd probing while the lateral neighbour ratio < this (0 off)
     double      hc_auto_double            = 0; ///< (GN, GEN v3) float mono cycle -> double cycle: 0 off, >0 contrast threshold, -1 whenever robust mode is on
     double      hc_auto_nbr               = 0;  ///< (GN, HC) > 0: GCA up to hc_robust_gca_max_level while max neighbour eta ratio > this
     int         hc_robust_gca_max_level   = -1;
@@ -485,8 +486,8 @@ struct StokesSolverParameters
     int    mono_hybrid                   = 0;
     /// Finest-level Uzawa pressure step of the mono cycle preconditioned by the block Schur preconditioner (w-BFBT)
     /// instead of the 1/eta mass: bound lambda (>0 fixed) or factor x power estimate; sweeps 0 both, 1 pre, 2 post.
-    double hourglass_c            = 0; ///< agent BF-C: 1-point wedge hourglass control C in EpsDivDiv (0 off, preprint value 0.3)
-    int    precond_no_penalty     = 0; ///< agent MP: fs/fs rotation penalty off in preconditioner operators (1: not on the coarsest level, 2: all)
+    double hourglass_c            = 0.3; ///< agent BF-C: 1-point wedge hourglass control C in EpsDivDiv (0 off, preprint value 0.3)
+    int    precond_no_penalty     = 1; ///< agent MP: fs/fs rotation penalty off in preconditioner operators (1: not on the coarsest level, 2: all)
     int    mono_fine_bfbt         = 0;
     // agent MB: ceiling (exact S~ pressure step by PCG) and bound-free (1-D fitted) pressure steps of the mono smoother
     int    mono_exact_its           = 0;
@@ -508,7 +509,7 @@ struct StokesSolverParameters
     int    mono_sweeps              = 1;
     int    mono_diag                = 0;
     int    gc_scaled_transfer       = 0;   ///< agent GC: lateral-midpoint scaled velocity transfer (exact rigid rotations)   ///< agent GC: project rigid rotations out of every coarse rhs / correction (fs/fs)
-    int    gc_gca_rfix              = 0;   ///< agent GC: GCA element P radial coarse-index fix   ///< agent GC: lateral-midpoint scaled velocity transfer (exact rigid rotations)   ///< agent GC: project rigid rotations out of every coarse rhs / correction (fs/fs)
+    int    gc_gca_rfix              = 1;   ///< agent GC: GCA element P radial coarse-index fix   ///< agent GC: lateral-midpoint scaled velocity transfer (exact rigid rotations)   ///< agent GC: project rigid rotations out of every coarse rhs / correction (fs/fs)
     int mono_kmg = 0;
     int mono_kmg_min_level = 2;
     int mono_kmg_fixed = 0;
@@ -534,26 +535,26 @@ struct StokesSolverParameters
     int mono_cb_fit = 0;
     double mono_cb_damping = 0.7;
     int mono_coarsest_level = 1;
-    int mono_low_pre_sweeps = -1;
-    int mono_low_post_sweeps = -1;
-    int mono_low_max_level = 1000; ///< (GN/HS) low sweeps only on vl <= min(fine-2, this)
-    int mono_kd_min_level = 1000;
+    int mono_low_pre_sweeps = 2;
+    int mono_low_post_sweeps = 2;
+    int mono_low_max_level = 4; ///< (GN/HS) low sweeps only on vl <= min(fine-2, this)
+    int mono_kd_min_level = 1;
     int mono_kd_max_level = 1000;
-    double mono_kd_theta = 1.0;
-    std::string mono_kd_theta_levels = "";
+    double mono_kd_theta = 0.5;
+    std::string mono_kd_theta_levels = "1";
     double hc_lat_gate = 0; ///< (GN, GEN, SC rule) > 0: fine kd theta levels only while the lateral neighbour ratio > this
     int one_fs_robust = 0; ///< (GN, GEN) one-solver: 1 = robust mode always on for free slip at both boundaries
-    int one_solver = 0; ///< (GN, GEN) 1: the TARGET-GEN solver: robust-mode auto switches, relative levels, BC-dependent free-slip set
-    int mono_kd_relative = 0; ///< (GN, HC) 1: kd-min/max-level are offsets below the fine velocity level (fine - n; max >= 1000: no cap), kd-theta-levels lists fine, fine-1, ...; also --stokes-hc-robust-gca-max-level n = fine mesh level - n
-    int    mono_kd_fast  = 0; ///< agent HB: 1 = probe only subdomain-interior nodes (27 probes), band nodes copy the ratio of the nearest interior node
+    int one_solver = 2; ///< (GN, GEN) 1: the TARGET-GEN solver: robust-mode auto switches, relative levels, BC-dependent free-slip set
+    int mono_kd_relative = 1; ///< (GN, HC) 1: kd-min/max-level are offsets below the fine velocity level (fine - n; max >= 1000: no cap), kd-theta-levels lists fine, fine-1, ...; also --stokes-hc-robust-gca-max-level n = fine mesh level - n
+    int    mono_kd_fast  = 3; ///< agent HB: 1 = probe only subdomain-interior nodes (27 probes), band nodes copy the ratio of the nearest interior node
     int mono_kd_layers = 0;
-    double mono_kd_lambda = 0;
-    double mono_kd_lambda_floor_s = 1.0; ///< agent HB: floor scale s, bound = max(s, estimate ratio) x fixed
-    int    mono_kd_lambda_floor = 0; ///< (GC) 1: estimated kd bound only raises the fixed one
-    int mono_coarse_smoother_order = -1;
-    int mono_fused_residual = 0;
-    int mono_float = 0; ///< T10K: 1 = monolithic multigrid cycle in single precision (outer FGMRES stays double)
-    int mono_coarse_smoother_steps = -1;
+    double mono_kd_lambda = -1;
+    double mono_kd_lambda_floor_s = 1.2; ///< agent HB: floor scale s, bound = max(s, estimate ratio) x fixed
+    int    mono_kd_lambda_floor = 1; ///< (GC) 1: estimated kd bound only raises the fixed one
+    int mono_coarse_smoother_order = 2;
+    int mono_fused_residual = 1;
+    int mono_float = 1; ///< T10K: 1 = monolithic multigrid cycle in single precision (outer FGMRES stays double)
+    int mono_coarse_smoother_steps = 1;
     int mono_fine_smoother_order = -1;
     int mono_fine_smoother_steps = -1;
     double mono_fine_bfbt_lambda  = 0;
@@ -565,7 +566,7 @@ struct StokesSolverParameters
 
     /// Run the vector kernels and grid transfers without a host fence after each kernel and fuse the
     /// per-component vector kernels (see kernels::common::vec_fence()). Needs an in-order device queue.
-    bool async_vector_kernels = false;
+    bool async_vector_kernels = true;
 
     /// Free-slip/free-slip only: weight of the rigid-rotation penalty eps * sum_k (m_k . u) m_k added to the
     /// viscous block on the fine and intermediate levels, and on the coarsest level (solved by PCG, where a full
@@ -593,10 +594,10 @@ struct StokesSolverParameters
     int         coarse_space_rebuild = 1;
     int         coarse_space_type    = 0; ///< 0 Galerkin Z^T K Z, 1 least squares (K Z)^T (K Z) (K symmetric)
     /// Coarse-level viscosity from the finer level: 0 arithmetic, 1 geometric, 2 harmonic full-weighting mean.
-    int coarse_viscosity_mean = 0;
+    int coarse_viscosity_mean = 1;
     /// search2 CLEAN-X (cx1): gate on free slip: fraction of fine nodes stiffer than s2_stiff_ratio x their radial-layer
     /// geometric mean above this value -> arithmetic coarse viscosity mean (0 off).
-    double s2_stiff_gate = 0;
+    double s2_stiff_gate = 5e-3;
     double s2_stiff_ratio = 100;
     double coarse_visc_radial_harmonic = 0; ///< (GC, GEN) > 0: coarse eta harmonic across radial fine layers whose lateral means differ by more than this ratio
     /// agent GC: cell-local (Q0) coarse viscosity for the coarse viscous operators: 0 off (nodal full weighting),
@@ -623,7 +624,7 @@ struct StokesSolverParameters
     ///   2 : adaptive GCA — only store/assemble the coarse-grid matrices for elements
     ///       flagged by `GCAElementsCollector`, leaving the rest re-discretised.
     ///       Uses less memory than mode 1 but slightly less robust.
-    int gca = 0;
+    int gca = 1;
 
     /// Per-descent agglomeration factors for the viscous MG preconditioner.
     /// Length must equal num_mg_levels - 1 (one factor per coarse descent step).
@@ -1917,7 +1918,7 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         // GN_GCA_BASE_OFFSET env for the fine-2 test arm (default 3 keeps L8 identical)
         if ( app.count( "--stokes-gca-max-level" ) == 0 )
         {
-            const char* e = std::getenv( "GN_GCA_BASE_OFFSET" );
+            const char* e = terra::s20_env( "GN_GCA_BASE_OFFSET" );
             sp.gca_max_level = parameters.mesh_parameters.refinement_level_mesh_max - ( e ? std::atoi( e ) : 3 );
         }
         // v1 (user: robust before fast): free slip at both boundaries -> robust mode always on (fine theta 1 and geo kept);

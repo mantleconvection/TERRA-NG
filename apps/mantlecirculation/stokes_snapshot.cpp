@@ -30,6 +30,7 @@
 /// reference the others are compared against. Results: <outdir>/stokes_sweep.csv (one row per tolerance) and
 /// <outdir>/stokes_sweep_history.csv (residual history of every solve).
 
+#include "util/s20_config.hpp"
 #include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cmath>
@@ -200,7 +201,7 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
                         sweep.tolerances.push_back( std::stod( item ) );
             }
             else if ( key == "--sweep-max-iterations" )
-                sweep.max_iterations = std::getenv( "S2_MAXITS" ) ? std::atoi( std::getenv( "S2_MAXITS" ) ) : std::stoi( value ); // search2 CLEAN-H m19 diagnostic override
+                sweep.max_iterations = terra::s20_env( "S2_MAXITS" ) ? std::atoi( terra::s20_env( "S2_MAXITS" ) ) : std::stoi( value ); // search2 CLEAN-H m19 diagnostic override
             else if ( key == "--sweep-g3" && ( value == "yield" || value == "power" || value == "powerpure" ) )
                 sweep.g3_mode = ( value == "yield" ) ? 1 : ( value == "power" ? 2 : 3 );
             else if ( key == "--sweep-g3-picard" )
@@ -607,7 +608,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     // Agent GN: TERRA_GN_LOAD_LEVEL=L loads the checkpoint on a separate level-L mesh (same subdomain layout) and
     // transfers T and u to the solve level: injection when coarser, index-space (tri)linear interpolation when
     // finer by one level. Snapshot pressure, the viscosity check and TERRA_GN_GUESS_STEP are skipped then.
-    const int gn_load_level = std::getenv( "TERRA_GN_LOAD_LEVEL" ) ? std::atoi( std::getenv( "TERRA_GN_LOAD_LEVEL" ) ) :
+    const int gn_load_level = terra::s20_env( "TERRA_GN_LOAD_LEVEL" ) ? std::atoi( terra::s20_env( "TERRA_GN_LOAD_LEVEL" ) ) :
                                                                      prm.mesh_parameters.refinement_level_mesh_max;
     const bool gn_transfer = gn_load_level != prm.mesh_parameters.refinement_level_mesh_max;
     if ( !gn_transfer )
@@ -643,7 +644,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         // agent HW: TERRA_HW_LOAD_FW=1: full-weighting restriction of T (weights 2^-(|dx|+|dy|+|dr|) over the 3x3x3
         // source neighbourhood; directions in which the node lies on a subdomain/shell boundary are not averaged, so
         // duplicated interface nodes get the same value on every subdomain) instead of injection.
-        const bool hw_fw = !std::getenv( "TERRA_HW_LOAD_FW" ) || std::atoi( std::getenv( "TERRA_HW_LOAD_FW" ) ) > 0; // GN: default on (ONE_SOLVER v1)
+        const bool hw_fw = !terra::s20_env( "TERRA_HW_LOAD_FW" ) || std::atoi( terra::s20_env( "TERRA_HW_LOAD_FW" ) ) > 0; // GN: default on (ONE_SOLVER v1)
         if ( hw_fw && !up )
             logroot << "HW: full-weighting restriction of T (TERRA_HW_LOAD_FW)" << std::endl;
         if ( Ts.extent( 0 ) != Tt.extent( 0 ) )
@@ -762,7 +763,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         ownership_mask_data[velocity_level],
         ownership_mask_data[pressure_level] );
     bool gn_have_guess = false;
-    if ( const char* gs = gn_transfer ? nullptr : std::getenv( "TERRA_GN_GUESS_STEP" ) )
+    if ( const char* gs = gn_transfer ? nullptr : terra::s20_env( "TERRA_GN_GUESS_STEP" ) )
     {
         Parameters prm2                    = prm;
         prm2.io_parameters.checkpoint_step = std::atoi( gs );
@@ -792,7 +793,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         logroot << "GN: start vector from snapshot step " << prm2.io_parameters.checkpoint_step << " (model time "
                 << mt2 << ")" << std::endl;
     }
-    if ( const char* ks = std::getenv( "TERRA_GN_TSHARP" ) )
+    if ( const char* ks = terra::s20_env( "TERRA_GN_TSHARP" ) )
     {
         const double k  = std::atof( ks );
         const double th = std::tanh( 0.5 * k );
@@ -823,7 +824,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
 
     // agent HB (G3 refresh test): TERRA_HB_ETA_LOAD=<prefix> replaces the fine viscosity by <prefix>_r<rank>.bin
     // (raw dump of --sweep-g3-dump-at, same decomposition) before the first solve: a fresh setup with that viscosity.
-    if ( const char* pf = std::getenv( "TERRA_HB_ETA_LOAD" ) )
+    if ( const char* pf = terra::s20_env( "TERRA_HB_ETA_LOAD" ) )
     {
         VectorW1Scalar< ScalarType > el( "hb_eta_load", *domains[velocity_level], ownership_mask_data[velocity_level] );
         auto          h = Kokkos::create_mirror_view( Kokkos::HostSpace(), el.grid_data() );
@@ -999,7 +1000,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             << prm.io_parameters.checkpoint_step << std::endl;
     // (agent HS, G6) TERRA_HS_FORCING=nobuoy: zero buoyancy (viscosity unchanged, plate-driven only);
     //                 TERRA_HS_FORCING=noplates: plates at rest (surface Dirichlet velocity 0, buoyancy only).
-    if ( const char* hf = std::getenv( "TERRA_HS_FORCING" ) )
+    if ( const char* hf = terra::s20_env( "TERRA_HS_FORCING" ) )
     {
         const std::string f( hf );
         if ( f == "nobuoy" )

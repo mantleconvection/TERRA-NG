@@ -1,5 +1,6 @@
 #pragma once
 
+#include "util/s20_config.hpp"
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -148,7 +149,7 @@ class MonoLowPrec
 
         compute_inverse_diagonals_();
 
-        if ( const char* e = std::getenv( "TERRA_MONOF_CHECK" ); e && std::atoi( e ) > 0 )
+        if ( const char* e = terra::s20_env( "TERRA_MONOF_CHECK" ); e && std::atoi( e ) > 0 )
             check_operators_( domains, coords_shell, coords_radii, ownership_mask, boundary_mask, bcs, eta, freeslip_normals );
 
         const typename MonoF::Hierarchy h{ domains,
@@ -286,7 +287,7 @@ class MonoLowPrec
             return;
         }
         static const bool fused = [] {
-            const char* e = std::getenv( "TERRA_MONOF_FUSED" );
+            const char* e = terra::s20_env( "TERRA_MONOF_FUSED" );
             return !e || std::atoi( e ) != 0;
         }();
         if ( fused )

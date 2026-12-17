@@ -1,4 +1,5 @@
 #pragma once
+#include "util/s20_config.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -45,11 +46,11 @@ namespace terra::fe::wedge::operators::shell {
 #ifndef TERRA_T10K_GB_FENCE
 #define TERRA_T10K_GB_FENCE
 inline int g_gb_fence = []() {
-    const char* e = std::getenv( "TERRA_GB_FENCE" );
+    const char* e = terra::s20_env( "TERRA_GB_FENCE" );
     return e ? std::atoi( e ) : 0;
 }();
 inline int g_gb_prof = []() {
-    const char* e = std::getenv( "TERRA_EDD_PROF" );
+    const char* e = terra::s20_env( "TERRA_EDD_PROF" );
     return e ? std::atoi( e ) : 0;
 }();
 #endif

@@ -22,6 +22,7 @@
 ///   post (mode 2): x = inner( b ), x += Z E^-1 Z^T ( b - K x )
 /// with one extra operator application per stage.
 
+#include "util/s20_config.hpp"
 #include <Kokkos_Core.hpp>
 #include <cmath>
 #include <cstdlib>
@@ -240,7 +241,7 @@ class StokesCoarseSpace
                     add( 1, j, k );
         // agent HW: TERRA_HW_CS_TOP=f drops the toroidal hats whose node lies at relative height >= f
         double hw_top = 2.0;
-        if ( const char* e = std::getenv( "TERRA_HW_CS_TOP" ) )
+        if ( const char* e = terra::s20_env( "TERRA_HW_CS_TOP" ) )
             hw_top = std::atof( e );
         if ( has( 'o' ) )
             for ( int j = 0; j < n; ++j )
@@ -655,7 +656,7 @@ class StokesCoarseSpace
                     }
             if ( k == 0 )
                 pmax = bv;
-            static const double hw_rcut = std::getenv( "TERRA_HW_CS_RCUT" ) ? std::atof( std::getenv( "TERRA_HW_CS_RCUT" ) ) : 0.0;
+            static const double hw_rcut = terra::s20_env( "TERRA_HW_CS_RCUT" ) ? std::atof( terra::s20_env( "TERRA_HW_CS_RCUT" ) ) : 0.0;
             if ( bv <= ( hw_rcut > 0 ? hw_rcut : ( ls_ ? 1e-15 : 1e-13 ) ) * pmax )
             {
                 rank_ = k;

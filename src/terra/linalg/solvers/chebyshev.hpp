@@ -1,5 +1,6 @@
 #pragma once
 
+#include "util/s20_config.hpp"
 #include "linalg/diagonally_scaled_operator.hpp"
 #include "linalg/operator.hpp"
 #include "power_iteration.hpp"
@@ -242,7 +243,7 @@ class Chebyshev
         }
         DiagonallyScaledOperator< OperatorType > inv_diag_A( A, inverse_diagonal_ );
         max_ev_estimate_ = solvers::power_iteration( inv_diag_A, tmps_[0], tmps_[1], max_ev_power_iterations_ );
-        if ( std::getenv( "S2_LVDIAG" ) && std::atoi( std::getenv( "S2_LVDIAG" ) ) > 0 ) // search2 CLEAN-H m19
+        if ( terra::s20_env( "S2_LVDIAG" ) && std::atoi( terra::s20_env( "S2_LVDIAG" ) ) > 0 ) // search2 CLEAN-H m19
             util::logroot << "S2_LVDIAG cheb lmax_est " << double( max_ev_estimate_ ) << " invdiag nonfinite " << has_nan_or_inf( inverse_diagonal_ )
                           << " its " << max_ev_power_iterations_ << std::endl;
     }

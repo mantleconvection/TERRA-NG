@@ -1,3 +1,4 @@
+#include "util/s20_config.hpp"
 #include <set>
 #pragma once
 #include <cstdlib>
@@ -1082,7 +1083,7 @@ class StokesContext
         const auto pol  = grid::shell::local_domain_md_range_policy_nodes( *domains_[velocity_level_] );
         const double emin = prm_.physics_parameters.viscosity_parameters.min_viscosity;
         const double emax = prm_.physics_parameters.viscosity_parameters.max_viscosity;
-        if ( const char* s = std::getenv( "TERRA_GN_ETA_POW" ) )
+        if ( const char* s = terra::s20_env( "TERRA_GN_ETA_POW" ) )
         {
             const double p = std::atof( s );
             Kokkos::parallel_for(
@@ -1097,7 +1098,7 @@ class StokesContext
         // agent GC (TARGET-GEN G1): TERRA_GN_RADIAL=J[,X[,depth_km[,width_km]]]: multiply eta by J below depth_km
         // (default 660 km, smooth step of width_km, default 20 km) and by X^(depth / mantle depth) (exponential
         // depth profile, X = bottom/top factor; 1 = off).
-        if ( const char* s = std::getenv( "TERRA_GN_RADIAL" ) )
+        if ( const char* s = terra::s20_env( "TERRA_GN_RADIAL" ) )
         {
             double v[4] = { 1.0, 1.0, 660.0, 20.0 };
             {
@@ -1123,7 +1124,7 @@ class StokesContext
             util::logroot << "GC: radial structure jump x" << J << " at " << v[2] << " km (width " << v[3]
                           << " km), exp profile factor " << X << std::endl;
         }
-        if ( const char* s = std::getenv( "TERRA_GN_WEAK" ) )
+        if ( const char* s = terra::s20_env( "TERRA_GN_WEAK" ) )
         {
             double v[4] = { 1e3, 0.006, 0.1, 6 };
             {
@@ -1176,7 +1177,7 @@ class StokesContext
         //   llsvp   2 near-antipodal domes on the CMB, height 0.25 x mantle depth sqrt(1 - (theta/theta_c)^2),
         //           theta_c = 0.5 (1 + 0.2 cos(2 phi)) rad
         //   slab    3 vertical sheets, 100 km thick, surface to CMB, each along a 1.2 rad long great-circle arc
-        if ( const char* s = std::getenv( "TERRA_HW_GEO" ) )
+        if ( const char* s = terra::s20_env( "TERRA_HW_GEO" ) )
         {
             const double rmax = prm_.mesh_parameters.radius_max, rmin = prm_.mesh_parameters.radius_min;
             std::stringstream ss( s );
@@ -1278,7 +1279,7 @@ class StokesContext
         //   TERRA_G4_VORONOI=n,jump[,seed]  eta *= 10^(u_c log10(jump)), u_c uniform in [-1/2, 1/2] per Voronoi cell of n random
         //       seeds in the shell (direction uniform on the sphere, radius uniform): sharp, non-mesh-aligned blocks, jumps
         //       between neighbouring blocks up to `jump`.
-        if ( const char* s = std::getenv( "TERRA_G4_LOGN" ) )
+        if ( const char* s = terra::s20_env( "TERRA_G4_LOGN" ) )
         {
             double v[6] = { 1.0, 1.0, 50.0, 1.0, 400.0, -1.0 };
             {
@@ -1326,7 +1327,7 @@ class StokesContext
             util::logroot << "G4: log-normal field sigma " << sigma << " decades, alpha " << alpha << ", |k| in [2, " << kmax
                           << "], " << M << " modes, seed " << v[3] << ", clamp +-" << cap << " decades" << std::endl;
         }
-        if ( const char* s = std::getenv( "TERRA_G4_VORONOI" ) )
+        if ( const char* s = terra::s20_env( "TERRA_G4_VORONOI" ) )
         {
             double v[3] = { 500.0, 1e4, 1.0 };
             {
@@ -1375,8 +1376,8 @@ class StokesContext
             util::logroot << "G4: Voronoi blocks n " << n << ", jumps up to " << v[1] << ", seed " << v[2] << std::endl;
         }
         // G4: clamp to the configured [min, max] viscosity like the viscosity law itself (TERRA_G4_CLAMP=0: no clamp)
-        if ( ( std::getenv( "TERRA_G4_LOGN" ) || std::getenv( "TERRA_G4_VORONOI" ) ) &&
-             !( std::getenv( "TERRA_G4_CLAMP" ) && std::atoi( std::getenv( "TERRA_G4_CLAMP" ) ) == 0 ) )
+        if ( ( terra::s20_env( "TERRA_G4_LOGN" ) || terra::s20_env( "TERRA_G4_VORONOI" ) ) &&
+             !( terra::s20_env( "TERRA_G4_CLAMP" ) && std::atoi( terra::s20_env( "TERRA_G4_CLAMP" ) ) == 0 ) )
         {
             Kokkos::parallel_for(
                 "g4_clamp", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
@@ -1605,7 +1606,7 @@ class StokesContext
                     },
                     Kokkos::Max< double >( latc ) );
                 MPI_Allreduce( MPI_IN_PLACE, &latc, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
-                static const char* e_th = std::getenv( "S2_GATE_A_LAT" ); // threshold sweep only (default 1e4)
+                static const char* e_th = terra::s20_env( "S2_GATE_A_LAT" ); // threshold sweep only (default 1e4)
                 const double       thA  = e_th ? std::atof( e_th ) : 1e4;
                 const bool gA = fsfs_ && latc > thA;
                 s2_floor_override = gA ? 1.05 : -1.0; // all cycle instances (float cycle is not mono_)
@@ -1614,11 +1615,11 @@ class StokesContext
             }
             // (HS) TERRA_HS_KDFAST_LAT=x: free slip with lateral neighbour ratio < x -> approximate kd probing (interior probes
             // only, kd_fast 1): saves ~1.4 s setup at L8; exact probing kept for sharp lateral contrasts (B, thin-shell A: 37 -> 50 its)
-            const char* hs_e = std::getenv( "TERRA_HS_KDFAST_LAT" );
+            const char* hs_e = terra::s20_env( "TERRA_HS_KDFAST_LAT" );
             const double hs_t = hs_e ? std::atof( hs_e ) : prm_.stokes_solver_parameters.hc_kdfast_lat;
             {
                 // (search2 CLEAN-S s1) S2_KD_SEAM_LAT=x: lateral neighbour ratio < x -> approximate diamond-seam kd entries
-                static const char* e_sl = std::getenv( "S2_KD_SEAM_LAT" );
+                static const char* e_sl = terra::s20_env( "S2_KD_SEAM_LAT" );
                 const double       sl   = e_sl ? std::atof( e_sl ) : 0.0;
                 if ( sl > 0 )
                 {
@@ -1630,7 +1631,7 @@ class StokesContext
             {
                 // (search2 CLEAN-S s2) S2_KDEEP_GATE=cmax[,lmax[,fsonly]]: deep K levels (HS_KMIN) only where the measured
                 // global viscosity contrast <= cmax, lateral neighbour ratio <= lmax and (fsonly) free slip; else plain cycle
-                static const char* e_kg = std::getenv( "S2_KDEEP_GATE" );
+                static const char* e_kg = terra::s20_env( "S2_KDEEP_GATE" );
                 if ( e_kg && *e_kg )
                 {
                     double v[3] = { 1e300, 1e300, 0 };
@@ -1654,7 +1655,7 @@ class StokesContext
                 // finest level by BC class (fs = free slip on both shells, mixed = one shell free slip (plates), dir = no free
                 // slip); free slip with measured global viscosity contrast < cmin_fs gets 1. S2_CGC_LOWER=d1[,dk]: fine-1 / deeper
                 // levels, only where the fine scale is active. Default off (1).
-                static const char* e_cf = std::getenv( "S2_CGC_FINE" );
+                static const char* e_cf = terra::s20_env( "S2_CGC_FINE" );
                 if ( e_cf && *e_cf )
                 {
                     double v[7] = { 1, 1, 1, 0, 1e300, 1e300, 0 };
@@ -1683,7 +1684,7 @@ class StokesContext
                         d = 1.0;
                     s2_cgc_fine = d;
                     s2_cgc_lower1 = s2_cgc_lowerk = 1.0;
-                    static const char* e_cl = std::getenv( "S2_CGC_LOWER" );
+                    static const char* e_cl = terra::s20_env( "S2_CGC_LOWER" );
                     if ( d != 1.0 && e_cl && *e_cl )
                     {
                         char* end = nullptr;
@@ -1697,7 +1698,7 @@ class StokesContext
             }
             {
                 // (search2 CLEAN-S s2) S2_FPRE_GATE=lmax,n: lateral neighbour ratio < lmax -> n finest-level pre-smoothing sweeps
-                static const char* e_fp = std::getenv( "S2_FPRE_GATE" );
+                static const char* e_fp = terra::s20_env( "S2_FPRE_GATE" );
                 if ( e_fp && *e_fp )
                 {
                     char*        end = nullptr;
@@ -1728,7 +1729,7 @@ class StokesContext
                     b         = ( end && *end == ',' ) ? std::strtod( end + 1, nullptr ) : a;
                     return true;
                 };
-                static const char* e_g = std::getenv( "S2_GEO" );
+                static const char* e_g = terra::s20_env( "S2_GEO" );
                 if ( e_g && std::atoi( e_g ) > 0 )
                 {
                     const int    Ll  = prm_.mesh_parameters.refinement_level_mesh_max;
@@ -1749,20 +1750,20 @@ class StokesContext
                     const bool fs_s = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
                                       grid::shell::BoundaryConditionFlag::FREESLIP;
                     // S2_GEO_CGC: free slip on both shells; S2_GEO_CGC_PL=d_thin,d_thick: one free-slip shell (plates)
-                    if ( two( std::getenv( ( fs_c && fs_s ) ? "S2_GEO_CGC" : "S2_GEO_CGC_PL" ), a, b ) && ( fs_c || fs_s ) &&
+                    if ( two( terra::s20_env( ( fs_c && fs_s ) ? "S2_GEO_CGC" : "S2_GEO_CGC_PL" ), a, b ) && ( fs_c || fs_s ) &&
                          ( gcl == 0 ? a : b ) > 0 )
                         s2_cgc_fine = gcl == 0 ? a : b;
-                    if ( two( std::getenv( "S2_GEO_FPRE" ), a, b ) )
+                    if ( two( terra::s20_env( "S2_GEO_FPRE" ), a, b ) )
                         s2_geo_fpre = int( gcl == 0 ? a : b );
-                    if ( two( std::getenv( "S2_GEO_FPOST" ), a, b ) )
+                    if ( two( terra::s20_env( "S2_GEO_FPOST" ), a, b ) )
                         s2_geo_fpost = int( gcl == 0 ? a : b );
                     util::logroot << "S2 geo gate: class " << ( gcl == 0 ? "thin" : "thick" ) << " -> fine cgc " << s2_cgc_fine
                                   << ", fine pre " << s2_geo_fpre << ", fine post " << s2_geo_fpost << std::endl;
                 }
             }
-            static const char* e_kab = std::getenv( "S2_KDLAT_ALLBC" ); // (search2 CLEAN-S s1) lateral-ratio rule for every BC set
+            static const char* e_kab = terra::s20_env( "S2_KDLAT_ALLBC" ); // (search2 CLEAN-S s1) lateral-ratio rule for every BC set
             // (search2 CLEAN-S s2) S2_KDLAT_RAD=x: the all-BC extension only where the radial neighbour ratio < x
-            static const char* e_kr = std::getenv( "S2_KDLAT_RAD" );
+            static const char* e_kr = terra::s20_env( "S2_KDLAT_RAD" );
             const bool kab_rad_ok = !( e_kr && *e_kr ) || nrad < std::atof( e_kr );
             if ( e_kab && !fsfs_ )
                 util::logroot << "S2 kdlat all-BC: radial ratio " << nrad << ( kab_rad_ok ? " -> rule applies" : " -> exact probing" ) << std::endl;
@@ -1777,10 +1778,10 @@ class StokesContext
             if ( prm_.stokes_solver_parameters.s2_gates > 0 )
             {
                 const double rr  = prm_.mesh_parameters.radius_min / prm_.mesh_parameters.radius_max;
-                const char*  e_b = std::getenv( "S2_GATE_B_NLAT" );
+                const char*  e_b = terra::s20_env( "S2_GATE_B_NLAT" );
                 const double thB = e_b ? std::atof( e_b ) : 2.0;
                 // (search2 CLEAN-S s9) S2_GATE_B_NLAT_MAX=x: line smoother only while lateral ratio <= x (default: no bound)
-                static const char* e_bx = std::getenv( "S2_GATE_B_NLAT_MAX" );
+                static const char* e_bx = terra::s20_env( "S2_GATE_B_NLAT_MAX" );
                 const double       thX  = ( e_bx && *e_bx ) ? std::atof( e_bx ) : 1e300;
                 const bool   gB  = ( rr < 0.45 || rr > 0.65 ) && nlat > thB && nlat <= thX;
                 s2_line_gate     = gB ? 1 : 0;
@@ -1820,7 +1821,7 @@ class StokesContext
         {
             // (search2 CLEAN-S s9) S2_GEO_GCA=off_thin,off_thick: Galerkin coarse operators up to level fine - off on thin
             // (radius ratio > 0.65) / thick (< 0.45) shells (0 = keep). Default off.
-            static const char* e_gg = std::getenv( "S2_GEO_GCA" );
+            static const char* e_gg = terra::s20_env( "S2_GEO_GCA" );
             const double       rr   = prm_.mesh_parameters.radius_min / prm_.mesh_parameters.radius_max;
             if ( e_gg && *e_gg && ( rr > 0.65 || rr < 0.45 ) && prm_.stokes_solver_parameters.gca > 0 && !A_c_.empty() )
             {
@@ -2052,7 +2053,7 @@ class StokesContext
         bool        cx_gate = spv.s2_stiff_gate > 0 && fsfs_ && cx_stiff_frac_ > spv.s2_stiff_gate;
         // s20 S2_GATE_LOW=fmin,rmax: the stiff gate also fires for fmin < stiff fraction <= s2_stiff_gate when the
         // max viscosity ratio (eta / layer geo-mean) < rmax (moderate-contrast thin stiff structures, e.g. slabs)
-        if ( const char* gl = std::getenv( "S2_GATE_LOW" ); gl && !cx_gate && spv.s2_stiff_gate > 0 && fsfs_ )
+        if ( const char* gl = terra::s20_env( "S2_GATE_LOW" ); gl && !cx_gate && spv.s2_stiff_gate > 0 && fsfs_ )
         {
             double fmin = 0, rmax = 0;
             if ( std::sscanf( gl, "%lf,%lf", &fmin, &rmax ) == 2 && cx_stiff_frac_ > fmin && cx_maxratio_ < rmax )
@@ -2062,7 +2063,7 @@ class StokesContext
                               << " < " << rmax << " -> stiff gate on" << std::endl;
             }
         }
-        const int mean_kind = cx_gate ? ( std::getenv( "S2_CX_MEAN" ) ? std::atoi( std::getenv( "S2_CX_MEAN" ) ) : 0 ) : ( geo_on ? spv.hc_robust_coarse_mean : spv.coarse_viscosity_mean );
+        const int mean_kind = cx_gate ? ( terra::s20_env( "S2_CX_MEAN" ) ? std::atoi( terra::s20_env( "S2_CX_MEAN" ) ) : 0 ) : ( geo_on ? spv.hc_robust_coarse_mean : spv.coarse_viscosity_mean );
         if ( spv.s2_stiff_gate > 0 )
             util::logroot << "CX gate: free slip " << fsfs_ << ", stiff fraction " << cx_stiff_frac_ << ( cx_gate ? " > " : " <= " )
                           << spv.s2_stiff_gate << " -> coarse viscosity mean " << mean_kind << std::endl;
@@ -2071,14 +2072,14 @@ class StokesContext
             util::logroot << "HC auto: contrast " << gn_contrast_ << " -> coarse viscosity mean " << mean_kind << std::endl;
         // search2 CLEAN-R (cr2): S2_CVM_GEO_MAX_LEVEL L: the geometric mean only on coarse levels <= L (arithmetic
         // above); S2_CVM_GEO_W w in (0,1): log-blend exp(w log geo + (1-w) log arith). Both default off.
-        const char* e_gml = std::getenv( "S2_CVM_GEO_MAX_LEVEL" );
-        const char* e_gw  = std::getenv( "S2_CVM_GEO_W" );
+        const char* e_gml = terra::s20_env( "S2_CVM_GEO_MAX_LEVEL" );
+        const char* e_gw  = terra::s20_env( "S2_CVM_GEO_W" );
         const int    geo_max_level = e_gml ? std::atoi( e_gml ) : 1000;
         const double geo_w         = e_gw ? std::atof( e_gw ) : 1.0;
         // search2 CLEAN-H (ch1): S2_CVM_GEO_CAP c > 0: geometric coarse viscosity bounded below by arithmetic / c per
         // coarse node (the arithmetic mean bounds the effective stiffness from above; a geometric mean far below it
         // makes the rediscretised coarse operator too soft and the coarse correction overshoots). Default off.
-        const char*  e_gcap  = std::getenv( "S2_CVM_GEO_CAP" );
+        const char*  e_gcap  = terra::s20_env( "S2_CVM_GEO_CAP" );
         const double geo_cap = e_gcap ? std::atof( e_gcap ) : 0.0;
         if ( mean_kind == 1 && geo_cap > 0 )
             util::logroot << "S2 coarse viscosity: geometric mean capped at arithmetic / " << geo_cap << std::endl;
@@ -2088,7 +2089,7 @@ class StokesContext
         // search2 CLEAN-H (ch3): S2_CVM_LEVELS=k0,k1,..: mean kind per coarse viscosity level index (0 arithmetic,
         // 1 geometric, 2 harmonic; -1 or missing entries keep the rule above). Default off.
         std::vector< int > cvm_lv;
-        if ( const char* e_cl = std::getenv( "S2_CVM_LEVELS" ) )
+        if ( const char* e_cl = terra::s20_env( "S2_CVM_LEVELS" ) )
         {
             std::string       sl( e_cl );
             std::stringstream ss( sl );
@@ -2739,9 +2740,9 @@ class StokesContext
         // Zero net rotation of the solution (fs/fs).
         if ( rotations_ )
         {
-            const double nu0 = std::getenv( "S2_BLK" ) ? double( linalg::norm_2( stok_vecs_["u"].block_1() ) ) : 0.0;
+            const double nu0 = terra::s20_env( "S2_BLK" ) ? double( linalg::norm_2( stok_vecs_["u"].block_1() ) ) : 0.0;
             const double ur  = rotations_->project( stok_vecs_["u"].block_1() );
-            if ( std::getenv( "S2_BLK" ) )
+            if ( terra::s20_env( "S2_BLK" ) )
                 util::logroot << "[x7-rot] net rotation removed after the solve: " << ur << " (|u| " << nu0 << ")" << std::endl;
         }
 
@@ -3326,10 +3327,10 @@ class StokesContext
                 if ( gB )
                 {
                     settings.line_mode   = 1;
-                    static const char* e_bl = std::getenv( "S2_GATE_B_LEVELS" ); // (r6) line levels under gate B, default 1
+                    static const char* e_bl = terra::s20_env( "S2_GATE_B_LEVELS" ); // (r6) line levels under gate B, default 1
                     settings.line_levels = e_bl ? std::atoi( e_bl ) : 1;
                     // (search2 CLEAN-S s9) S2_GEO_LINE=lv_thin,lv_thick: line levels per shell class (overrides S2_GATE_B_LEVELS)
-                    static const char* e_gl = std::getenv( "S2_GEO_LINE" );
+                    static const char* e_gl = terra::s20_env( "S2_GEO_LINE" );
                     if ( e_gl && *e_gl )
                     {
                         char*     end = nullptr;
@@ -3589,7 +3590,7 @@ class StokesContext
                 mono_f_t_ = linalg::VectorW1Vec< ScalarType >(
                     "mono_f_tdef", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
                 // T10K: TERRA_DEFL_RF=1 -> deflation coefficients without the double residual (W = A Z, B Z).
-                const char* rfe = std::getenv( "TERRA_DEFL_RF" );
+                const char* rfe = terra::s20_env( "TERRA_DEFL_RF" );
                 mono_f_rf_      = rfe && std::atoi( rfe ) > 0;
                 mono_f_rf_mode_ = rfe ? std::atoi( rfe ) : 0;
                 if ( mono_f_rf_ )
@@ -3600,7 +3601,7 @@ class StokesContext
                     util::Timer timer( "mono_mg" );
                     // s15 S2_MDEFL_POS=1: coarse step BEFORE the cycle (x0 = Z E^-1 Z^T b, cycle on b - KZ y0, no post step);
                     // =2: before and after (symmetric multiplicative). Default 0: after only (s12-c2).
-                    static const int s15pos = std::getenv( "S2_MDEFL_POS" ) ? std::atoi( std::getenv( "S2_MDEFL_POS" ) ) : 0;
+                    static const int s15pos = terra::s20_env( "S2_MDEFL_POS" ) ? std::atoi( terra::s20_env( "S2_MDEFL_POS" ) ) : 0;
                     if ( s15pos > 0 && m5_state_ == 0 )
                         m5_setup_();
                     const bool pre15 = s15pos > 0 && m5_state_ >= 0 && x.multi_gs_available();
@@ -5229,7 +5230,7 @@ class StokesContext
         }
     }
 
-    static double aonly_env_( const char* n, const double d ) { const char* e = std::getenv( n ); return e ? std::atof( e ) : d; }
+    static double aonly_env_( const char* n, const double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; }
 
     void aonly_run_()
     {
@@ -5867,7 +5868,7 @@ class StokesContext
     /// vector, compact dots: setup linear in the vector count). Logs |B z|/|A z| (l2) per vector (max/median).
     void blk2_setup_()
     {
-        const auto env_d = []( const char* n, const double d ) { const char* e = std::getenv( n ); return e ? std::atof( e ) : d; };
+        const auto env_d = []( const char* n, const double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; };
         util::Timer  timer( "x7_blk2_setup" );
         const double t0   = MPI_Wtime();
         blk_on_           = false;
@@ -6425,7 +6426,7 @@ class StokesContext
     /// 0 setup + S2_RITZ capture print only.
     void blk_setup_()
     {
-        const auto env_d = []( const char* n, const double d ) { const char* e = std::getenv( n ); return e ? std::atof( e ) : d; };
+        const auto env_d = []( const char* n, const double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; };
         if ( env_d( "S2_BLK", 0 ) >= 2 )
         {
             blk2_setup_();
@@ -6823,7 +6824,7 @@ class StokesContext
     /// masked afterwards), S2_PAT_MODE 1 before the cycle (residual update incl. pressure), 2 after, 3 both.
     void pat_setup_()
     {
-        const auto env_d = []( const char* n, const double d ) { const char* e = std::getenv( n ); return e ? std::atof( e ) : d; };
+        const auto env_d = []( const char* n, const double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; };
         const int  w     = int( env_d( "S2_PAT", 0 ) );
         pat_m_           = int( env_d( "S2_PAT_M", 10 ) );
         pat_mode_        = int( env_d( "S2_PAT_MODE", 1 ) );
@@ -6925,7 +6926,7 @@ class StokesContext
         auto hcs = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_shell_[vl] );
         auto hov = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, ownership_mask_[vl] );
         auto hop = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, ownership_mask_[pl] );
-        const char* em    = std::getenv( "S2_PIN_MIN" );
+        const char* em    = terra::s20_env( "S2_PIN_MIN" );
         const int   minsz = em ? std::atoi( em ) : 50;
         const int S = int( hu.extent( 0 ) ), NX = int( hu.extent( 1 ) ), NY = int( hu.extent( 2 ) ), NR = int( hu.extent( 3 ) );
         auto id = [&]( int s, int x, int y, int r ) { return ( ( long( s ) * NX + x ) * NY + y ) * NR + r; };
@@ -7348,7 +7349,7 @@ class StokesContext
     }
     void m5_ritz_save_( const linalg::VectorW1IsoW2W1< ScalarType >& v, const std::string& l )
     {
-        const char* d = std::getenv( "S2_RITZ_SAVE" );
+        const char* d = terra::s20_env( "S2_RITZ_SAVE" );
         if ( !d || l.rfind( "it", 0 ) != 0 )
             return;
         const auto sp = l.find( " ritz" );
@@ -7382,15 +7383,15 @@ class StokesContext
     {
         Kokkos::fence();
         const auto  t12_0 = std::chrono::steady_clock::now(); // s12: setup wall time (printed with the E line)
-        const char* e = std::getenv( "S2_MDEFL" );
-        const char* er = std::getenv( "S2_MDEFL_ROT" );
-        const char* ev_ = std::getenv( "S2_MDEFL_VSH" );
+        const char* e = terra::s20_env( "S2_MDEFL" );
+        const char* er = terra::s20_env( "S2_MDEFL_ROT" );
+        const char* ev_ = terra::s20_env( "S2_MDEFL_VSH" );
         m5_state_     = -1;
         if ( ( !e || !*e ) && ( !er || !*er ) && ( !ev_ || !*ev_ ) )
             return;
         {
             // s11 S2_MDEFL_GATE=fs: only with free slip on both shells; =t,R: additionally radius ratio r_min/r_max >= R
-            const char* eg = std::getenv( "S2_MDEFL_GATE" );
+            const char* eg = terra::s20_env( "S2_MDEFL_GATE" );
             if ( eg && *eg )
             {
                 const bool fs_c = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
@@ -7414,8 +7415,8 @@ class StokesContext
             dir = s.substr( 0, s.find( ',' ) );
             n   = std::atoi( s.c_str() + s.find( ',' ) + 1 );
         }
-        if ( std::getenv( "S2_MDEFL_RES" ) )
-            m5_res_ = std::atoi( std::getenv( "S2_MDEFL_RES" ) );
+        if ( terra::s20_env( "S2_MDEFL_RES" ) )
+            m5_res_ = std::atoi( terra::s20_env( "S2_MDEFL_RES" ) );
         int rank = 0;
         MPI_Comm_rank( MPI_COMM_WORLD, &rank );
         for ( int k = 0; k < n; ++k )
@@ -7488,30 +7489,30 @@ class StokesContext
         // relative height), S2_MDEFL_TOP=1: last hat keeps the surface value. Tangential VSH fields x hats (vsh_deflation_field).
         // s12 S2_MDEFL_THIN=h,TYPES: thin shells ((r_max - r_min) / r_max <= h) use TYPES and S2_MDEFL_THIN_VNODES instead
         const char* en_thin = nullptr;
-        if ( ev_ && *ev_ && std::getenv( "S2_MDEFL_THIN" ) && std::strchr( std::getenv( "S2_MDEFL_THIN" ), ',' ) )
+        if ( ev_ && *ev_ && terra::s20_env( "S2_MDEFL_THIN" ) && std::strchr( terra::s20_env( "S2_MDEFL_THIN" ), ',' ) )
         {
-            const char*  et = std::getenv( "S2_MDEFL_THIN" );
+            const char*  et = terra::s20_env( "S2_MDEFL_THIN" );
             const double th = ( prm_.mesh_parameters.radius_max - prm_.mesh_parameters.radius_min ) / prm_.mesh_parameters.radius_max;
             const bool   on = th <= std::atof( et );
             util::logroot << "[s12] MDEFL thin gate: thickness ratio " << th << " bound " << std::atof( et ) << " -> " << on << std::endl;
             if ( on )
             {
                 ev_     = std::strchr( et, ',' ) + 1;
-                en_thin = std::getenv( "S2_MDEFL_THIN_VNODES" ) ? std::getenv( "S2_MDEFL_THIN_VNODES" ) : "1,2,3,4,5";
+                en_thin = terra::s20_env( "S2_MDEFL_THIN_VNODES" ) ? terra::s20_env( "S2_MDEFL_THIN_VNODES" ) : "1,2,3,4,5";
             }
         }
         if ( ev_ && *ev_ )
         {
             std::vector< double > nodes;
             {
-                const char*       en = en_thin ? en_thin : std::getenv( "S2_MDEFL_VNODES" );
+                const char*       en = en_thin ? en_thin : terra::s20_env( "S2_MDEFL_VNODES" );
                 std::stringstream ss( en && *en ? en : "0.1,0.3,0.5,0.7,0.9" );
                 std::string       item;
                 while ( std::getline( ss, item, ',' ) )
                     if ( !item.empty() )
                         nodes.push_back( std::stod( item ) );
             }
-            const int  top   = std::getenv( "S2_MDEFL_TOP" ) ? std::atoi( std::getenv( "S2_MDEFL_TOP" ) ) : 1;
+            const int  top   = terra::s20_env( "S2_MDEFL_TOP" ) ? std::atoi( terra::s20_env( "S2_MDEFL_TOP" ) ) : 1;
             const auto radii = coords_radii_[velocity_level_];
             double     rmin = 1e300, rmax = -1e300;
             auto       hr   = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, radii );
@@ -7629,16 +7630,16 @@ class StokesContext
                 os << " | all " << p.first << "/" << p.second;
                 util::logroot << os.str() << std::endl;
             }
-            if ( std::getenv( "S2_MDEFL_DIAG" ) )
+            if ( terra::s20_env( "S2_MDEFL_DIAG" ) )
             {
                 util::logroot << "[s11] S2_MDEFL_DIAG: diagnosis only, no correction" << std::endl;
                 m5_state_ = -1;
                 return;
             }
         }
-        s15_mode_ = std::getenv( "S2_MDEFL_SAFE" ) ? std::atoi( std::getenv( "S2_MDEFL_SAFE" ) ) : 0;
-        s15_log_  = std::getenv( "S2_MDEFL_SAFELOG" ) ? std::atoi( std::getenv( "S2_MDEFL_SAFELOG" ) ) : 0;
-        if ( const char* ea = std::getenv( "S2_MDEFL_AGATE" ) )
+        s15_mode_ = terra::s20_env( "S2_MDEFL_SAFE" ) ? std::atoi( terra::s20_env( "S2_MDEFL_SAFE" ) ) : 0;
+        s15_log_  = terra::s20_env( "S2_MDEFL_SAFELOG" ) ? std::atoi( terra::s20_env( "S2_MDEFL_SAFELOG" ) ) : 0;
+        if ( const char* ea = terra::s20_env( "S2_MDEFL_AGATE" ) )
         {
             s15_ga_ = std::atof( ea );
             s15_gn_ = std::strchr( ea, ',' ) ? std::atoi( std::strchr( ea, ',' ) + 1 ) : 2;
@@ -7667,7 +7668,7 @@ class StokesContext
             s15_mode_ = 0, s15_log_ = 0, s15_gn_ = 0;
         {
             // pseudo-inverse (rotation-like combinations are near the free-slip null space)
-            const double rt = std::getenv( "S2_MDEFL_RTOL" ) ? std::atof( std::getenv( "S2_MDEFL_RTOL" ) ) : 1e-8;
+            const double rt = terra::s20_env( "S2_MDEFL_RTOL" ) ? std::atof( terra::s20_env( "S2_MDEFL_RTOL" ) ) : 1e-8;
             Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( 0.5 * ( E + E.transpose() ) );
             const Eigen::VectorXd ev = es.eigenvalues();
             const double          mx = ev.cwiseAbs().maxCoeff();
@@ -7678,7 +7679,7 @@ class StokesContext
                 iv( i ) = std::abs( ev( i ) ) > rt * mx ? 1.0 / ev( i ) : 0.0;
                 rk += iv( i ) != 0.0;
             }
-            m5_einv_ = std::getenv( "S2_MDEFL_LU" ) ? Eigen::MatrixXd( E.fullPivLu().inverse() )
+            m5_einv_ = terra::s20_env( "S2_MDEFL_LU" ) ? Eigen::MatrixXd( E.fullPivLu().inverse() )
                                                     : Eigen::MatrixXd( es.eigenvectors() * iv.asDiagonal() * es.eigenvectors().transpose() );
             util::logroot << "[m5] E rank " << rk << " of " << n << ", eig min/max " << ev.minCoeff() << " / " << ev.maxCoeff() << std::endl;
         }
@@ -7814,7 +7815,7 @@ class StokesContext
                 util::logroot << "[s15] applications " << s15_c_ << " Galerkin lowers |r| in " << s15_nacc_ << ", raises in " << s15_nrej_ << std::endl;
         }
         // s12 S2_MDEFL_SPLIT=N: for the first N corrections print |r_u|, |r_p| before and after (one extra K apply each)
-        static int nsplit = std::getenv( "S2_MDEFL_SPLIT" ) ? std::atoi( std::getenv( "S2_MDEFL_SPLIT" ) ) : 0;
+        static int nsplit = terra::s20_env( "S2_MDEFL_SPLIT" ) ? std::atoi( terra::s20_env( "S2_MDEFL_SPLIT" ) ) : 0;
         static int csplit = 0;
         const bool split  = m5_res_ && csplit < nsplit;
         double     su0 = 0, sp0 = 0;
@@ -7854,11 +7855,11 @@ class StokesContext
 
     void cx2_setup_( const bool gate )
     {
-        const auto env_d = []( const char* n, const double d ) { const char* e = std::getenv( n ); return e ? std::atof( e ) : d; };
+        const auto env_d = []( const char* n, const double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; };
         if ( env_d( "S2_RITZ", 0 ) > 0 && stokes_fgmres_double_ )
         {
             stokes_fgmres_double_->set_ritz_callback(
-                [this]( const linalg::VectorW1IsoW2W1< ScalarType >& v, const std::string& l ) { m5_ritz_save_( v, l ); cx_mode_stats_( v, l ); blk_capture_( v, l ); if ( std::getenv( "S2_PIN" ) ) pin_stats_( v, l ); if ( std::getenv( "S2_H12" ) ) h12_stats_( v, l ); },
+                [this]( const linalg::VectorW1IsoW2W1< ScalarType >& v, const std::string& l ) { m5_ritz_save_( v, l ); cx_mode_stats_( v, l ); blk_capture_( v, l ); if ( terra::s20_env( "S2_PIN" ) ) pin_stats_( v, l ); if ( terra::s20_env( "S2_H12" ) ) h12_stats_( v, l ); },
                 int( env_d( "S2_RITZ", 4 ) ), int( env_d( "S2_RITZ_AT", 0 ) ) );
             util::logroot << "CX4 Ritz diagnostics: " << int( env_d( "S2_RITZ", 4 ) ) << " vectors, also at inner it "
                           << int( env_d( "S2_RITZ_AT", 0 ) ) << std::endl;
