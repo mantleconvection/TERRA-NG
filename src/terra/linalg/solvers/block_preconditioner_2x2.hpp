@@ -234,9 +234,6 @@ class BlockTriangularPreconditioner2x2
 
     using InnerSolve = std::function< void( SolutionVectorType&, const RHSVectorType& ) >;
 
-    /// Drop the gradient coupling: block-diagonal preconditioner diag( P11, -P22 ) (shared by all copies).
-    void set_block_diagonal( const bool on ) { *diagonal_ = on; }
-
     /// Wrap the whole preconditioner (block solve or replacement): w( x, b, inner ) is called instead and may
     /// call inner( x', b' ) any number of times, e.g. for a coarse-space correction (shared by all copies).
     void set_wrapper( std::function< void( SolutionVectorType&, const RHSVectorType&, const InnerSolve& ) > w )
@@ -260,11 +257,6 @@ class BlockTriangularPreconditioner2x2
         // solve schur op
         solve( block22_preconditioner_, block22_, x.block_2(), b.block_2() );
 
-        if ( *diagonal_ )
-        {
-            assign( tmp_.block_1(), b.block_1() );
-        }
-        else
         {
             // apply gradient op / 12Block to schur-preconditioned pressure
             apply( block12_, x.block_2(), tmp_.block_1() );

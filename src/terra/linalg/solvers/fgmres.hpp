@@ -103,35 +103,6 @@ class FGMRES
     /// The count is otherwise only visible in the statistics table, which makes it awkward to compare the cost
     /// of two schemes that differ in what they hand the solver.
     [[nodiscard]] int last_iterations() const { return last_iterations_; }
-    [[nodiscard]] bool last_breakdown_stop() const { return last_breakdown_stop_; }
-
-    /// @brief LGMRES-type augmentation (Baker, Jessup, Manteuffel 2005), kept across solves (recycling).
-    ///
-    /// The correction x_end - x_start of every restart cycle is stored (unit norm) in a ring of storage.size()
-    /// vectors. Each cycle starts with the stored corrections (most recent first) as its first search directions
-    /// z_j instead of preconditioned Arnoldi vectors: one operator application each, no preconditioner. The ring
-    /// survives between solves, so the slow error directions of earlier (time step) solves seed the next solve.
-    void set_augmentation( const std::vector< SolutionVectorType >& storage )
-    {
-        aug_       = storage;
-        aug_count_ = 0;
-        aug_next_  = 0;
-    }
-
-    /// search2 CLEAN-S s14: fixed outer augmentation. Every restart cycle starts with the columns z_j = Z_j (no
-    /// preconditioner) and w_j = A Z_j taken from kz (precomputed, no operator apply); the restart length grows by
-    /// Z.size(), and these columns do not count as iterations. FGMRES minimises the residual over span(Z, z_precond),
-    /// so the residual of each cycle is <= the one without Z for the same preconditioned directions. Default off.
-    /// mode 2 (strict): the Krylov directions are exactly those of plain FGMRES; the residual of every iteration is
-    /// minimised over span(z_0..z_j) + span(Z) by a small dense least-squares problem (m dots per iteration with the
-    /// new Arnoldi vector, m^2 dots per cycle), so it is <= plain FGMRES at every iteration of the first cycle.
-    void set_fixed_augmentation( const std::vector< SolutionVectorType >* z, const std::vector< SolutionVectorType >* kz,
-                                 int mode = 1 )
-    {
-        fix_z_    = z;
-        fix_kz_   = kz;
-        fix_mode_ = mode;
-    }
 
     /// @brief Set the number of inner iterations before restart (FGMRES(m)).
     /// @param m Restart parameter (must be at least 1).
@@ -144,24 +115,6 @@ class FGMRES
         row_scale_     = s;
         row_scale_inv_ = s_inv;
         plain_check_ = std::max( 1, check );
-    }
-
-    /// search2 CLEAN-X (cx4): harmonic Ritz diagnostics. At the end of every restart cycle (and at inner iteration
-    /// `at` > 0) the n harmonic Ritz pairs of the preconditioned operator with the smallest |theta| are computed from
-    /// the unrotated Hessenberg matrix; cb gets Z y (solution space) with a label, and the plain residual after the
-    /// cycle (label starting with 'r'). Empty function = off (default).
-    void set_ritz_callback( std::function< void( const SolutionVectorType&, const std::string& ) > cb, const int n, const int at )
-    {
-        ritz_cb_ = std::move( cb );
-        ritz_n_  = n;
-        ritz_at_ = at;
-    }
-
-    /// @brief Diagnostics: called after every iteration with the current iterate x_k (formed explicitly in the
-    /// spare accumulator slot) and the relative residual estimate. Empty function = off.
-    void set_iterate_callback( std::function< void( int, const SolutionVectorType&, double ) > cb )
-    {
-        iterate_callback_ = std::move( cb );
     }
 
     /// search2 CLEAN-H m20 (fallback): pred( it, rel_res ) is called after every iteration; when it returns true the
@@ -316,8 +269,7 @@ class FGMRES
         // the first (unpreconditioned) search directions of the next cycle (stored in the augmentation ring).
         static const int ritz_aug = [] { const char* e = terra::s20_env( "S2_RITZ_AUG" ); return e ? std::atoi( e ) : 0; }();
         const int        ritz_store = std::min( ritz_aug, static_cast< int >( aug_.size() ) );
-        if ( ritz_aug > 0 && ritz_store < ritz_aug )
-            util::logroot << "FGMRES: S2_RITZ_AUG " << ritz_aug << " but only " << aug_.size() << " augmentation vectors" << std::endl;
+
         auto ritz_report = [&]( const int m, const int its, const bool store ) {
             if ( ( !ritz_cb_ && !store ) || m < 4 )
                 return;
@@ -336,35 +288,8 @@ class FGMRES
             for ( int i = 0; i < m; ++i )
                 idx[i] = i;
             std::sort( idx.begin(), idx.end(), [&]( int a, int c ) { return std::abs( ev( a ) ) < std::abs( ev( c ) ); } );
-            if ( store )
-            {
-                int ns = 0;
-                for ( int q = 0; q < m && ns < ritz_store; ++q )
-                {
-                    const int k = idx[q];
-                    if ( ev( k ).imag() < 0 )
-                        continue;
-                    for ( int part = 0; part < ( ev( k ).imag() != 0 ? 2 : 1 ) && ns < ritz_store; ++part )
-                    {
-                        const Eigen::VectorXd y = part == 0 ? Eigen::VectorXd( EV.col( k ).real() ) : Eigen::VectorXd( EV.col( k ).imag() );
-                        auto&                 d = aug_[ns];
-                        assign( d, 0 );
-                        for ( int i = 0; i < m; ++i )
-                            lincomb( d, { 1.0, y( i ) }, { d, tmp_[offZ + i] } );
-                        const ScalarType nd = std::sqrt( dot( d, d ) );
-                        if ( !( nd > 0 ) || !std::isfinite( nd ) )
-                            continue;
-                        lincomb( d, { 1.0 / nd }, { d } );
-                        ++ns;
-                    }
-                }
-                aug_count_ = ns;
-                aug_next_  = ns % std::max( 1, static_cast< int >( aug_.size() ) );
-                util::logroot << "[ritz-aug] it " << its << ": " << ns << " Ritz vectors, smallest |theta| " << std::abs( ev( idx[0] ) )
-                              << ", " << ritz_store << "th " << std::abs( ev( idx[std::min( m - 1, ritz_store - 1 )] ) ) << std::endl;
-            }
-            if ( !ritz_cb_ )
-                return;
+
+            
             {
                 std::ostringstream os;
                 os << "[ritz] it " << its << " m " << m << " smallest |theta|:";
@@ -403,40 +328,7 @@ class FGMRES
         while ( total_iters < options_.max_iterations )
         {
             bool             cycle_bd    = false;
-            if ( ndef > 0 )
-            {
-                // Q = KZs C, C = U L^-1/2 from KZs^T KZs (rank-revealing), r -= Q Q^T r, beta0 = |r|
-                for ( int i = 0; i < ndef; ++i )
-                {
-                    assign( tmp_[offKZ + i], ( *fix_kz_ )[i] );
-                    if ( row_scale_ )
-                        scale_in_place( tmp_[offKZ + i], *row_scale_ );
-                }
-                Eigen::MatrixXd Gq( ndef, ndef );
-                for ( int i = 0; i < ndef; ++i )
-                    for ( int k = 0; k <= i; ++k )
-                        Gq( i, k ) = Gq( k, i ) = double( dot( tmp_[offKZ + i], tmp_[offKZ + k] ) );
-                Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( Gq );
-                const Eigen::VectorXd ev = es.eigenvalues();
-                qdef                     = 0;
-                for ( int k = ndef - 1; k >= 0; --k )
-                    if ( ev( k ) > 1e-12 * ev( ndef - 1 ) )
-                        Cdef.col( qdef++ ) = es.eigenvectors().col( k ) / std::sqrt( ev( k ) );
-                // in-place Q = KZs C needs a copy: build into the slots from a temporary combination via V slots
-                for ( int k = 0; k < qdef; ++k )
-                {
-                    auto& t = tmp_[offV + 1 + k]; // V_1.. are free at cycle start
-                    assign( t, 0 );
-                    for ( int i = 0; i < ndef; ++i )
-                        lincomb( t, { 1.0, ScalarType( Cdef( i, k ) ) }, { t, tmp_[offKZ + i] } );
-                }
-                for ( int k = 0; k < qdef; ++k )
-                    assign( tmp_[offKZ + k], tmp_[offV + 1 + k] );
-                Edef.setZero();
-                adef.setZero();
-                def_project( r, adef.data() );
-                beta0 = std::sqrt( dot( r, r ) );
-            }
+
             const ScalarType beta_cycle0 = beta0;
             // Initialize Arnoldi: V_0 = r / ||r||
             auto& V0 = tmp_[offV + 0];
@@ -450,20 +342,6 @@ class FGMRES
             std::fill( sn.begin(), sn.end(), ScalarType( 0 ) );
             g( 0 ) = beta0;
             aug_valid = false;
-            if ( naug > 0 )
-            {
-                for ( int i = 0; i < naug; ++i )
-                {
-                    assign( tmp_[offKZ + i], ( *fix_kz_ )[i] );
-                    if ( row_scale_ )
-                        scale_in_place( tmp_[offKZ + i], *row_scale_ );
-                }
-                for ( int i = 0; i < naug; ++i )
-                    for ( int k = 0; k <= i; ++k )
-                        Gk( i, k ) = Gk( k, i ) = double( dot( tmp_[offKZ + i], tmp_[offKZ + k] ) );
-                Baug.setZero();
-                aug_dots( V0, 0 );
-            }
 
             int inner_its = 0;
 
@@ -480,12 +358,7 @@ class FGMRES
                     assign( zj, ( *fix_z_ )[j] );
                     --total_iters; // s14: no preconditioner apply, not an iteration (the loop increment restores it)
                 }
-                else if ( j < aug_count_ && j + 1 < m_req )
-                {
-                    assign( zj, aug_[( aug_next_ - 1 - j + 2 * na ) % na] );
-                }
-                else
-                {
+                else {
                     assign( zj, 0 );
                     util::Timer t_pc( "fgmres_precondition" );
                     if ( row_scale_ )
@@ -518,10 +391,7 @@ class FGMRES
                 auto& w = tmp_[idxW];
                 {
                     util::Timer t_mv( "fgmres_matvec" );
-                    if ( fixed_col )
-                        assign( w, ( *fix_kz_ )[j] );
-                    else
-                        apply( A, zj, w );
+                    apply( A, zj, w );
                 }
                 if ( row_scale_ )
                     scale_in_place( w, *row_scale_ );
@@ -597,16 +467,13 @@ class FGMRES
                 }
 
                 H( j + 1, j ) = h_jp1j;
-                if ( ritz_cb_ || ritz_store > 0 || naug > 0 )
-                    H0.col( j ) = H.col( j );
 
                 if ( h_jp1j > ScalarType( 0 ) )
                 {
                     util::Timer t_gs( "fgmres_gram_schmidt" );
                     auto& vjp1 = tmp_[offV + j + 1];
                     lincomb( vjp1, { 1.0 / h_jp1j }, { w } );
-                    if ( naug > 0 )
-                        aug_dots( vjp1, j + 1 );
+
                 }
 
                 util::Timer t_hess( "fgmres_hessenberg" );
@@ -650,17 +517,7 @@ class FGMRES
 
                 // Estimate residual norm from least-squares problem (s14 mode 2: augmented, <= plain)
                 ScalarType abs_res = std::abs( g( j + 1 ) );
-                if ( naug > 0 )
-                {
-                    const double ar = aug_solve( j, beta_cycle0 );
-                    if ( fix_log_ > 0 && total_iters < fix_log_ )
-                        util::logroot << "[s14] it " << total_iters + 1 << " plain-krylov " << double( abs_res ) / double( initial_residual )
-                                      << " augmented " << ar / double( initial_residual ) << std::endl;
-                    if ( std::isfinite( ar ) && ar < double( abs_res ) )
-                        abs_res = ScalarType( ar );
-                    else
-                        aug_valid = false;
-                }
+
                 const ScalarType rel_res = abs_res / initial_residual;
 
                 if ( statistics_ )
@@ -694,25 +551,6 @@ class FGMRES
                     ++total_iters;
                     break;
                 }
-                if ( ritz_cb_ && ritz_at_ > 0 && inner_its == ritz_at_ )
-                    ritz_report( inner_its, total_iters + 1, false );
-
-                if ( iterate_callback_ )
-                {
-                    Eigen::Matrix< ScalarType, Eigen::Dynamic, 1 > yk( j + 1 );
-                    for ( int row = j; row >= 0; --row )
-                    {
-                        ScalarType sum = g( row );
-                        for ( int col = row + 1; col <= j; ++col )
-                            sum -= H( row, col ) * yk( col );
-                        yk( row ) = sum / H( row, row );
-                    }
-                    auto& xk = tmp_[idxAcc];
-                    assign( xk, x );
-                    for ( int i = 0; i <= j; ++i )
-                        lincomb( xk, { 1.0, yk( i ) }, { xk, tmp_[offZ + i] } );
-                    iterate_callback_( total_iters + 1, xk, double( rel_res ) );
-                }
 
                 // Check for convergence
                 if ( row_scale_ )
@@ -729,22 +567,10 @@ class FGMRES
                         }
                         auto& xk = tmp_[idxAcc];
                         assign( xk, x );
-                        if ( aug_valid )
-                        {
-                            for ( int i = 0; i <= j; ++i )
-                                yk( i ) = ScalarType( ysol( i ) );
-                            for ( int i = 0; i < naug; ++i )
-                                lincomb( xk, { 1.0, ScalarType( csol( i ) ) }, { xk, ( *fix_z_ )[i] } );
-                        }
+
                         for ( int i = 0; i <= j; ++i )
                             lincomb( xk, { 1.0, yk( i ) }, { xk, tmp_[offZ + i] } );
-                        if ( ndef > 0 )
-                        {
-                            Eigen::VectorXd yd( j + 1 );
-                            for ( int i = 0; i <= j; ++i )
-                                yd( i ) = double( yk( i ) );
-                            def_xadd( xk, yd, j + 1 );
-                        }
+
                         apply( A, xk, r );
                         lincomb( r, { 1.0, -1.0 }, { b, r } );
                         const ScalarType pa = std::sqrt( dot( r, r ) );
@@ -783,48 +609,11 @@ class FGMRES
                 }
             }
 
-            if ( naug > 0 && inner_its > 0 )
-            {
-                // s14 mode 2: augmented LS for the columns actually kept (recomputed: breaks may have shortened them)
-                const double ar = aug_solve( inner_its - 1, beta_cycle0 );
-                const double pr = double( std::abs( g( inner_its ) ) );
-                if ( std::isfinite( ar ) && ar < pr )
-                {
-                    for ( int i = 0; i < inner_its; ++i )
-                        y( i ) = ScalarType( ysol( i ) );
-                    for ( int i = 0; i < naug; ++i )
-                        lincomb( x, { 1.0, ScalarType( csol( i ) ) }, { x, ( *fix_z_ )[i] } );
-                }
-            }
-            if ( ndef > 0 )
-            {
-                Eigen::VectorXd yd( std::max( 1, inner_its ) );
-                for ( int i = 0; i < inner_its; ++i )
-                    yd( i ) = double( y( i ) );
-                def_xadd( x, yd, inner_its );
-            }
+            
             // Update solution: x += sum_{i=0}^{inner_its-1} y_i * z_i.
             // Fused: accumulate two directions per kernel directly into x (3-input lincomb
             // x = 1*x + y_i z_i + y_{i+1} z_{i+1}), avoiding the separate accumulator and its
             // per-direction launches/fences. (idxAcc workspace slot is left unused.)
-            if ( !aug_.empty() && inner_its > 0 && ritz_store == 0 )
-            {
-                // Cycle correction d = sum y_i z_i into the ring, x += d, then store d / |d|.
-                util::Timer t_upd( "fgmres_restart_update" );
-                auto&       d = aug_[aug_next_];
-                lincomb( d, { y( 0 ) }, { tmp_[offZ + 0] } );
-                for ( int i = 1; i < inner_its; ++i )
-                    lincomb( d, { 1.0, y( i ) }, { d, tmp_[offZ + i] } );
-                lincomb( x, { 1.0, 1.0 }, { x, d } );
-                const ScalarType nd = std::sqrt( dot( d, d ) );
-                if ( nd > 0 && std::isfinite( nd ) )
-                {
-                    lincomb( d, { 1.0 / nd }, { d } );
-                    aug_next_  = ( aug_next_ + 1 ) % static_cast< int >( aug_.size() );
-                    aug_count_ = std::min( aug_count_ + 1, static_cast< int >( aug_.size() ) );
-                }
-            }
-            else
             {
                 util::Timer t_upd( "fgmres_restart_update" );
                 int i = 0;
@@ -841,8 +630,7 @@ class FGMRES
                 apply( A, x, r );
             }
             lincomb( r, { 1.0, -1.0 }, { b, r } );
-            if ( ritz_cb_ )
-                ritz_cb_( r, "r-plain it" + std::to_string( total_iters ) );
+
             beta0 = std::sqrt( dot( r, r ) );
             if ( row_scale_ )
             {
@@ -889,23 +677,7 @@ class FGMRES
             }
             // (s10) breakdown guard: a cycle ended by a breakdown (or a stagnation at its first column) is
             // restarted at most once more; no residual decrease in such a cycle or a second one in a row stops.
-            if ( cycle_bd || inner_its == 0 )
-            {
-                ++bd_consec;
-                const bool no_progress = !( beta0 < beta_cycle0 );
-                if ( no_progress || bd_consec >= 2 )
-                {
-                    util::logroot << "FGMRES: stopping after " << bd_consec << " breakdown restart(s) ("
-                                  << ( no_progress ? "no residual decrease in the cycle" : "consecutive breakdowns" )
-                                  << "), residual " << beta0 / initial_residual << ", total_iters = " << total_iters
-                                  << std::endl;
-                    last_breakdown_stop_ = true;
-                    last_iterations_     = total_iters;
-                    return;
-                }
-            }
-            else
-                bd_consec = 0;
+            bd_consec = 0;
         }
 
         last_iterations_ = total_iters; // budget exhausted rather than converged

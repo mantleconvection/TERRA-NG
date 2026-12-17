@@ -15,7 +15,7 @@
 namespace terra::linalg::solvers {
 
 /*! @brief Chebyshev accelerated Jacobi iterative solver for linear systems.
-   
+
     Computes (given an order \f$p \geq 1, \ p \in \mathbb{N}\f$)
     \f[
       x^{k+1} = x^k + \alpha_k \, D^{-1}(b - A x^k) + \beta_k \, d^k, \quad
@@ -37,21 +37,21 @@ namespace terra::linalg::solvers {
     \f]
     with \f$ \theta = (\lambda_{\max} + \lambda_{\min})/2 \f$ and \f$ \delta = (\lambda_{\max} - \lambda_{\min})/2\f$ ,
     and \f$ \lambda_{\min}, \lambda_{\max} \f$ the eigenvalue bounds of \f$ D^{-1}A \f$.
-   
+
     The max eigenvalue \f$\lambda_{\max}\f$ is estimated before the first solve (or if requested via
     `refresh_max_eigenvalue_estimate_in_next_solve()`) applying a specified number of power iterations. A safety margin
     is added to hopefully ensure that the estimate is not too far off. The minimum eigenvalue is the obtained by scaling
     the maximum eigenvalue.
-   
+
     Each iteration executes \f$p\f$ matrix-vector products (plus some vector-vector operations).
     Setting the order \f$p = 1\f$ recovers the standard weighted Jacobi relaxation.
     If unsure, try low-order settings with \f$p = 2\f$ or \f$p = 3\f$.
-   
+
     The number of iterations repeats the entire process. For instance, setting the iterations \f$\text{it} = 10\f$ will
     perform \f$\text{it} \times p\f$ updates.
-   
+
     Satisfies the SolverLike concept (see solver.hpp).
-   
+
     @tparam OperatorT Operator type (must satisfy OperatorLike).
 */
 template < OperatorLike OperatorT >
@@ -230,8 +230,7 @@ class Chebyshev
             for ( int i = 0; i < max_ev_power_iterations_; ++i )
             {
                 const double nv = std::sqrt( double( dot( v, v ) ) );
-                if ( !( nv > 0 ) )
-                    break;
+
                 lincomb( v, { ScalarType( 1.0 / nv ) }, { v } );
                 apply( A, v, w );
                 precond_( w );
@@ -243,9 +242,7 @@ class Chebyshev
         }
         DiagonallyScaledOperator< OperatorType > inv_diag_A( A, inverse_diagonal_ );
         max_ev_estimate_ = solvers::power_iteration( inv_diag_A, tmps_[0], tmps_[1], max_ev_power_iterations_ );
-        if ( terra::s20_env( "S2_LVDIAG" ) && std::atoi( terra::s20_env( "S2_LVDIAG" ) ) > 0 ) // search2 CLEAN-H m19
-            util::logroot << "S2_LVDIAG cheb lmax_est " << double( max_ev_estimate_ ) << " invdiag nonfinite " << has_nan_or_inf( inverse_diagonal_ )
-                          << " its " << max_ev_power_iterations_ << std::endl;
+
     }
 
     int                               order_;            ///< Order of the Chebyshev smoother.

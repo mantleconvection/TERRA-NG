@@ -120,60 +120,6 @@ inline Radial smooth_ns( double Rp, double Rm, int k, int l, double g, double nu
     return c;
 }
 
-inline Radial delta_fs( double Rp, double Rm, double rp, int l, double g, double nu, int sign )
-{
-    const double apm = ( sign > 0 ) ? Rp / rp : Rm / rp;
-    const double amp = ( sign > 0 ) ? Rm / rp : Rp / rp;
-    const double pm  = sign;
-    Radial       c;
-    c.A = -0.5 * ( P( amp, 2 * l - 1 ) - 1.0 ) * g * pm * P( rp, -l + 2 ) /
-          ( ( P( amp, 2 * l - 1 ) - P( apm, 2 * l - 1 ) ) * ( 2 * l + 1 ) * ( 2 * l - 1 ) * nu );
-    c.B = -0.5 * ( P( amp, -2 * l - 3 ) - 1.0 ) * g * pm * P( rp, l + 3 ) /
-          ( ( P( amp, -2 * l - 3 ) - P( apm, -2 * l - 3 ) ) * ( 2 * l + 3 ) * ( 2 * l + 1 ) * nu );
-    c.C = 0.5 * ( P( amp, 2 * l + 3 ) - 1.0 ) * g * pm /
-          ( ( P( amp, 2 * l + 3 ) - P( apm, 2 * l + 3 ) ) * ( 2 * l + 3 ) * ( 2 * l + 1 ) * nu * P( rp, l ) );
-    c.D = 0.5 * ( P( amp, -2 * l + 1 ) - 1.0 ) * g * pm * P( rp, l + 1 ) /
-          ( ( P( amp, -2 * l + 1 ) - P( apm, -2 * l + 1 ) ) * ( 2 * l + 1 ) * ( 2 * l - 1 ) * nu );
-    return c;
-}
-
-inline Radial delta_ns( double Rp, double Rm, double rp, int l, double g, double nu, int sign )
-{
-    const double ap = Rp / rp, am = Rm / rp, q = am / ap;
-    const double pm = sign, mp = -sign;
-    const double Den = ( 2 * l + 1 ) * ( 2 * l + 1 ) * ( am * am / ( ap * ap ) + ap * ap / ( am * am ) ) -
-                       2.0 * ( 2 * l + 3 ) * ( 2 * l - 1 ) - 4.0 * P( q, 2 * l + 1 ) - 4.0 * P( q, -2 * l - 1 );
-    Radial c;
-    c.A = -0.5 *
-          ( am * am - ap * ap - ( 2 * l + 1 ) * mp * P( q, 2 * sign * -1 ) / ( 2 * l - 1 ) -
-            ( 2 * l + 3 ) * pm / ( 2 * l + 1 ) + 2.0 * ( P( am, -2 * l - 1 ) - P( ap, -2 * l - 1 ) ) / ( 2 * l + 1 ) +
-            2.0 * ( am * am * P( ap, -2 * l - 1 ) - P( am, -2 * l - 1 ) * ap * ap ) / ( 2 * l - 1 ) -
-            4.0 * pm * P( q, ( 2 * l + 1 ) * sign ) / ( ( 2 * l + 1 ) * ( 2 * l - 1 ) ) ) *
-          g * P( rp, -l + 2 ) / ( Den * nu );
-    c.B = -0.5 *
-          ( am * am - ap * ap - ( 2 * l + 1 ) * mp * P( q, 2 * sign * -1 ) / ( 2 * l + 3 ) -
-            ( 2 * l - 1 ) * pm / ( 2 * l + 1 ) -
-            2.0 * ( am * am * P( ap, 2 * l + 1 ) - P( am, 2 * l + 1 ) * ap * ap ) / ( 2 * l + 3 ) -
-            2.0 * ( P( am, 2 * l + 1 ) - P( ap, 2 * l + 1 ) ) / ( 2 * l + 1 ) -
-            4.0 * pm * P( q, ( 2 * l + 1 ) * -sign ) / ( ( 2 * l + 3 ) * ( 2 * l + 1 ) ) ) *
-          g * P( rp, l + 3 ) / ( Den * nu );
-    c.C = 0.5 *
-          ( ( 2 * l + 1 ) * pm * P( q, 2 * sign ) / ( 2 * l + 3 ) + ( 2 * l - 1 ) * mp / ( 2 * l + 1 ) -
-            2.0 * ( P( am, -2 * l - 1 ) - P( ap, -2 * l - 1 ) ) / ( 2 * l + 1 ) +
-            4.0 * mp * P( q, ( 2 * l + 1 ) * sign ) / ( ( 2 * l + 3 ) * ( 2 * l + 1 ) ) +
-            2.0 * ( P( am, -2 * l - 1 ) / ( ap * ap ) - P( ap, -2 * l - 1 ) / ( am * am ) ) / ( 2 * l + 3 ) +
-            1.0 / ( am * am ) - 1.0 / ( ap * ap ) ) *
-          g / ( Den * nu * P( rp, l ) );
-    c.D = 0.5 *
-          ( ( 2 * l + 1 ) * pm * P( q, 2 * sign ) / ( 2 * l - 1 ) + ( 2 * l + 3 ) * mp / ( 2 * l + 1 ) +
-            2.0 * ( P( am, 2 * l + 1 ) - P( ap, 2 * l + 1 ) ) / ( 2 * l + 1 ) +
-            4.0 * mp * P( q, ( 2 * l + 1 ) * -sign ) / ( ( 2 * l + 1 ) * ( 2 * l - 1 ) ) -
-            2.0 * ( P( am, 2 * l + 1 ) / ( ap * ap ) - P( ap, 2 * l + 1 ) / ( am * am ) ) / ( 2 * l - 1 ) +
-            1.0 / ( am * am ) - 1.0 / ( ap * ap ) ) *
-          g * P( rp, l + 1 ) / ( Den * nu );
-    return c;
-}
-
 inline void finish( Radial& c, const Params& p, bool smooth )
 {
     const double nu = 1.0, g = gravity;
@@ -184,8 +130,7 @@ inline void finish( Radial& c, const Params& p, bool smooth )
 
 inline bool valid( const Params& p )
 {
-    if ( p.l < 1 || p.m < 0 || p.m > p.l )
-        return false;
+
     if ( p.forcing == Forcing::SMOOTH )
         return ( p.k + 1 ) * ( p.k + 2 ) != p.l * ( p.l + 1 ) && ( p.k + 3 ) * ( p.k + 4 ) != p.l * ( p.l + 1 );
     return p.rp > p.Rm && p.rp < p.Rp;
@@ -201,13 +146,7 @@ inline Coeffs make_coeffs( const Params& p )
         finish( c.lo, p, true );
         c.hi = c.lo;
     }
-    else
-    {
-        c.lo = p.freeslip ? delta_fs( p.Rp, p.Rm, p.rp, p.l, gravity, 1.0, -1 ) : delta_ns( p.Rp, p.Rm, p.rp, p.l, gravity, 1.0, -1 );
-        c.hi = p.freeslip ? delta_fs( p.Rp, p.Rm, p.rp, p.l, gravity, 1.0, +1 ) : delta_ns( p.Rp, p.Rm, p.rp, p.l, gravity, 1.0, +1 );
-        finish( c.lo, p, false );
-        finish( c.hi, p, false );
-    }
+
     return c;
 }
 

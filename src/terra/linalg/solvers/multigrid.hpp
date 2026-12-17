@@ -109,18 +109,11 @@ class Multigrid
         const double rho = ea / q;
         auto& d = s2_diag_[l];
         d.calls++;
-        if ( !( q > 0 ) || !std::isfinite( q ) ) d.bad++;
-        if ( rho > 2 ) d.over++;
-        if ( std::isfinite( rho ) ) { d.rmin = std::min( d.rmin, rho ); d.rmax = std::max( d.rmax, rho ); }
-        if ( ( !( q > 0 ) || !std::isfinite( rho ) || rho > 2 ) && d.printed < 6 )
-        {
-            d.printed++;
-            util::logroot << "S2_LVDIAG level " << l << " call " << d.calls << " rBr " << q << " eAe " << ea << " rho " << rho
-                          << " rr " << double( dot( tmp_r_[l], tmp_r_[l] ) ) << std::endl;
-        }
-        if ( d.calls == 1 || d.calls % 100 == 0 )
-            util::logroot << "S2_LVDIAG summary level " << l << " calls " << d.calls << " nonpos " << d.bad << " rho>2 " << d.over
-                          << " rho [" << d.rmin << ", " << d.rmax << "]" << std::endl;
+
+        
+
+        
+
     }
     bool transfer_proj_both_ = false;
     ScalarType relative_residual_threshold_;  ///< Relative residual threshold for stopping.
@@ -151,23 +144,6 @@ class Multigrid
             s.refresh_max_eigenvalue_estimate_in_next_solve();
         for ( auto& s : smoothers_post_ )
             s.refresh_max_eigenvalue_estimate_in_next_solve();
-    }
-
-    /// Replace the smoothers (e.g. for a cheaper copy of an existing cycle).
-    void set_smoothers( const std::vector< SmootherType >& pre, const std::vector< SmootherType >& post )
-    {
-        smoothers_pre_  = pre;
-        smoothers_post_ = post;
-    }
-
-    void set_num_cycles( const int num_cycles ) { num_cycles_ = num_cycles; }
-    void set_gamma( const int g, const int nlev ) { gamma_ = g < 1 ? 1 : g; gamma_levels_ = nlev; }
-    /// search2 CLEAN-H m16: projection of the fine residual before restriction and of the prolongated correction
-    /// (classical path only); both = also on the coarse side.
-    void set_transfer_projection( std::function< void( SolutionVectorType&, int ) > f, bool both )
-    {
-        transfer_proj_      = std::move( f );
-        transfer_proj_both_ = both;
     }
 
     /// The caller guarantees x == 0 on entry of every solve: the first finest-level pre-smoothing step

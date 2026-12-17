@@ -129,10 +129,7 @@ class MonoLowPrec
         // gradient and divergence.
         A_f_.emplace(
             *domains[fine], coords_shell[fine], coords_radii[fine], boundary_mask[fine], eta_f_[fine].grid_data(), bcs, false );
-        if ( cfg.fsfs && cfg.precond_no_penalty == 0 )
-            A_f_->set_penalty_epsilon( F( cfg.penalty_epsilon / s_ ) );
-        else
-            A_f_->disable_penalty(); // as A_prec_ (a fresh operator would run the penalty path)
+        A_f_->disable_penalty(); // as A_prec_ (a fresh operator would run the penalty path)
         G_f_.emplace( *domains[fine], *domains[fine - 1], coords_shell_f_[fine], coords_radii_f_[fine], boundary_mask[fine], bcs );
         B_f_.emplace( *domains[fine], *domains[fine - 1], coords_shell_f_[fine], coords_radii_f_[fine], boundary_mask[fine], bcs );
         if ( freeslip_normals )
@@ -175,16 +172,6 @@ class MonoLowPrec
         bf_ = SVecF( "mono_f_b", *domains[fine], *domains[fine - 1], ownership_mask[fine], ownership_mask[fine - 1] );
     }
 
-    /// agent GC: take the coarse viscous operators' coefficient from these Q0 (per hex) fields (double, unscaled) on
-    /// the levels l <= max_l (filled by the caller before each refresh_viscosity).
-    void set_q0_source( const std::vector< grid::Grid4DDataScalar< double > >* src, const int max_l, const bool pmass = false )
-    {
-        q0_src_   = src;
-        q0_max_l_ = max_l;
-        if ( pmass )
-            mono_->set_pmass_q0( &q0_f_ );
-    }
-
     /// agent GC: coarse operators that carry baked (GCA) matrices in this double hierarchy get them copied (scaled by
     /// 1 / s) in every refresh_viscosity.
     template < typename DoubleViscousVec >
@@ -220,55 +207,8 @@ class MonoLowPrec
             copy_baked_();
         set_penalties_();
         compute_inverse_diagonals_();
-        if ( galerkin_pmass_ )
-            galerkin_pmass_eta_();
-        mono_->refresh_viscosity();
-    }
 
-    /// agent GC (--stokes-gca-pmass 1): on GCA levels the coarse 1/eta pressure mass takes the viscosity the Galerkin
-    /// operator implies: eta_eff = eta * sum_k diag(A_gca)_k / sum_k diag(A_direct(eta))_k per node.
-    void galerkin_pmass_eta_()
-    {
-        if ( static_cast< int >( eta_eff_on_.size() ) != num_levels_ )
-        {
-            eta_eff_on_.assign( num_levels_, 0 );
-            mono_->set_pmass_eta( &eta_eff_, &eta_eff_on_ );
-        }
-        for ( int l = 0; l < num_levels_ - 1; ++l )
-        {
-            eta_eff_on_[l] = 0;
-            if ( !A_c_f_[l].has_baked() )
-                continue;
-            auto& A = A_c_f_[l];
-            A.baked_valid_ = false;
-            linalg::assign( tmp2_f_[l], F( 1 ) );
-            A.set_diagonal( true );
-            linalg::apply( A, tmp2_f_[l], tmp_f_[l] ); // direct diagonal
-            A.set_diagonal( false );
-            A.baked_valid_ = true;
-            auto       dd = tmp_f_[l].grid_data();
-            auto       ig = inv_diag_f_[l].grid_data();
-            auto       e  = eta_f_[l].grid_data();
-            auto       ee = eta_eff_[l].grid_data();
-            Kokkos::parallel_for(
-                "mono_f_eta_eff",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 },
-                    { static_cast< long >( e.extent( 0 ) ), static_cast< long >( e.extent( 1 ) ), static_cast< long >( e.extent( 2 ) ),
-                      static_cast< long >( e.extent( 3 ) ) } ),
-                KOKKOS_LAMBDA( const long a, const long x, const long y, const long r ) {
-                    double g = 0, d = 0;
-                    for ( int k = 0; k < 3; ++k )
-                    {
-                        g += ig( a, x, y, r, k ) != 0 ? 1.0 / ig( a, x, y, r, k ) : 0.0;
-                        d += dd( a, x, y, r, k );
-                    }
-                    ee( a, x, y, r ) = static_cast< F >( d > 0 && g > 0 ? e( a, x, y, r ) * g / d : e( a, x, y, r ) );
-                } );
-            Kokkos::fence();
-            eta_eff_on_[l] = 1;
-        }
-        util::logroot << "Mono (" << sizeof( F ) << "-byte): Galerkin-diagonal viscosity in the coarse pressure masses" << std::endl;
+        mono_->refresh_viscosity();
     }
 
     /// x ~ K^-1 b: convert down, float cycle, convert up (no deflation here).
@@ -403,8 +343,7 @@ class MonoLowPrec
     {
         const int fine = velocity_level_;
         s_             = std::sqrt( linalg::dot( eta[fine], eta[fine] ) / linalg::dot( ones_d_, ones_d_ ) );
-        if ( !( s_ > 0 ) )
-            s_ = 1.0;
+
         for ( int l = 0; l < num_levels_; ++l )
         {
             kernels::common::copy_convert( eta[l].grid_data(), eta_f_[l].grid_data() );
@@ -454,8 +393,7 @@ class MonoLowPrec
             return;
         for ( int l = 0; l < num_levels_ - 1; ++l )
             A_c_f_[l].set_penalty_epsilon( F( ( l == 0 ? cfg_.penalty_epsilon_coarse : cfg_.penalty_epsilon ) / s_ ) );
-        if ( cfg_.precond_no_penalty == 0 )
-            A_f_->set_penalty_epsilon( F( cfg_.penalty_epsilon / s_ ) );
+
     }
 
     void compute_inverse_diagonals_()

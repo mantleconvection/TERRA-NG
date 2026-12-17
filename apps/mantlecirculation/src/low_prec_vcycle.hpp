@@ -156,23 +156,6 @@ class LowPrecVCycle : public linalg::solvers::VelocityPrecHandle< ViscousDouble 
         z_ = std::make_unique< VelVec >( "mg_z", *domains[num_levels_ - 1], ownership_mask[num_levels_ - 1] );
     }
 
-    /// agent MP: new viscosity (the hierarchy is otherwise frozen at construction): convert eta, rebuild the
-    /// inverse diagonals, re-estimate the smoother bounds in the next solve.
-    void refresh_viscosity( const std::vector< linalg::VectorW1Scalar< double > >& eta )
-    {
-        for ( int l = 0; l < num_levels_; ++l )
-        {
-            kernels::common::copy_convert( eta[l].grid_data(), eta_[l].grid_data() );
-            auto ones = tmp_mg_2_[l];
-            linalg::assign( ones, MGScalar( 1 ) );
-            A_[l].set_diagonal( true );
-            linalg::apply( A_[l], ones, inverse_diagonals_[l] );
-            A_[l].set_diagonal( false );
-            linalg::invert_entries( inverse_diagonals_[l] );
-            smoothers_[l].refresh_max_eigenvalue_estimate_in_next_solve();
-        }
-    }
-
     /// Double interface: convert RHS down, run the MGScalar V-cycle, convert up.
     void solve_impl( ViscousDouble& /*A_double*/, SrcVecD& x, const DstVecD& b ) override
     {

@@ -84,8 +84,6 @@ class RigidRotations
         }
     }
 
-    const Vec& mode( const int k ) const { return modes_[k]; }
-
     /// v -= sum_k (m_k . v) m_k; returns the Euclidean norm of the removed part.
     double project( Vec& v ) const
     {
