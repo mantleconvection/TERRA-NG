@@ -1,10 +1,9 @@
 #pragma once
 
-#include <Kokkos_Core.hpp>
-
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "grid/grid_types.hpp"
+#include <Kokkos_Core.hpp>
 #include "linalg/vector_w1_iso_w2_w1.hpp"
 
 namespace terra::mantlecirculation {

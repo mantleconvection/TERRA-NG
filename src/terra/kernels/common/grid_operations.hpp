@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Kokkos_Core.hpp>
+#include <array>
+#include <vector>
 #include <Kokkos_Random.hpp>
 
 #include "grid/grid_types.hpp"
@@ -9,6 +11,18 @@
 #include "terra/util/bit_masking.hpp"
 
 namespace terra::kernels::common {
+
+// Asynchronous vector kernels (opt-in, --stokes-async-vector-kernels): no host fence after pure parallel_for
+// vector kernels (the default CUDA/HIP/SYCL execution space instance is an in-order queue; reductions,
+// deep_copy to the host and the halo exchange (fence before MPI_Isend) still synchronise). The Grid4DDataVec
+// lincombs and the Chebyshev update then run as one flat kernel per component, and the masked vector dot
+// product as one reduction and one MPI_Allreduce instead of one per component.
+inline int g_vec_nofence = 0;
+inline void vec_fence()
+{
+    if ( !g_vec_nofence )
+        Kokkos::fence();
+}
 
 template < typename ScalarType >
 void set_constant( const grid::Grid2DDataScalar< ScalarType >& x, ScalarType value )
@@ -25,7 +39,10 @@ void set_constant( const grid::Grid3DDataScalar< ScalarType >& x, ScalarType val
 template < typename ScalarType >
 void set_constant( const grid::Grid4DDataScalar< ScalarType >& x, ScalarType value )
 {
-    Kokkos::deep_copy( x, value );
+    if ( g_vec_nofence )
+        Kokkos::deep_copy( Kokkos::DefaultExecutionSpace(), x, value );
+    else
+        Kokkos::deep_copy( x, value );
 }
 
 template < typename ScalarType, int VecDim >
@@ -50,7 +67,7 @@ void scale( const grid::Grid4DDataScalar< ScalarType >& x, ScalarType value )
             { 0, 0, 0, 0 }, { x.extent( 0 ), x.extent( 1 ), x.extent( 2 ), x.extent( 3 ) } ),
         KOKKOS_LAMBDA( int local_subdomain, int i, int j, int k ) { x( local_subdomain, i, j, k ) *= value; } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType, int VecDim >
@@ -76,7 +93,7 @@ void assign_masked_else_keep_old(
             dst( local_subdomain, i, j, k ) = mask_val * value + ( 1.0 - mask_val ) * dst( local_subdomain, i, j, k );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType, util::FlagLike FlagType >
@@ -96,7 +113,7 @@ void assign_masked_else_keep_old(
                 mask_val * src( local_subdomain, i, j, k ) + ( 1.0 - mask_val ) * dst( local_subdomain, i, j, k );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType, int VecDim, util::FlagLike FlagType >
@@ -139,7 +156,7 @@ void assign_masked_else_keep_old(
                 mask_val * value + ( 1.0 - mask_val ) * dst( local_subdomain, i, j, k, vector_component );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType >
@@ -157,7 +174,7 @@ void lincomb(
             y( local_subdomain, i, j, k ) = c_0 + c_1 * x_1( local_subdomain, i, j, k );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType >
@@ -178,7 +195,7 @@ void lincomb(
                 c_0 + c_1 * x_1( local_subdomain, i, j, k ) + c_2 * x_2( local_subdomain, i, j, k );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType >
@@ -202,7 +219,7 @@ void lincomb(
                                             c_3 * x_3( local_subdomain, i, j, k );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType, int VecDim >
@@ -212,6 +229,18 @@ void lincomb(
     ScalarType                                       c_1,
     const grid::Grid4DDataVec< ScalarType, VecDim >& x_1 )
 {
+    if ( g_vec_nofence && y.comp_[0].span_is_contiguous() )
+    {
+        const size_t n = y.comp_[0].span();
+        for ( int c = 0; c < VecDim; ++c )
+        {
+            auto* yy = y.comp_[c].data();
+            auto* x1 = x_1.comp_[c].data();
+            Kokkos::parallel_for(
+                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) { yy[i] = c_0 + c_1 * x1[i]; } );
+        }
+        return;
+    }
     for ( int d = 0; d < VecDim; ++d )
         lincomb( y.comp_[d], c_0, c_1, x_1.comp_[d] );
 }
@@ -225,6 +254,19 @@ void lincomb(
     ScalarType                                       c_2,
     const grid::Grid4DDataVec< ScalarType, VecDim >& x_2 )
 {
+    if ( g_vec_nofence && y.comp_[0].span_is_contiguous() )
+    {
+        const size_t n = y.comp_[0].span();
+        for ( int c = 0; c < VecDim; ++c )
+        {
+            auto* yy = y.comp_[c].data();
+            auto* x1 = x_1.comp_[c].data();
+            auto* x2 = x_2.comp_[c].data();
+            Kokkos::parallel_for(
+                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) { yy[i] = c_0 + c_1 * x1[i] + c_2 * x2[i]; } );
+        }
+        return;
+    }
     for ( int d = 0; d < VecDim; ++d )
         lincomb( y.comp_[d], c_0, c_1, x_1.comp_[d], c_2, x_2.comp_[d] );
 }
@@ -240,6 +282,20 @@ void lincomb(
     ScalarType                                       c_3,
     const grid::Grid4DDataVec< ScalarType, VecDim >& x_3 )
 {
+    if ( g_vec_nofence && y.comp_[0].span_is_contiguous() )
+    {
+        const size_t n = y.comp_[0].span();
+        for ( int c = 0; c < VecDim; ++c )
+        {
+            auto* yy = y.comp_[c].data();
+            auto* x1 = x_1.comp_[c].data();
+            auto* x2 = x_2.comp_[c].data();
+            auto* x3 = x_3.comp_[c].data();
+            Kokkos::parallel_for(
+                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) { yy[i] = c_0 + c_1 * x1[i] + c_2 * x2[i] + c_3 * x3[i]; } );
+        }
+        return;
+    }
     for ( int d = 0; d < VecDim; ++d )
         lincomb( y.comp_[d], c_0, c_1, x_1.comp_[d], c_2, x_2.comp_[d], c_3, x_3.comp_[d] );
 }
@@ -286,10 +342,37 @@ void chebyshev_fused_update(
     ScalarType                                       alpha,
     ScalarType                                       beta )
 {
+    if ( g_vec_nofence && x.comp_[0].span_is_contiguous() )
+    {
+        const size_t n = x.comp_[0].span();
+        for ( int c = 0; c < VecDim; ++c )
+        {
+            auto* xx = x.comp_[c].data();
+            auto* dd = d.comp_[c].data();
+            auto* zz = z.comp_[c].data();
+            auto* bb = b.comp_[c].data();
+            auto* ii = inv_diag.comp_[c].data();
+            if ( beta == ScalarType( 0 ) )
+                Kokkos::parallel_for(
+                    "cheby_flat0", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) {
+                        const ScalarType dc = alpha * ii[i] * ( bb[i] - zz[i] );
+                        dd[i]               = dc;
+                        xx[i] += dc;
+                    } );
+            else
+                Kokkos::parallel_for(
+                    "cheby_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) {
+                        const ScalarType dc = alpha * ii[i] * ( bb[i] - zz[i] ) + beta * dd[i];
+                        dd[i]               = dc;
+                        xx[i] += dc;
+                    } );
+        }
+        return;
+    }
     for ( int comp = 0; comp < VecDim; ++comp )
         chebyshev_fused_update_component(
             x.comp_[comp], d.comp_[comp], z.comp_[comp], b.comp_[comp], inv_diag.comp_[comp], alpha, beta );
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType >
@@ -380,7 +463,7 @@ void mult_elementwise_inplace(
             y( local_subdomain, i, j, k ) *= x( local_subdomain, i, j, k );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType, int VecDim >
@@ -711,7 +794,7 @@ void vector_magnitude(
             magnitude_out( local_subdomain, i, j, k ) = Kokkos::sqrt( val );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType, int VecDim >
@@ -737,7 +820,7 @@ void extract_vector_component(
             component_out( local_subdomain, i, j, k ) = vectorial_data_in( local_subdomain, i, j, k, component );
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType, int VecDim >
@@ -763,7 +846,7 @@ void set_vector_component(
             vectorial_data( local_subdomain, i, j, k, component ) = constant;
         } );
 
-    Kokkos::fence();
+    vec_fence();
 }
 
 template < typename ScalarType >
@@ -933,6 +1016,28 @@ ScalarType masked_dot_product(
     const FlagType&                                  mask_value,
     MPI_Comm                                         comm = MPI_COMM_WORLD )
 {
+    if ( g_vec_nofence && x.comp_[0].span_is_contiguous() && mask.span_is_contiguous() &&
+         mask.span() == x.comp_[0].span() && VecDim == 3 )
+    {
+        const size_t n  = x.comp_[0].span();
+        const auto*  x0 = x.comp_[0].data();
+        const auto*  x1 = x.comp_[VecDim > 1 ? 1 : 0].data();
+        const auto*  x2 = x.comp_[VecDim > 2 ? 2 : 0].data();
+        const auto*  y0 = y.comp_[0].data();
+        const auto*  y1 = y.comp_[VecDim > 1 ? 1 : 0].data();
+        const auto*  y2 = y.comp_[VecDim > 2 ? 2 : 0].data();
+        const auto*  mk = mask.data();
+        ScalarType   r  = 0;
+        Kokkos::parallel_reduce(
+            "masked_dot_flat3", Kokkos::RangePolicy<>( 0, n ),
+            KOKKOS_LAMBDA( const size_t i, ScalarType& acc ) {
+                if ( util::has_flag( mk[i], mask_value ) )
+                    acc += x0[i] * y0[i] + x1[i] * y1[i] + x2[i] * y2[i];
+            },
+            Kokkos::Sum< ScalarType >( r ) );
+        MPI_Allreduce( MPI_IN_PLACE, &r, 1, mpi::mpi_datatype< ScalarType >(), MPI_SUM, comm );
+        return r;
+    }
     ScalarType dot_prod = 0.0;
     for ( int d = 0; d < VecDim; ++d )
     {
@@ -1065,6 +1170,136 @@ void rand( const grid::Grid4DDataVec< ScalarTypeDst, VecDim >& dst )
 {
     for ( int d = 0; d < VecDim; ++d )
         rand( dst.comp_[d] );
+}
+
+// Fused classical Gram-Schmidt helpers (TERRA_FGMRES_GS, see fgmres.hpp). Flat, contiguous component
+// arrays; pointer tables live in a device buffer that is filled with a synchronous deep_copy.
+struct MultiDot8Val
+{
+    double v[8];
+};
+
+inline Kokkos::View< uintptr_t* >& gs_device_ptr_buffer( size_t need )
+{
+    static auto* b = new Kokkos::View< uintptr_t* >(); // leaked on purpose (no destruction after finalize)
+    if ( b->extent( 0 ) < need )
+        *b = Kokkos::View< uintptr_t* >( "gs_ptrs", 2 * need );
+    return *b;
+}
+
+inline Kokkos::View< double* >& gs_device_coeff_buffer( size_t need )
+{
+    static auto* b = new Kokkos::View< double* >();
+    if ( b->extent( 0 ) < need )
+        *b = Kokkos::View< double* >( "gs_coeffs", 2 * need );
+    return *b;
+}
+
+template < typename T, typename F, int NC >
+struct MaskedMultiDotChunk
+{
+    using value_type = MultiDot8Val;
+    const uintptr_t* p;
+    const F*         mk;
+    F                mv;
+    int              v0;
+    int              nv;
+    KOKKOS_INLINE_FUNCTION void init( value_type& a ) const
+    {
+        for ( int k = 0; k < 8; ++k )
+            a.v[k] = 0.0;
+    }
+    KOKKOS_INLINE_FUNCTION void join( value_type& a, const value_type& b ) const
+    {
+        for ( int k = 0; k < 8; ++k )
+            a.v[k] += b.v[k];
+    }
+    KOKKOS_INLINE_FUNCTION void operator()( const size_t i, value_type& a ) const
+    {
+        if ( !util::has_flag( mk[i], mv ) )
+            return;
+        T x[NC];
+        for ( int c = 0; c < NC; ++c )
+            x[c] = reinterpret_cast< const T* >( p[c] )[i];
+        for ( int k = 0; k < 8; ++k )
+        {
+            if ( k < nv )
+            {
+                double s = 0.0;
+                for ( int c = 0; c < NC; ++c )
+                    s += double( x[c] ) * double( reinterpret_cast< const T* >( p[NC + ( v0 + k ) * NC + c] )[i] );
+                a.v[k] += s;
+            }
+        }
+    }
+};
+
+/// out[v] = local (not reduced) sum over nodes with mask flag mv of <x, ys[v]>.
+template < typename T, typename F, int NC >
+void masked_multi_dot_local(
+    const std::array< const T*, NC >&                x,
+    const std::vector< std::array< const T*, NC > >& ys,
+    const F*                                         mk,
+    F                                                mv,
+    size_t                                           n,
+    double*                                          out )
+{
+    const int nv   = static_cast< int >( ys.size() );
+    auto&     dbuf = gs_device_ptr_buffer( NC * ( nv + 1 ) );
+    auto      h    = Kokkos::create_mirror_view( Kokkos::HostSpace(), dbuf );
+    for ( int c = 0; c < NC; ++c )
+        h( c ) = reinterpret_cast< uintptr_t >( x[c] );
+    for ( int v = 0; v < nv; ++v )
+        for ( int c = 0; c < NC; ++c )
+            h( NC + v * NC + c ) = reinterpret_cast< uintptr_t >( ys[v][c] );
+    Kokkos::deep_copy( dbuf, h );
+    for ( int v0 = 0; v0 < nv; v0 += 8 )
+    {
+        MaskedMultiDotChunk< T, F, NC > f{ dbuf.data(), mk, mv, v0, std::min( 8, nv - v0 ) };
+        MultiDot8Val                    r;
+        Kokkos::parallel_reduce( "masked_multi_dot", Kokkos::RangePolicy<>( 0, n ), f, r );
+        for ( int k = 0; k < f.nv; ++k )
+            out[v0 + k] = r.v[k];
+    }
+}
+
+/// w += sum_v c[v] * ys[v] (all nodes), one kernel.
+template < typename T, int NC >
+void multi_axpy(
+    const std::array< T*, NC >&                      w,
+    const std::vector< std::array< const T*, NC > >& ys,
+    const std::vector< double >&                     coeffs,
+    size_t                                           n )
+{
+    const int nv   = static_cast< int >( ys.size() );
+    auto&     dbuf = gs_device_ptr_buffer( NC * ( nv + 1 ) );
+    auto&     cbuf = gs_device_coeff_buffer( nv );
+    auto      h    = Kokkos::create_mirror_view( Kokkos::HostSpace(), dbuf );
+    auto      hc   = Kokkos::create_mirror_view( Kokkos::HostSpace(), cbuf );
+    for ( int c = 0; c < NC; ++c )
+        h( c ) = reinterpret_cast< uintptr_t >( w[c] );
+    for ( int v = 0; v < nv; ++v )
+    {
+        hc( v ) = coeffs[v];
+        for ( int c = 0; c < NC; ++c )
+            h( NC + v * NC + c ) = reinterpret_cast< uintptr_t >( ys[v][c] );
+    }
+    Kokkos::deep_copy( dbuf, h );
+    Kokkos::deep_copy( cbuf, hc );
+    const uintptr_t* p  = dbuf.data();
+    const double*    cf = cbuf.data();
+    Kokkos::parallel_for(
+        "multi_axpy", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) {
+            for ( int c = 0; c < NC; ++c )
+            {
+                T*     wc  = reinterpret_cast< T* >( p[c] );
+                double acc = wc[i];
+                for ( int v = 0; v < nv; ++v )
+                    acc += cf[v] * double( reinterpret_cast< const T* >( p[NC + v * NC + c] )[i] );
+                wc[i] = T( acc );
+            }
+        } );
+    vec_fence();
 }
 
 } // namespace terra::kernels::common

@@ -1,4 +1,8 @@
 #pragma once
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include "kernels/common/grid_operations.hpp"
 
 /// @file  divergence_kerngen.hpp
 /// @brief Team-based matrix-free Divergence operator for the spherical shell.
@@ -38,6 +42,18 @@
 #include "util/timer.hpp"
 
 namespace terra::fe::wedge::operators::shell {
+#ifndef TERRA_T10K_GB_FENCE
+#define TERRA_T10K_GB_FENCE
+inline int g_gb_fence = []() {
+    const char* e = std::getenv( "TERRA_GB_FENCE" );
+    return e ? std::atoi( e ) : 0;
+}();
+inline int g_gb_prof = []() {
+    const char* e = std::getenv( "TERRA_EDD_PROF" );
+    return e ? std::atoi( e ) : 0;
+}();
+#endif
+
 
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
@@ -246,12 +262,15 @@ class DivergenceKerngen
                 } );
         }
 
+        // T10K: the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
+        // a host fence here only adds latency (TERRA_GB_FENCE=1 restores it).
+        if ( g_gb_fence || g_gb_prof || !terra::kernels::common::g_vec_nofence )
         Kokkos::fence();
         timer_kernel.stop();
 
         if ( operator_communication_mode_ == linalg::OperatorCommunicationMode::CommunicateAdditively )
         {
-            util::Timer timer_comm( "divergence_comm" );
+            util::Timer timer_comm( g_gb_prof ? "divergence_comm_L" + std::to_string( hex_lat_ ) : std::string( "divergence_comm" ) );
             terra::communication::shell::send_recv_with_plan( comm_plan_, dst_, recv_buffers_ );
         }
     }
@@ -267,7 +286,7 @@ class DivergenceKerngen
         const int nxy  = n * n;
         // coords_sh(nxy,3) + src_sh(nxy,3,nlev) + r_sh(nlev)
         const size_t nscalars = size_t( nxy ) * 3 + size_t( nxy ) * 3 * nlev + size_t( nlev );
-        return sizeof( ScalarType ) * nscalars;
+        return sizeof( double ) * nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
     }
 
   private:
@@ -473,7 +492,7 @@ class DivergenceKerngen
 
                     for ( int bn = 0; bn < 3; ++bn )
                     {
-                        dense::Vec< double, 3 > normal;
+                        dense::Vec< ScalarT, 3 > normal; // T10K: ScalarT (float instantiation)
                         if ( custom_freeslip_normals_ )
                         {
                             const auto& normals = at_cmb ? normals_cmb_ : normals_surface_;
@@ -527,6 +546,13 @@ class DivergenceKerngen
         dense::Vec< ScalarT, 6 > dst_loc[num_wedges_per_hex_cell];
         dst_loc[0] = A[0] * src_loc[0];
         dst_loc[1] = A[1] * src_loc[1];
+        // Geometric pairing: the centre sub-triangle (lateral index 3) lies in the other coarse wedge.
+        if ( fine_lateral_wedge_idx( x_cell, y_cell, 0 ) == 3 || fine_lateral_wedge_idx( x_cell, y_cell, 1 ) == 3 )
+        {
+            const auto tmp_swap = dst_loc[0];
+            dst_loc[0]          = dst_loc[1];
+            dst_loc[1]          = tmp_swap;
+        }
 
         atomically_add_local_wedge_scalar_coefficients(
             dst_, s, x_cell / 2, y_cell / 2, r_cell / 2, dst_loc );
@@ -802,9 +828,10 @@ class DivergenceKerngen
                     for ( int i = 0; i < num_nodes_per_wedge; ++i )
                     {
                         const double shape_i = shape_coarse( i, fine_rad_wedge, fine_lat_wedge, quad_points[0] );
-                        const int    ddx     = WEDGE_NODE_OFF[w][i][0];
-                        const int    ddy     = WEDGE_NODE_OFF[w][i][1];
-                        const int    ddr     = WEDGE_NODE_OFF[w][i][2];
+                    const int    cw      = ( fine_lat_wedge == 3 ) ? 1 - w : w; // geometric pairing
+                    const int    ddx     = WEDGE_NODE_OFF[cw][i][0];
+                    const int    ddy     = WEDGE_NODE_OFF[cw][i][1];
+                    const int    ddr     = WEDGE_NODE_OFF[cw][i][2];
                         Kokkos::atomic_add( &dst_( local_subdomain_id, xc + ddx, yc + ddy, rc + ddr ),
                                              prefactor * shape_i );
                     }

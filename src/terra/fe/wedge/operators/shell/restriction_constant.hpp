@@ -1,9 +1,13 @@
 
 
 #pragma once
+#include "fe/wedge/shell/grid_transfer_constant.hpp"
 
 #include "../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
+#include "communication/shell/communication_plan.hpp"
+#include <cstdlib>
+#include <memory>
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
@@ -16,6 +20,26 @@
 #include "linalg/vector_w1.hpp"
 
 namespace terra::fe::wedge::operators::shell {
+
+/// T10K: additive communication of the restricted vector with the batched ShellBoundaryCommPlan (one message per
+/// neighbour rank, fused pack/unpack kernels) instead of the per-subdomain-boundary exchange (TERRA_RESTRICT_PLAN=0).
+inline int g_restrict_plan = []() {
+    const char* e = std::getenv( "TERRA_RESTRICT_PLAN" );
+    return e ? std::atoi( e ) : 1;
+}();
+
+/// The plan keeps a pointer to its domain: hold a private copy of the domain next to it, so copies of the
+/// restriction operator may share the plan.
+template < typename GridDataType >
+struct RestrictionPlanHolder
+{
+    grid::shell::DistributedDomain                              dom;
+    communication::shell::ShellBoundaryCommPlan< GridDataType > plan;
+    explicit RestrictionPlanHolder( const grid::shell::DistributedDomain& d )
+    : dom( d )
+    , plan( dom )
+    {}
+};
 
 template < typename ScalarT >
 class RestrictionConstant
@@ -37,6 +61,8 @@ class RestrictionConstant
     grid::Grid4DDataScalar< ScalarType > dst_;
 
     grid::Grid4DDataScalar< grid::NodeOwnershipFlag > mask_src_;
+
+    std::shared_ptr< RestrictionPlanHolder< grid::Grid4DDataScalar< ScalarType > > > plan_;
 
   public:
     RestrictionConstant(
@@ -86,13 +112,22 @@ class RestrictionConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 
-        communication::shell::pack_send_and_recv_local_subdomain_boundaries(
-            domain_coarse_, dst_, send_buffers_, recv_buffers_ );
-        communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
+        if ( g_restrict_plan )
+        {
+            if ( !plan_ )
+                plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataScalar< ScalarType > > >( domain_coarse_ );
+            communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
+        }
+        else
+        {
+            communication::shell::pack_send_and_recv_local_subdomain_boundaries(
+                domain_coarse_, dst_, send_buffers_, recv_buffers_ );
+            communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
+        }
     }
 
     KOKKOS_INLINE_FUNCTION void
@@ -150,8 +185,11 @@ class RestrictionVecConstant
 
     grid::Grid4DDataVec< ScalarType, VecDim > src_;
     grid::Grid4DDataVec< ScalarType, VecDim > dst_;
+    Kokkos::View< double*** >                 lat_scale_; // agent GC
 
     grid::Grid4DDataScalar< grid::NodeOwnershipFlag > mask_src_;
+
+    std::shared_ptr< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > > plan_;
 
     // Optional Dirichlet boundary handling: when a shell's velocity BC is
     // Dirichlet, the restricted residual must be zeroed on that shell so the
@@ -190,6 +228,30 @@ class RestrictionVecConstant
     ///
     /// @param cmb     Zero the CMB shell (velocity BC at the core-mantle boundary is Dirichlet).
     /// @param surface Zero the SURFACE shell (velocity BC at the surface is Dirichlet).
+    /// search2 CLEAN-H ch6: apply mode setter (S2_MFG_FUSE: restrict into a pre-filled coarse vector, one exchange).
+    void set_operator_apply_mode( linalg::OperatorApplyMode m ) { operator_apply_mode_ = m; }
+    /// search2 CLEAN-H ch7 (S2_MFG_DIAG): skip the additive exchange (unassembled per-copy result, probing).
+    void s2_set_skip_comm( bool b ) { s2_skip_comm_ = b; }
+    /// search2 CLEAN-H ch8 (S2_GAL): only the additive exchange of dst (sums the per-copy partials).
+    void s2_exchange_only( DstVectorType& dst )
+    {
+        dst_ = dst.grid_data();
+        terra::kernels::common::vec_fence();
+        if ( g_restrict_plan )
+        {
+            if ( !plan_ )
+                plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >( domain_coarse_ );
+            communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
+        }
+        else
+        {
+            communication::shell::pack_send_and_recv_local_subdomain_boundaries(
+                domain_coarse_, dst_, send_buffers_, recv_buffers_ );
+            communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
+        }
+    }
+    bool s2_skip_comm_ = false;
+
     void set_dirichlet_boundary_zeroing( bool cmb, bool surface )
     {
         zero_cmb_     = cmb;
@@ -207,6 +269,7 @@ class RestrictionVecConstant
 
         src_      = src.grid_data();
         dst_      = dst.grid_data();
+        lat_scale_ = wedge::shell::gc_find_lateral_scale( src_.extent( 0 ), src_.extent( 1 ), src_.extent( 2 ) );
         mask_src_ = src.mask_data();
 
         if ( src_.extent( 0 ) != dst_.extent( 0 ) )
@@ -235,13 +298,25 @@ class RestrictionVecConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 
-        communication::shell::pack_send_and_recv_local_subdomain_boundaries(
-            domain_coarse_, dst_, send_buffers_, recv_buffers_ );
-        communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
+        if ( !s2_skip_comm_ )
+        {
+        if ( g_restrict_plan )
+        {
+            if ( !plan_ )
+                plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >( domain_coarse_ );
+            communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
+        }
+        else
+        {
+            communication::shell::pack_send_and_recv_local_subdomain_boundaries(
+                domain_coarse_, dst_, send_buffers_, recv_buffers_ );
+            communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
+        }
+        }
 
         // Zero the restricted residual on Dirichlet boundary shells, selected by
         // the CMB / SURFACE flag (correct under radial subdomain decomposition,
@@ -275,7 +350,8 @@ class RestrictionVecConstant
                  fine_stencil_y < src_.extent( 2 ) && fine_stencil_r >= 0 && fine_stencil_r < src_.extent( 3 ) )
             {
                 const auto weight = wedge::shell::prolongation_constant_weight< ScalarType >(
-                    fine_stencil_x, fine_stencil_y, fine_stencil_r, x_coarse, y_coarse, r_coarse );
+                    fine_stencil_x, fine_stencil_y, fine_stencil_r, x_coarse, y_coarse, r_coarse ) *
+                                   ( lat_scale_.extent( 0 ) ? ScalarType( lat_scale_( local_subdomain_id, fine_stencil_x, fine_stencil_y ) ) : ScalarType( 1 ) );
 
                 const auto mask_weight =
                     util::has_flag(

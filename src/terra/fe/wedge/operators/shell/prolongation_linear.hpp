@@ -1,6 +1,7 @@
 
 
 #pragma once
+#include "kernels/common/grid_operations.hpp"
 
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
@@ -98,7 +99,7 @@ class ProlongationLinear
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
     }
 
     KOKKOS_INLINE_FUNCTION void
@@ -275,7 +276,7 @@ class ProlongationVecLinear
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
     }
 
     KOKKOS_INLINE_FUNCTION void

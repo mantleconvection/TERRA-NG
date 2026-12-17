@@ -1,7 +1,12 @@
 #pragma once
+#include <functional>
 
 #include <mpi.h>
 #include <type_traits>
+#include <cstdlib>
+#include <cmath>
+#include <map>
+#include "util/logging.hpp"
 
 #include "solver.hpp"
 #include "util/table.hpp"
@@ -79,7 +84,44 @@ class Multigrid
     std::vector< SmootherType >       smoothers_post_; ///< Post-smoothers for each level.
     CoarseGridSolverType              coarse_grid_solver_; ///< Coarse grid solver.
 
+    bool       zero_initial_guess_       = false; ///< Callers pass x == 0 (see set_zero_initial_guess()).
+    bool       fine_level_zero_guess_    = false; ///< x == 0 on the finest level in the current cycle.
     int        num_cycles_;                   ///< Number of multigrid cycles to perform.
+    std::function< void( SolutionVectorType&, int ) > transfer_proj_;
+    int gamma_ = 1, gamma_levels_ = 0; ///< search2 CLEAN-H m17: coarse corrections per level (W-cycle 2) on the finest gamma_levels_ levels
+    // search2 CLEAN-H m19 S2_LVDIAG (default off): per coarse correction on level l (first of the gamma corrections,
+    // zero start): q = r^T B r (B = coarse cycle as an operator; <= 0 = loss of positivity) and the Rayleigh quotient
+    // rho = e^T A_l e / r^T e of B A_l (> 2 = the coarse cycle overshoots: I - (I - B A)^gamma is then indefinite).
+    struct S2Diag { long calls = 0, bad = 0, over = 0; int printed = 0; double rmin = 1e300, rmax = -1e300; };
+    std::map< int, S2Diag > s2_diag_;
+    // search2 CLEAN-H m19 S2_WDAMP w (default 1 = off): every coarse correction on a W level (gamma > 1) is scaled by w.
+    static double s2_wdamp_() { static const double v = std::getenv( "S2_WDAMP" ) ? std::atof( std::getenv( "S2_WDAMP" ) ) : 1.0; return v; }
+    static int s2_lvdiag_on_() { static const int v = std::getenv( "S2_LVDIAG" ) ? std::atoi( std::getenv( "S2_LVDIAG" ) ) : 0; return v; }
+    template < typename OpT >
+    void s2_lvdiag_( OpT& Ac, int l )
+    {
+        if ( !s2_lvdiag_on_() )
+            return;
+        const double q  = double( dot( tmp_r_[l], tmp_e_[l] ) );
+        apply( Ac, tmp_e_[l], tmp_[l] );
+        const double ea = double( dot( tmp_e_[l], tmp_[l] ) );
+        const double rho = ea / q;
+        auto& d = s2_diag_[l];
+        d.calls++;
+        if ( !( q > 0 ) || !std::isfinite( q ) ) d.bad++;
+        if ( rho > 2 ) d.over++;
+        if ( std::isfinite( rho ) ) { d.rmin = std::min( d.rmin, rho ); d.rmax = std::max( d.rmax, rho ); }
+        if ( ( !( q > 0 ) || !std::isfinite( rho ) || rho > 2 ) && d.printed < 6 )
+        {
+            d.printed++;
+            util::logroot << "S2_LVDIAG level " << l << " call " << d.calls << " rBr " << q << " eAe " << ea << " rho " << rho
+                          << " rr " << double( dot( tmp_r_[l], tmp_r_[l] ) ) << std::endl;
+        }
+        if ( d.calls == 1 || d.calls % 100 == 0 )
+            util::logroot << "S2_LVDIAG summary level " << l << " calls " << d.calls << " nonpos " << d.bad << " rho>2 " << d.over
+                          << " rho [" << d.rmin << ", " << d.rmax << "]" << std::endl;
+    }
+    bool transfer_proj_both_ = false;
     ScalarType relative_residual_threshold_;  ///< Relative residual threshold for stopping.
 
     std::shared_ptr< util::Table > statistics_; ///< Statistics table.
@@ -109,6 +151,27 @@ class Multigrid
         for ( auto& s : smoothers_post_ )
             s.refresh_max_eigenvalue_estimate_in_next_solve();
     }
+
+    /// Replace the smoothers (e.g. for a cheaper copy of an existing cycle).
+    void set_smoothers( const std::vector< SmootherType >& pre, const std::vector< SmootherType >& post )
+    {
+        smoothers_pre_  = pre;
+        smoothers_post_ = post;
+    }
+
+    void set_num_cycles( const int num_cycles ) { num_cycles_ = num_cycles; }
+    void set_gamma( const int g, const int nlev ) { gamma_ = g < 1 ? 1 : g; gamma_levels_ = nlev; }
+    /// search2 CLEAN-H m16: projection of the fine residual before restriction and of the prolongated correction
+    /// (classical path only); both = also on the coarse side.
+    void set_transfer_projection( std::function< void( SolutionVectorType&, int ) > f, bool both )
+    {
+        transfer_proj_      = std::move( f );
+        transfer_proj_both_ = both;
+    }
+
+    /// The caller guarantees x == 0 on entry of every solve: the first finest-level pre-smoothing step
+    /// skips its operator application.
+    void set_zero_initial_guess( const bool on ) { zero_initial_guess_ = on; }
 
     /// @brief Construct a multigrid solver.
     ///
@@ -259,6 +322,7 @@ class Multigrid
         {
             {
                 util::Timer t_cyc( "mg_vcycle" );
+                fine_level_zero_guess_ = ( cycle == 1 && zero_initial_guess_ );
                 solve_recursive( A, x, b, max_level );
             }
 
@@ -316,10 +380,21 @@ class Multigrid
         // relax on Ax = b
         {
             util::Timer t_sp( "mg_smoother_pre" + level_suffix );
+            // The coarse-level corrections start from zero, and so does the finest level in the
+            // first cycle when the caller guarantees it: the smoother can skip its first A x.
+            if constexpr ( requires { smoothers_pre_[level].set_zero_initial_guess_once(); } )
+            {
+                const bool finest = ( level == static_cast< int >( P_additive_.size() ) );
+                if ( !finest || fine_level_zero_guess_ )
+                    smoothers_pre_[level].set_zero_initial_guess_once();
+            }
             solve( smoothers_pre_[level], A, x, b );
         }
 
         bool active_at_coarse = true;
+        const int s2_ng = ( gamma_ > 1 && level - 1 > 0 && level > static_cast< int >( P_additive_.size() ) - gamma_levels_ ) ? gamma_ : 1;
+        for ( int s2_g = 0; s2_g < s2_ng; ++s2_g )
+        {
 
 #ifdef TERRA_MG_AGGLOM_DEBUG
         auto dbg = [&]( const char* phase ) {
@@ -349,6 +424,7 @@ class Multigrid
 
                 assign( tmp_e_[level - 1], 0.0 );
                 solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
+                if ( s2_g == 0 ) s2_lvdiag_( A_c_[level - 1], level - 1 ); if ( s2_ng > 1 && s2_wdamp_() != 1.0 ) lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
 
                 {
                     util::Timer t_p( "mg_prolongate_correct" + level_suffix );
@@ -390,6 +466,7 @@ class Multigrid
                     assign( tmp_e_[level - 1], 0.0 );
                     dbg( "entering_coarse_recursion" );
                     solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
+                    if ( s2_g == 0 ) s2_lvdiag_( A_c_[level - 1], level - 1 ); if ( s2_ng > 1 && s2_wdamp_() != 1.0 ) lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
                     dbg( "returned_from_coarse" );
                 }
                 else
@@ -421,17 +498,35 @@ class Multigrid
                 util::Timer t_rr( "mg_residual_and_restrict" + level_suffix );
                 apply( A, x, tmp_[level] );
                 lincomb( tmp_[level], { 1.0, -1.0 }, { b, tmp_[level] } );
+                if ( transfer_proj_ )
+                    transfer_proj_( tmp_[level], level );
                 apply( R_[level - 1], tmp_[level], tmp_r_[level - 1] );
+                if ( transfer_proj_ && transfer_proj_both_ )
+                    transfer_proj_( tmp_r_[level - 1], level - 1 );
             }
 
             assign( tmp_e_[level - 1], 0.0 );
             solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
+            if ( s2_g == 0 ) s2_lvdiag_( A_c_[level - 1], level - 1 ); if ( s2_ng > 1 && s2_wdamp_() != 1.0 ) lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
 
             {
                 util::Timer t_p( "mg_prolongate_correct" + level_suffix );
+                if ( transfer_proj_ )
+                {
+                    // search2 CLEAN-H m16 (S2_PTP): correction Pi_f P Pi_c, restriction = its transpose
+                    if ( transfer_proj_both_ )
+                        transfer_proj_( tmp_e_[level - 1], level - 1 );
+                    assign( tmp_[level], 0.0 );
+                    apply( P_additive_[level - 1], tmp_e_[level - 1], tmp_[level] );
+                    transfer_proj_( tmp_[level], level );
+                    lincomb( x, { 1.0, 1.0 }, { x, tmp_[level] } );
+                }
+                else
                 apply( P_additive_[level - 1], tmp_e_[level - 1], x );
             }
         }
+
+        } // s2 gamma loop
 
         // relax on A x = b
         {

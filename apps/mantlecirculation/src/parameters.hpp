@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 
 #include <string>
 #include <variant>
@@ -273,6 +274,10 @@ enum class MGPrecision
 
 struct StokesSolverParameters
 {
+    /// If > 0, a solve also stops once |r| <= krylov_rhs_relative_tolerance * |f|. This keeps warm-started solves
+    /// (whose |r0| shrinks as the time step settles) from chasing |r0|-relative targets into the slowly converging
+    /// part of the spectrum, ~3e-10 |f| at the MT256 production state.
+    double krylov_rhs_relative_tolerance = 0.0;
     int    krylov_restart            = 10;
     int    krylov_max_iterations     = 10;
     double krylov_relative_tolerance = 1e-6;
@@ -282,6 +287,331 @@ struct StokesSolverParameters
     int viscous_pc_chebyshev_order             = 2;
     int viscous_pc_num_smoothing_steps_prepost = 2;
     int viscous_pc_num_power_iterations        = 10;
+    /// (agent MF) velocity V-cycle smoother of the block preconditioner: Chebyshev interval factors x power estimate,
+    /// order / sweeps on the finest level only (-1: as on all levels).
+    double viscous_pc_cheby_lmin       = 0.1;
+    double viscous_pc_cheby_lmax       = 1.5;
+    int    viscous_pc_cheby_fine_order = -1;
+    int    viscous_pc_fine_steps       = -1;
+    bool   viscous_pc_zero_guess       = false; ///< velocity V-cycle called with x = 0 (block preconditioner)
+
+    /// Iteration cap of the coarse-grid CG of the velocity multigrid.
+    int coarse_max_iterations = 50;
+
+    /// Bring the whole preconditioner (coarse-level viscosity by arithmetic averaging, smoother
+    /// diagonals and eigenvalue bounds, Schur pressure mass, deflation space) in line with the
+    /// fine-level viscosity every time it is updated. Off: the preconditioner keeps the radial
+    /// viscosity profile it was built with.
+    bool refresh_preconditioner_viscosity = true;
+
+    /// > 0: the velocity preconditioner is this many GCR steps on A, each preconditioned by the V-cycle.
+    int viscous_pc_gcr_steps = 0;
+    /// Rotation deflation of the velocity preconditioner (needs viscous_pc_gcr_steps > 0): relative
+    /// heights in (0, 1) of the radial hat functions that multiply the three rigid rotations, e.g.
+    /// "0.75,0.8125,0.875,0.90625,0.9375,0.96875" (18 fields). Empty: off.
+    std::string velocity_deflation_nodes = "";
+
+    /// > 0: the Schur preconditioner is this many Chebyshev steps on B A~^-1 G (A~^-1 = one V-cycle with
+    /// schur_inner_smoothing_steps smoothing steps), preconditioned by M^-1 (+ alpha L^-1, see below).
+    /// 0: the lumped inverse-viscosity pressure mass M^-1 alone.
+    int    schur_chebyshev_steps       = 0;
+    double schur_chebyshev_lambda_max  = 2.6;
+    double schur_chebyshev_ratio       = 10.0;
+    int    schur_inner_smoothing_steps = 1;
+    /// > 0: add alpha L^-1 to M^-1, L = B M_u^-1 G (viscosity-free pressure Laplacian) on the pressure
+    /// level minus schur_laplacian_depth, solved by this many CG steps. alpha = schur_laplacian_weight
+    /// * b^T M^-1 b / b^T L^-1 b of the first right-hand side after each viscosity update.
+    int    schur_laplacian_iterations = 0;
+    int    schur_laplacian_depth      = 2;
+    double schur_laplacian_weight     = 0.2;
+
+    /// Component study options (all off by default).
+    /// Schur mass weighting: 0 = lumped 1/eta mass (default), 1 = lumped mass with the constant weight mean(1/eta),
+    /// 2 = scaled identity (constant diagonal = mean of the mode-1 lumped mass).
+    int    schur_mass_mode = 0;
+    /// > 0: the Schur preconditioner is a CG solve of B A^-1 G p = b (to schur_exact_tolerance, at most this many
+    /// steps), preconditioned by the mass preconditioner, with A^-1 by PCG + V-cycle to velocity_exact_inner_tolerance.
+    int    schur_exact_iterations = 0;
+    double schur_exact_tolerance  = 1e-6;
+    /// > 0: the velocity block is A^-1 by PCG + V-cycle to this relative tolerance (replaces V-cycle / GCR).
+    double velocity_exact_tolerance       = 0;
+    double velocity_exact_inner_tolerance = 1e-10;
+    /// Block-diagonal instead of block-triangular outer preconditioner.
+    bool   block_diagonal = false;
+
+    /// Weighted BFBT Schur approximation (Rudi, Stadler, Ghattas 2017), all off by default.
+    /// N > 0: the base Schur preconditioner P (the 1/eta mass, also inside the Schur Chebyshev iteration and the
+    /// exact Schur CG) is replaced by S^-1 ~ K_l^-1 (B C^-1 A D^-1 G) K_r^-1, K_r = B D^-1 G, K_l = B C^-1 G,
+    /// each K solve by N CG steps.
+    int    schur_bfbt_iterations = 0;
+    /// Weight D (= C unless the boundary factors differ): 0 = diag(A), 1 = lumped velocity mass, 2 = lumped mass
+    /// x nodal sqrt(eta), 3 = lumped mass x eta, 4 = w-BFBT: M~_u(sqrt(eta))_ii = int sqrt(eta)_h phi_i.
+    int    schur_bfbt_scaling = 0;
+    /// Boundary amplification a_l (C) / a_r (D) of the weight in the element layer at Dirichlet boundaries
+    /// (paper Section 5); schur_bfbt_boundary_freeslip = 1: at free-slip boundaries too.
+    double schur_bfbt_boundary_left     = 1.0;
+    double schur_bfbt_boundary_right    = 1.0;
+    int    schur_bfbt_boundary_freeslip = 0;
+    /// > 0: the CG of a K solve stops at this relative residual (schur_bfbt_iterations is then the maximum).
+    double schur_bfbt_rtol = 0.0;
+    /// K-solve preconditioner: 0 = diagonal, 2 = V-cycle on the BFBT operators K_l = B_l W_l^-1 G_l
+    /// rediscretised on every level pair (Chebyshev(2) smoothing with schur_bfbt_mg_smoothing steps).
+    int    schur_bfbt_mg           = 0;
+    int    schur_bfbt_mg_smoothing = 1;
+    int    schur_bfbt_mg_coarsest  = 0; ///< coarsest pressure level index of that V-cycle
+    /// Coarse-level weights of that V-cycle (scaling 4): 0 = sqrt of the coarsened viscosity, 1 = 1 / arithmetic mean,
+    /// 2 = 1 / geometric mean of the fine 1/sqrt(eta), averaged level by level (agent K's fix: with 0 the cycle diverges
+    /// as a stationary iteration). Coarsest-level PCG: at most schur_bfbt_mg_coarse_its steps to schur_bfbt_mg_coarse_rtol.
+    int    schur_bfbt_kcoarse_weight  = 0;
+    /// (agent W) scaling 5: W_ii = m_i x mean of eta^beta over the support of phi_i (wsmooth averaging passes, mean kind wmean
+    /// 0 arithmetic / 1 geometric / 2 harmonic); scaling 6: W = diag(A). Separate left weight C: scaling_left / beta_left
+    /// (-1 = as the right weight D). wcoarse 1: coarse K-level weights from the fine viscosity (scaling 5).
+    double schur_bfbt_beta          = 0.5;
+    int    schur_bfbt_wsmooth       = 1;
+    int    schur_bfbt_wmean         = 0;
+    int    schur_bfbt_scaling_left  = -1;
+    double schur_bfbt_beta_left     = -1.0;
+    int    schur_bfbt_wcoarse       = 0;
+    double schur_bfbt_kcoarse_power   = 2.0; ///< kcoarse-weight 3: power p of the mean (avg c^p)^(1/p)
+    int    schur_bfbt_kmode           = 0;   ///< 0 = CG K solves, 1 = stationary (iterations 1: one plain V-cycle)
+    int    schur_bfbt_mg_fine_order   = -1;  ///< Chebyshev order on the finest K level (-1: 2)
+    int    schur_bfbt_mg_zero_guess   = 0;   ///< 1: pre-smoothers skip A x (x = 0)
+    int    schur_bfbt_mg_coarse_its   = 30;
+    int    schur_bfbt_mg_fine_smoothing = -1; ///< agent F: smoothing steps on the finest K level (-1: mg_smoothing)
+    /// (agent MF) K V-cycle smoother: Chebyshev interval factors, order on non-finest levels, power iterations
+    double schur_bfbt_mg_lmin      = 0.1;
+    double schur_bfbt_mg_lmax      = 1.5;
+    int    schur_bfbt_mg_order     = -1;
+    int    schur_bfbt_mg_power_its = 20;
+    double schur_bfbt_mg_coarse_rtol  = 1e-3;
+    /// N > 0: before the first solve, compare the mass and BFBT preconditioners with S = B A^-1 G
+    /// (A solved with N V-cycles) on seven smooth pressure modes, plus a discrete-gradient check.
+    int    schur_bfbt_selftest = 0;
+    /// agent HB: N > 0: before the first solve, N-step PCG-Lanczos on the TRUE Schur complement S = B A^-1 G
+    /// (A^-1 by PCG + V-cycle to schur_ritz_diag_atol) from a pseudo-random pressure, preconditioned by the
+    /// lumped 1/eta pressure mass and (if configured) the base Schur preconditioner (w-BFBT): logs the extreme
+    /// Ritz values of P S and the PCG residual history.
+    int    schur_ritz_diag      = 0;
+    double schur_ritz_diag_atol = 1e-7;
+    /// agent HB: 1 = lumped 1/eta pressure mass of the block Schur preconditioner integrated on the VELOCITY level
+    /// (fine 1/eta, then restricted, as the mono cycle does) instead of 1/eta of the arithmetically coarsened viscosity.
+    int    schur_mass_fine = 0;
+    /// N > 0: estimate lambda_max(P S~) of the Schur Chebyshev iteration by N power iterations after every
+    /// viscosity refresh and log it; with schur_chebyshev_lambda_max <= 0 the bound is 1.1 x that estimate.
+    int    schur_chebyshev_power_iterations = 0;
+    /// agent S: N > 0: log the Ritz values of P S~ from N PCG steps on S~ after every refresh; ritz_bound 1: Chebyshev
+    /// lambda_max = ritz_factor x the largest Ritz value.
+    int    schur_chebyshev_ritz_steps  = 0;
+    int    schur_bfbt_no_penalty = 0; ///< agent S: BFBT middle operator A without the fs/fs rotation penalty
+    int    schur_inner_project_rotations = 0; ///< agent S: project rigid rotations out of the S~ V-cycle output (fs/fs)
+    int    schur_chebyshev_ritz_bound  = 0;
+    double schur_chebyshev_ritz_factor = 1.1;
+
+    /// Replace the block preconditioner by one all-at-once multigrid cycle on the Stokes system
+    /// (inexact-Uzawa smoothing, K-cycle on the level below the finest, see monolithic_stokes_multigrid.hpp),
+    /// followed by the velocity deflation of velocity_deflation_nodes. Needs mg_precision double and no
+    /// MG agglomeration. The smoother is the velocity V-cycle's Chebyshev smoother.
+    bool   mono_multigrid                = false;
+    int    mono_coarse_sweeps            = 7;   ///< Uzawa sweeps on the coarsest level
+    /// (agent MF) hybrid: with the block preconditioner AND mono set up, outer call k uses the mono cycle if
+    /// k % hybrid_mono_period < hybrid_mono_count, else the block solve (period 0: always mono).
+    bool   deflation_skip_residual       = false; ///< agent MC (ported): deflation does not update the residual
+    bool   deflation_float_z             = false; ///< agent MC (ported): deflation basis in single precision
+    int    hybrid_mono_period            = 0;
+    int    hybrid_mono_count             = 1;
+    int    mono_smoother_order           = -1;  ///< -1: viscous_pc_chebyshev_order
+    int    mono_smoother_steps           = -1;  ///< -1: viscous_pc_num_smoothing_steps_prepost
+    double mono_smoother_lmin            = 0.1;
+    double mono_smoother_lmax            = 1.5;
+    int    mono_kcycle_steps             = 3;   ///< GCR steps of the K-cycle (0: plain V-cycle)
+    int    mono_pressure_chebyshev_steps = 1;   ///< Chebyshev steps of the pressure update per sweep
+    double mono_pressure_lambda_max      = 0.5; ///< fixed upper bound of the spectrum of M^-1 B A~^-1 G
+    double mono_pressure_chebyshev_ratio = 10.0;
+    /// Comma-separated per-level pressure lambda_max of the mono smoother, velocity level 1 (coarsest) first;
+    /// missing / non-positive entries fall back to mono_pressure_lambda_max.
+    std::string mono_pressure_lambda_levels = "";
+    std::string mono_smoother_lmin_levels = "";
+    std::string mono_smoother_lmax_levels = "";
+    double      mono_plam_est             = 0;
+    int         mono_plam_est_its         = 10;
+    int         mono_plam_est_min_level   = 1;
+    int         mono_plam_est_floor       = 0;
+    double      hc_auto_contrast          = 0;
+    int         hc_auto_double_mono       = 0; ///< (GN) 1: the auto-double cycle is the original double Mono (mono_float 0 path), not MonoLowPrec<double>
+    int         hc_auto_double_gca_gate   = 0; ///< (GN) 1: no auto-double while the GCA switch has raised the Galerkin levels
+    double      hc_lrr_gca                = 0; ///< (GN) free slip: raise GCA when the layer-mean radial viscosity ratio exceeds this (0 off)
+    int         hc_lrr_gca_offset         = 2; ///< ... to fine - offset
+    double      hc_auto_double_lrr        = 0; ///< (GN) also double when the layer-mean radial ratio exceeds this (0 off)
+    int         s2_gates                  = 0; ///< (search2 CLEAN-R r5) measured-property gates A+B, see stokes_solver.hpp (0 off)
+    double      hc_kdfast_lat             = 0; ///< (HS) free slip: interior-only kd probing while the lateral neighbour ratio < this (0 off)
+    double      hc_auto_double            = 0; ///< (GN, GEN v3) float mono cycle -> double cycle: 0 off, >0 contrast threshold, -1 whenever robust mode is on
+    double      hc_auto_nbr               = 0;  ///< (GN, HC) > 0: GCA up to hc_robust_gca_max_level while max neighbour eta ratio > this
+    int         hc_robust_gca_max_level   = -1;
+    double      hc_auto_nbr_rad           = 0;
+    double      hc_tier3_contrast         = 0;  ///< agent GC: > 0: GCA up to fine - offset while the viscosity contrast > this
+    int         hc_tier3_fs_offset        = 1;
+    int         hc_tier3_pl_offset        = 2;
+    int         gc_gca_min_level          = 0;  ///< agent GC: Galerkin only on mesh levels >= this  ///< (GN, HC) > 0: GCA switch also when the radial neighbour ratio > this
+    int         hc_nbr_mode               = 0;  ///< (GN, HC) 0: max(lateral, radial) neighbour ratio, 1: lateral only
+    double      hc_auto_theta             = 0;  ///< (GN, HC) > 0: kd-theta-levels only while contrast > this (else with kd)
+    double      hc_auto_geo               = 0;  ///< (GN, HC) > 0: coarse viscosity mean hc_robust_coarse_mean while contrast > this
+    int         hc_robust_coarse_mean     = 1;
+    int         hc_robust_pstep_ahat      = -1;
+    int         hc_robust_fine_pre        = -1;
+    int         hc_robust_fine_post       = -1;
+    int         hc_robust_fine_steps      = -1;
+    int         hc_robust_low_pre         = -1;
+    int         hc_robust_low_post        = -1;
+    int         hc_robust_coarse_space    = 0;  ///< (GN, HC) 1: --stokes-coarse-space-* correction only in robust mode
+    int         mono_pmass_mean           = 0;
+    int         mono_line_mode            = 0;
+    int         mono_line_levels          = 1;
+    int         mono_line_seg             = 0;
+    int         mono_pstep_ahat           = 0;
+    int         mono_hg_mode = 0, mono_hg_dirs = 1, mono_hg_min_level = 1, mono_hg_steps = 1, mono_hg_envlevel = 0, mono_hg_pstep = 0, mono_defl_pre = 0;
+    double      mono_hg_damp = 1.0;
+    int         mono_pstep_ahat_levels    = 1;
+    double      mono_pstep_ahat_scale     = 1.0;
+    int         mono_pre_mode             = 0;
+    int         mono_post_mode            = 0;
+    int         mono_fine_pre_sweeps      = -1;
+    int         mono_fine_post_sweeps     = -1;
+    int         gca_max_level             = 1000;
+    /// Hybrid of the mono cycle M and the block-triangular preconditioner T (whatever the block options
+    /// configure, e.g. w-BFBT), applied multiplicatively within one outer iteration (r = b - K x between stages):
+    /// 0 off (M only); 1 M then T; 2 T then M; 3 M then a pressure-only P22 correction plus velocity update
+    /// with the finest mono smoother; 4 M then pressure-only P22 correction (no velocity update);
+    /// 5 M then a lower-upper block correction (P11, P22, P11); 6 M then T then M (symmetric).
+    int    mono_hybrid                   = 0;
+    /// Finest-level Uzawa pressure step of the mono cycle preconditioned by the block Schur preconditioner (w-BFBT)
+    /// instead of the 1/eta mass: bound lambda (>0 fixed) or factor x power estimate; sweeps 0 both, 1 pre, 2 post.
+    double hourglass_c            = 0; ///< agent BF-C: 1-point wedge hourglass control C in EpsDivDiv (0 off, preprint value 0.3)
+    int    precond_no_penalty     = 0; ///< agent MP: fs/fs rotation penalty off in preconditioner operators (1: not on the coarsest level, 2: all)
+    int    mono_fine_bfbt         = 0;
+    // agent MB: ceiling (exact S~ pressure step by PCG) and bound-free (1-D fitted) pressure steps of the mono smoother
+    int    mono_exact_its           = 0;
+    int    mono_exact_min_level     = 1000;
+    int    mono_exact_max_level     = 1000;
+    int    mono_ls_min_level        = 1000;
+    int    mono_ls_max_level        = -1;
+    int    mono_ls_mode             = 2;
+    double mono_ls_scale            = 1.0;
+    double mono_exact_rtol          = 1e-3;
+    double mono_exact_omega         = 0.7;
+    int    mono_adaptive            = 0;
+    int    mono_adaptive_min_level  = 1000;
+    double mono_adaptive_damping    = 0.7;
+    int    mono_log_calls           = 0;
+    int    mono_bs_min_level        = 1000; ///< Braess-Sarazin control: Jacobi velocity smoother c D on levels >= this
+    double mono_bs_c                = 1.0;
+    int    mono_bs_power            = 30;
+    int    mono_sweeps              = 1;
+    int    mono_diag                = 0;
+    int    gc_scaled_transfer       = 0;   ///< agent GC: lateral-midpoint scaled velocity transfer (exact rigid rotations)   ///< agent GC: project rigid rotations out of every coarse rhs / correction (fs/fs)
+    int    gc_gca_rfix              = 0;   ///< agent GC: GCA element P radial coarse-index fix   ///< agent GC: lateral-midpoint scaled velocity transfer (exact rigid rotations)   ///< agent GC: project rigid rotations out of every coarse rhs / correction (fs/fs)
+    int mono_kmg = 0;
+    int mono_kmg_min_level = 2;
+    int mono_kmg_fixed = 0;
+    double mono_kmg_omega = 1.0;
+    double mono_kmg_wscale = 1.0;
+    int mono_kmg_order = 2;
+    int mono_kmg_steps = 1;
+    double mono_kmg_ratio = 10;
+    double mono_kmg_margin = 1.2;
+    int mono_kmg_coarse_its = 50;
+    double mono_kmg_coarse_rtol = 1e-3;
+    double mono_kmg_cpow = 0;
+    // agent BF-C: coarse-level w-BFBT pressure step of the mono cycle (see MonoSettings::cb_*)
+    int mono_cb_max_level = 0;
+    int mono_cb_min_level = 1;
+    double mono_cb_cpow = 128;
+    double mono_cb_factor = 1.5;
+    double mono_cb_ratio = 10;
+    int mono_cb_power = 10;
+    int mono_cb_coarse_its = 30;
+    double mono_cb_coarse_rtol = 1e-2;
+    int mono_cb_kcycles = 1;
+    int mono_cb_fit = 0;
+    double mono_cb_damping = 0.7;
+    int mono_coarsest_level = 1;
+    int mono_low_pre_sweeps = -1;
+    int mono_low_post_sweeps = -1;
+    int mono_low_max_level = 1000; ///< (GN/HS) low sweeps only on vl <= min(fine-2, this)
+    int mono_kd_min_level = 1000;
+    int mono_kd_max_level = 1000;
+    double mono_kd_theta = 1.0;
+    std::string mono_kd_theta_levels = "";
+    double hc_lat_gate = 0; ///< (GN, GEN, SC rule) > 0: fine kd theta levels only while the lateral neighbour ratio > this
+    int one_fs_robust = 0; ///< (GN, GEN) one-solver: 1 = robust mode always on for free slip at both boundaries
+    int one_solver = 0; ///< (GN, GEN) 1: the TARGET-GEN solver: robust-mode auto switches, relative levels, BC-dependent free-slip set
+    int mono_kd_relative = 0; ///< (GN, HC) 1: kd-min/max-level are offsets below the fine velocity level (fine - n; max >= 1000: no cap), kd-theta-levels lists fine, fine-1, ...; also --stokes-hc-robust-gca-max-level n = fine mesh level - n
+    int    mono_kd_fast  = 0; ///< agent HB: 1 = probe only subdomain-interior nodes (27 probes), band nodes copy the ratio of the nearest interior node
+    int mono_kd_layers = 0;
+    double mono_kd_lambda = 0;
+    double mono_kd_lambda_floor_s = 1.0; ///< agent HB: floor scale s, bound = max(s, estimate ratio) x fixed
+    int    mono_kd_lambda_floor = 0; ///< (GC) 1: estimated kd bound only raises the fixed one
+    int mono_coarse_smoother_order = -1;
+    int mono_fused_residual = 0;
+    int mono_float = 0; ///< T10K: 1 = monolithic multigrid cycle in single precision (outer FGMRES stays double)
+    int mono_coarse_smoother_steps = -1;
+    int mono_fine_smoother_order = -1;
+    int mono_fine_smoother_steps = -1;
+    double mono_fine_bfbt_lambda  = 0;
+    double mono_fine_bfbt_factor  = 1.2;
+    int    mono_fine_bfbt_power   = 10;
+    int    mono_fine_bfbt_sweeps  = 0;
+    double mono_hybrid_damping           = 1.0; ///< scale of the second-stage correction
+    int    mono_hybrid_log               = 0;   ///< log |r_u|, |r_p| after every stage of the first N applications
+
+    /// Run the vector kernels and grid transfers without a host fence after each kernel and fuse the
+    /// per-component vector kernels (see kernels::common::vec_fence()). Needs an in-order device queue.
+    bool async_vector_kernels = false;
+
+    /// Free-slip/free-slip only: weight of the rigid-rotation penalty eps * sum_k (m_k . u) m_k added to the
+    /// viscous block on the fine and intermediate levels, and on the coarsest level (solved by PCG, where a full
+    /// penalty keeps the system non-singular without polluting any smoother bound).
+    double penalty_epsilon        = 1e-7;
+    double penalty_epsilon_coarse = 1.0;
+    /// fs/fs: append the three global rigid rotations to the velocity deflation space.
+    bool deflate_rigid_rotations = false;
+    /// fs/fs: also project the rigid rotations out of the velocity block of the Stokes operator output,
+    /// i.e. solve P K P u = P f (zero net rotation as a constraint).
+    bool rotation_free_operator = false;
+    /// Append 34 low-degree velocity fields (degree 1-2 poloidal, degree 2 toroidal) to the deflation space.
+    bool low_degree_deflation = false;
+    /// fs/fs: Galerkin coarse space of low-degree fields for the whole Stokes system, applied around the outer
+    /// preconditioner (block or monolithic): psi_j(r) times real spherical harmonics of degree 1..coarse_space_lmax,
+    /// psi_j = radial hats on coarse_space_nodes (relative height, first 0, last 1; empty = off). Kinds (letters):
+    /// t = tangential poloidal psi grad_h Y, r = radial psi Y n (interior hats), o = toroidal psi n x grad_h Y
+    /// (degree >= 2), 1 = degree-1 toroidal without the lowest hat, p = pressure psi Y.
+    /// Mode 1 = correction before the preconditioner, 2 = after, 3 = both. Rebuilt every coarse_space_rebuild
+    /// viscosity refreshes.
+    std::string coarse_space_nodes;
+    int         coarse_space_lmax    = 2;
+    std::string coarse_space_kinds   = "trop";
+    int         coarse_space_mode    = 1;
+    int         coarse_space_rebuild = 1;
+    int         coarse_space_type    = 0; ///< 0 Galerkin Z^T K Z, 1 least squares (K Z)^T (K Z) (K symmetric)
+    /// Coarse-level viscosity from the finer level: 0 arithmetic, 1 geometric, 2 harmonic full-weighting mean.
+    int coarse_viscosity_mean = 0;
+    /// search2 CLEAN-X (cx1): gate on free slip: fraction of fine nodes stiffer than s2_stiff_ratio x their radial-layer
+    /// geometric mean above this value -> arithmetic coarse viscosity mean (0 off).
+    double s2_stiff_gate = 0;
+    double s2_stiff_ratio = 100;
+    double coarse_visc_radial_harmonic = 0; ///< (GC, GEN) > 0: coarse eta harmonic across radial fine layers whose lateral means differ by more than this ratio
+    /// agent GC: cell-local (Q0) coarse viscosity for the coarse viscous operators: 0 off (nodal full weighting),
+    /// 1 arithmetic (Galerkin energy of piecewise linear coarse fields), 2 geometric, 3 harmonic.
+    int coarse_visc_q0 = 0;
+    /// agent GC: Q0 coarse viscosity only on mesh levels <= this (absolute numbering).
+    int coarse_visc_q0_max_level = 1000;
+    /// agent GC: 1 = coarse mono pressure masses take 1/eta from the Q0 cells as well.
+    int coarse_visc_q0_pmass = 0;
+    /// agent GC: 1 = GCA levels run the fast stored-matrix kernel (baked hex matrices), 0 = slow generic path.
+    int gca_fast = 1;
+    int gca_pmass = 0;
+    int gca_bc = 0;
+    /// Outer FGMRES: LGMRES augmentation with this many previous cycle corrections (kept across solves).
+    int krylov_augmentation = 0;
 
     /// Galerkin coarse-grid approximation mode for the multigrid preconditioner of the
     /// viscous Stokes block.
@@ -964,6 +1294,11 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
     add_option_with_default(
         app, "--stokes-krylov-absolute-tolerance", parameters.stokes_solver_parameters.krylov_absolute_tolerance )
         ->group( "Stokes Solver" );
+    add_option_with_default(
+        app,
+        "--stokes-krylov-rhs-relative-tolerance",
+        parameters.stokes_solver_parameters.krylov_rhs_relative_tolerance )
+        ->group( "Stokes Solver" );
     static const std::map< std::string, MGPrecision > mg_precision_map{
         { "double", MGPrecision::DOUBLE },
         { "float", MGPrecision::FLOAT },
@@ -991,6 +1326,293 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         "--stokes-viscous-pc-num-power-iterations",
         parameters.stokes_solver_parameters.viscous_pc_num_power_iterations )
         ->group( "Stokes Solver" );
+    add_option_with_default(
+        app, "--stokes-viscous-pc-cheby-lmin", parameters.stokes_solver_parameters.viscous_pc_cheby_lmin )
+        ->group( "Stokes Solver" );
+    add_option_with_default(
+        app, "--stokes-viscous-pc-cheby-lmax", parameters.stokes_solver_parameters.viscous_pc_cheby_lmax )
+        ->group( "Stokes Solver" );
+    add_option_with_default(
+        app, "--stokes-viscous-pc-cheby-fine-order", parameters.stokes_solver_parameters.viscous_pc_cheby_fine_order )
+        ->group( "Stokes Solver" );
+    add_option_with_default(
+        app, "--stokes-viscous-pc-fine-steps", parameters.stokes_solver_parameters.viscous_pc_fine_steps )
+        ->group( "Stokes Solver" );
+    add_option_with_default(
+        app, "--stokes-viscous-pc-zero-guess", parameters.stokes_solver_parameters.viscous_pc_zero_guess )
+        ->group( "Stokes Solver" );
+    {
+        auto& sp = parameters.stokes_solver_parameters;
+        add_option_with_default( app, "--stokes-coarse-max-iterations", sp.coarse_max_iterations )
+            ->group( "Stokes Solver" );
+        add_option_with_default(
+            app, "--stokes-refresh-preconditioner-viscosity", sp.refresh_preconditioner_viscosity )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-viscous-pc-gcr-steps", sp.viscous_pc_gcr_steps )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-velocity-deflation-nodes", sp.velocity_deflation_nodes )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-chebyshev-steps", sp.schur_chebyshev_steps )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-chebyshev-lambda-max", sp.schur_chebyshev_lambda_max )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-chebyshev-ratio", sp.schur_chebyshev_ratio )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-inner-smoothing-steps", sp.schur_inner_smoothing_steps )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-laplacian-iterations", sp.schur_laplacian_iterations )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-monolithic-multigrid", sp.mono_multigrid )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-coarse-sweeps", sp.mono_coarse_sweeps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hybrid-mono-period", sp.hybrid_mono_period )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-deflation-skip-residual", sp.deflation_skip_residual )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-deflation-float-z", sp.deflation_float_z )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-lmin", sp.schur_bfbt_mg_lmin )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-lmax", sp.schur_bfbt_mg_lmax )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-order", sp.schur_bfbt_mg_order )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-power-its", sp.schur_bfbt_mg_power_its )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hybrid-mono-count", sp.hybrid_mono_count )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-smoother-order", sp.mono_smoother_order )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-smoother-steps", sp.mono_smoother_steps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-smoother-lmin", sp.mono_smoother_lmin )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-smoother-lmax", sp.mono_smoother_lmax )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kcycle-steps", sp.mono_kcycle_steps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pressure-chebyshev-steps", sp.mono_pressure_chebyshev_steps )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pressure-lambda-max", sp.mono_pressure_lambda_max )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pressure-chebyshev-ratio", sp.mono_pressure_chebyshev_ratio )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pressure-lambda-levels", sp.mono_pressure_lambda_levels )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hybrid", sp.mono_hybrid )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-precond-no-penalty", sp.precond_no_penalty )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hourglass-c", sp.hourglass_c )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-bfbt", sp.mono_fine_bfbt )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-exact-its", sp.mono_exact_its )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-exact-min-level", sp.mono_exact_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-exact-max-level", sp.mono_exact_max_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-ls-min-level", sp.mono_ls_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-ls-max-level", sp.mono_ls_max_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-ls-mode", sp.mono_ls_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-ls-scale", sp.mono_ls_scale )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-exact-rtol", sp.mono_exact_rtol )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-exact-omega", sp.mono_exact_omega )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-adaptive", sp.mono_adaptive )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-smoother-lmin-levels", sp.mono_smoother_lmin_levels )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-smoother-lmax-levels", sp.mono_smoother_lmax_levels )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-plam-est", sp.mono_plam_est )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-plam-est-its", sp.mono_plam_est_its )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-plam-est-min-level", sp.mono_plam_est_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-plam-est-floor", sp.mono_plam_est_floor )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-contrast", sp.hc_auto_contrast )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-double", sp.hc_auto_double )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-double-mono", sp.hc_auto_double_mono )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-double-gca-gate", sp.hc_auto_double_gca_gate )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-lrr-gca", sp.hc_lrr_gca )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-double-lrr", sp.hc_auto_double_lrr )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-kdfast-lat", sp.hc_kdfast_lat )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-s2-gates", sp.s2_gates )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-lrr-gca-offset", sp.hc_lrr_gca_offset )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-nbr", sp.hc_auto_nbr )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-nbr-mode", sp.hc_nbr_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-nbr-rad", sp.hc_auto_nbr_rad )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-tier3-contrast", sp.hc_tier3_contrast )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-tier3-fs-offset", sp.hc_tier3_fs_offset )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-tier3-pl-offset", sp.hc_tier3_pl_offset )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-gc-gca-min-level", sp.gc_gca_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-geo", sp.hc_auto_geo )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-auto-theta", sp.hc_auto_theta )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-coarse-mean", sp.hc_robust_coarse_mean )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-gca-max-level", sp.hc_robust_gca_max_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-pstep-ahat", sp.hc_robust_pstep_ahat )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-fine-pre", sp.hc_robust_fine_pre )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-fine-post", sp.hc_robust_fine_post )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-fine-steps", sp.hc_robust_fine_steps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-low-pre", sp.hc_robust_low_pre )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-low-post", sp.hc_robust_low_post )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-robust-coarse-space", sp.hc_robust_coarse_space )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pmass-mean", sp.mono_pmass_mean )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-line-mode", sp.mono_line_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-line-levels", sp.mono_line_levels )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-line-seg", sp.mono_line_seg )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pstep-ahat", sp.mono_pstep_ahat )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hg-mode", sp.mono_hg_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hg-dirs", sp.mono_hg_dirs )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hg-min-level", sp.mono_hg_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hg-steps", sp.mono_hg_steps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hg-envlevel", sp.mono_hg_envlevel )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hg-pstep", sp.mono_hg_pstep )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hg-damp", sp.mono_hg_damp )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-defl-pre", sp.mono_defl_pre )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pstep-ahat-levels", sp.mono_pstep_ahat_levels )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pstep-ahat-scale", sp.mono_pstep_ahat_scale )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-pre-mode", sp.mono_pre_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-post-mode", sp.mono_post_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-pre-sweeps", sp.mono_fine_pre_sweeps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-post-sweeps", sp.mono_fine_post_sweeps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-gca-max-level", sp.gca_max_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-adaptive-min-level", sp.mono_adaptive_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-adaptive-damping", sp.mono_adaptive_damping )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-log-calls", sp.mono_log_calls )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-bs-min-level", sp.mono_bs_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-bs-c", sp.mono_bs_c )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-bs-power", sp.mono_bs_power )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-sweeps", sp.mono_sweeps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-diag", sp.mono_diag )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-gc-scaled-transfer", sp.gc_scaled_transfer )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-gc-gca-rfix", sp.gc_gca_rfix )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg", sp.mono_kmg )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-min-level", sp.mono_kmg_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-fixed", sp.mono_kmg_fixed )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-omega", sp.mono_kmg_omega )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-wscale", sp.mono_kmg_wscale )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-order", sp.mono_kmg_order )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-steps", sp.mono_kmg_steps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-ratio", sp.mono_kmg_ratio )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-margin", sp.mono_kmg_margin )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-coarse-its", sp.mono_kmg_coarse_its )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-coarse-rtol", sp.mono_kmg_coarse_rtol )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kmg-cpow", sp.mono_kmg_cpow )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-max-level", sp.mono_cb_max_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-min-level", sp.mono_cb_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-cpow", sp.mono_cb_cpow )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-factor", sp.mono_cb_factor )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-ratio", sp.mono_cb_ratio )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-power", sp.mono_cb_power )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-coarse-its", sp.mono_cb_coarse_its )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-coarse-rtol", sp.mono_cb_coarse_rtol )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-kcycles", sp.mono_cb_kcycles )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-fit", sp.mono_cb_fit )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-cb-damping", sp.mono_cb_damping )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-min-level", sp.mono_kd_min_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-coarsest-level", sp.mono_coarsest_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-low-pre-sweeps", sp.mono_low_pre_sweeps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-low-post-sweeps", sp.mono_low_post_sweeps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-low-max-level", sp.mono_low_max_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-max-level", sp.mono_kd_max_level )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-theta", sp.mono_kd_theta )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-theta-levels", sp.mono_kd_theta_levels )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-relative", sp.mono_kd_relative )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-one-solver", sp.one_solver )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-hc-lat-gate", sp.hc_lat_gate )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-one-fs-robust", sp.one_fs_robust )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-fast", sp.mono_kd_fast )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-layers", sp.mono_kd_layers )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-lambda", sp.mono_kd_lambda )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-lambda-floor", sp.mono_kd_lambda_floor )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-kd-lambda-floor-s", sp.mono_kd_lambda_floor_s )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-coarse-smoother-order", sp.mono_coarse_smoother_order )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fused-residual", sp.mono_fused_residual )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-float", sp.mono_float )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-coarse-smoother-steps", sp.mono_coarse_smoother_steps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-smoother-order", sp.mono_fine_smoother_order )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-smoother-steps", sp.mono_fine_smoother_steps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-bfbt-lambda", sp.mono_fine_bfbt_lambda )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-bfbt-factor", sp.mono_fine_bfbt_factor )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-bfbt-power", sp.mono_fine_bfbt_power )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-fine-bfbt-sweeps", sp.mono_fine_bfbt_sweeps )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hybrid-damping", sp.mono_hybrid_damping )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-mono-hybrid-log", sp.mono_hybrid_log )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-laplacian-depth", sp.schur_laplacian_depth )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-laplacian-weight", sp.schur_laplacian_weight )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-mass-mode", sp.schur_mass_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-exact-iterations", sp.schur_exact_iterations )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-exact-tolerance", sp.schur_exact_tolerance )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-velocity-exact-tolerance", sp.velocity_exact_tolerance )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-velocity-exact-inner-tolerance", sp.velocity_exact_inner_tolerance )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-block-diagonal", sp.block_diagonal )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-iterations", sp.schur_bfbt_iterations )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-scaling", sp.schur_bfbt_scaling )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-boundary-left", sp.schur_bfbt_boundary_left )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-boundary-right", sp.schur_bfbt_boundary_right )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-boundary-freeslip", sp.schur_bfbt_boundary_freeslip )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-rtol", sp.schur_bfbt_rtol )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg", sp.schur_bfbt_mg )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-smoothing", sp.schur_bfbt_mg_smoothing )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-coarsest", sp.schur_bfbt_mg_coarsest )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-selftest", sp.schur_bfbt_selftest )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-ritz-diag", sp.schur_ritz_diag )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-ritz-diag-atol", sp.schur_ritz_diag_atol )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-mass-fine", sp.schur_mass_fine )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-kcoarse-weight", sp.schur_bfbt_kcoarse_weight )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-beta", sp.schur_bfbt_beta )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-wsmooth", sp.schur_bfbt_wsmooth )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-wmean", sp.schur_bfbt_wmean )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-scaling-left", sp.schur_bfbt_scaling_left )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-beta-left", sp.schur_bfbt_beta_left )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-wcoarse", sp.schur_bfbt_wcoarse )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-kcoarse-power", sp.schur_bfbt_kcoarse_power )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-kmode", sp.schur_bfbt_kmode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-fine-order", sp.schur_bfbt_mg_fine_order )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-zero-guess", sp.schur_bfbt_mg_zero_guess )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-coarse-its", sp.schur_bfbt_mg_coarse_its )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-fine-smoothing", sp.schur_bfbt_mg_fine_smoothing )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-mg-coarse-rtol", sp.schur_bfbt_mg_coarse_rtol )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-chebyshev-power-iterations", sp.schur_chebyshev_power_iterations )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-chebyshev-ritz-steps", sp.schur_chebyshev_ritz_steps )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-inner-project-rotations", sp.schur_inner_project_rotations )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-bfbt-no-penalty", sp.schur_bfbt_no_penalty )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-chebyshev-ritz-bound", sp.schur_chebyshev_ritz_bound )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-schur-chebyshev-ritz-factor", sp.schur_chebyshev_ritz_factor )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-async-vector-kernels", sp.async_vector_kernels )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-penalty-eps", sp.penalty_epsilon )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-penalty-eps-coarse", sp.penalty_epsilon_coarse )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-deflate-rigid-rotations", sp.deflate_rigid_rotations )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-rotation-free-operator", sp.rotation_free_operator )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-low-degree-deflation", sp.low_degree_deflation )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-space-nodes", sp.coarse_space_nodes )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-space-lmax", sp.coarse_space_lmax )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-space-kinds", sp.coarse_space_kinds )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-space-mode", sp.coarse_space_mode )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-space-type", sp.coarse_space_type )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-space-rebuild", sp.coarse_space_rebuild )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-viscosity-mean", sp.coarse_viscosity_mean )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-s2-stiff-gate", sp.s2_stiff_gate )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-s2-stiff-ratio", sp.s2_stiff_ratio )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-visc-radial-harmonic", sp.coarse_visc_radial_harmonic )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-visc-q0", sp.coarse_visc_q0 )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-visc-q0-pmass", sp.coarse_visc_q0_pmass )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-gca-fast", sp.gca_fast )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-gca-pmass", sp.gca_pmass )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-gca-bc", sp.gca_bc )->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-coarse-visc-q0-max-level", sp.coarse_visc_q0_max_level )
+            ->group( "Stokes Solver" );
+        add_option_with_default( app, "--stokes-krylov-augmentation", sp.krylov_augmentation )
+            ->group( "Stokes Solver" );
+    }
 
     if ( parameters.devel_parameters.extended_parameters )
     {
@@ -1154,6 +1776,13 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
                            "Stokes operator. Use --consistent-freeslip-normals-off for r̂." );
     }
 
+    // GN (GEN): a scalar option given twice takes the LAST value (instead of a CLI error), so experiment arms can append
+    // overrides to a fixed option string (e.g. ONE_SOLVER + "--stokes-mono-float 0"). Vector options keep their policy.
+    for ( auto* o : app.get_options() )
+    {
+        if ( o->get_items_expected_max() == 1 )
+            o->multi_option_policy( CLI::MultiOptionPolicy::TakeLast );
+    }
     try
     {
         app.parse( argc, argv );
@@ -1238,6 +1867,158 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         parameters.boundary_parameters.velocity_bc_surface = BoundaryConditionsParameters::VelocityBC::NO_SLIP;
     }
 
+    // (GN, TARGET-GEN) --stokes-one-solver 1: everything that used to be per-case / per-BC on the command line.
+    // Overrides the options it sets. Robust parts are switched inside the solver by the measured fine viscosity.
+    // (INFRA, search2 root B0) --stokes-one-solver 2: the plain production solver = TARGET10 final configuration selected by
+    // the BCs, without any robust-mode machinery (no kd blend, no auto switches, no coarse spaces, no line smoother).
+    if ( parameters.stokes_solver_parameters.one_solver == 2 )
+    {
+        auto&      sp   = parameters.stokes_solver_parameters;
+        const auto FS   = BoundaryConditionsParameters::VelocityBC::FREE_SLIP;
+        const bool fsfs = parameters.boundary_parameters.velocity_bc_cmb == FS &&
+                          parameters.boundary_parameters.velocity_bc_surface == FS;
+        if ( app.count( "--stokes-gca-max-level" ) == 0 )
+            sp.gca_max_level = parameters.mesh_parameters.refinement_level_mesh_max - 3; // 5 at L8 (TARGET10)
+        if ( fsfs )
+        {
+            if ( app.count( "--stokes-rotation-free-operator" ) == 0 ) sp.rotation_free_operator = true;
+            if ( app.count( "--stokes-velocity-deflation-nodes" ) == 0 ) sp.velocity_deflation_nodes = "0.75,0.8125,0.875,0.90625,0.9375,0.96875";
+            if ( app.count( "--stokes-deflation-skip-residual" ) == 0 ) sp.deflation_skip_residual = true;
+            if ( app.count( "--stokes-deflation-float-z" ) == 0 ) sp.deflation_float_z = true;
+            if ( app.count( "--stokes-mono-fine-pre-sweeps" ) == 0 ) sp.mono_fine_pre_sweeps = 2;
+            if ( app.count( "--stokes-mono-fine-post-sweeps" ) == 0 ) sp.mono_fine_post_sweeps = 2;
+            if ( app.count( "--stokes-mono-pstep-ahat" ) == 0 ) sp.mono_pstep_ahat = 1;
+            if ( app.count( "--stokes-mono-pstep-ahat-scale" ) == 0 ) sp.mono_pstep_ahat_scale = 1.5;
+        }
+        util::logroot << "\nONE-SOLVER: plain TARGET10 set (B0, no robust switches), BC set "
+                      << ( fsfs ? "free slip" : "no-slip / plates" ) << std::endl;
+    }
+    else if ( parameters.stokes_solver_parameters.one_solver )
+    {
+        auto&      sp   = parameters.stokes_solver_parameters;
+        const auto FS   = BoundaryConditionsParameters::VelocityBC::FREE_SLIP;
+        const bool fsfs = parameters.boundary_parameters.velocity_bc_cmb == FS &&
+                          parameters.boundary_parameters.velocity_bc_surface == FS;
+        // robust mode (contrast > 1.5e5): exact kd scaling on vl >= fine-2, theta 0.5, fine level theta 1;
+        // > 1e7 geometric coarse mean; lateral neighbour ratio > 1e3: GCA on all coarse levels; rfix always
+        if ( app.count( "--stokes-mono-kd-relative" ) == 0 ) sp.mono_kd_relative = 1;
+        if ( app.count( "--stokes-mono-kd-min-level" ) == 0 ) sp.mono_kd_min_level = 2;
+        if ( app.count( "--stokes-mono-kd-max-level" ) == 0 ) sp.mono_kd_max_level = 1000;
+        if ( app.count( "--stokes-mono-kd-theta" ) == 0 ) sp.mono_kd_theta = 0.5;
+        if ( app.count( "--stokes-mono-kd-fast" ) == 0 ) sp.mono_kd_fast = 3;
+        if ( app.count( "--stokes-mono-kd-theta-levels" ) == 0 ) sp.mono_kd_theta_levels = "1";
+        if ( app.count( "--stokes-gc-gca-rfix" ) == 0 ) sp.gc_gca_rfix = 1;
+        if ( app.count( "--stokes-hc-auto-contrast" ) == 0 ) sp.hc_auto_contrast = 1.5e5;
+        if ( app.count( "--stokes-hc-auto-geo" ) == 0 ) sp.hc_auto_geo = 1e7;
+        if ( app.count( "--stokes-hc-auto-nbr" ) == 0 ) sp.hc_auto_nbr = 1e3;
+        if ( app.count( "--stokes-hc-nbr-mode" ) == 0 ) sp.hc_nbr_mode = 1;
+        if ( app.count( "--stokes-hc-robust-gca-max-level" ) == 0 ) sp.hc_robust_gca_max_level = 1;
+        // base GCA levels relative to the fine level (SC: absolute 5 = fine-3 at L8, fine-4 at L9, fine-2 at L7);
+        // GN_GCA_BASE_OFFSET env for the fine-2 test arm (default 3 keeps L8 identical)
+        if ( app.count( "--stokes-gca-max-level" ) == 0 )
+        {
+            const char* e = std::getenv( "GN_GCA_BASE_OFFSET" );
+            sp.gca_max_level = parameters.mesh_parameters.refinement_level_mesh_max - ( e ? std::atoi( e ) : 3 );
+        }
+        // v1 (user: robust before fast): free slip at both boundaries -> robust mode always on (fine theta 1 and geo kept);
+        // otherwise fine theta 1 only above lateral neighbour ratio 10 (geo stays on contrast > 1e7; SC 574804) (SC: radial-only
+        // contrast on no-slip, d L8 1e4 125 -> 18 its).
+        if ( app.count( "--stokes-one-fs-robust" ) == 0 )
+            sp.one_fs_robust = 1;
+        // v2: estimated kd bound on free slip only (GC G1: J30E 147 -> 54 its; on plates it stalls J100 plates, GC round 2)
+        // v3: free slip back to the fixed bound (SC/GN: estimate stalls G5 0.35 A, 0 gives 110 its; the factor sweep 1.25/1.5/2
+        // finds no common value); plates/no-slip keep the estimate with the max rule
+        if ( app.count( "--stokes-mono-kd-lambda" ) == 0 )
+            sp.mono_kd_lambda = fsfs ? 0 : -1;
+        // v3: robust mode switches the multigrid cycle to the original double Mono unless GCA is raised (HB G3 28/28,
+        // HW craton fs, HS L9 B plates were fixed by the mono_float 0 path; HS: double under raised GCA costs 2-4x)
+        // v4: free slip double only above contrast 1e7 or layer-mean radial ratio 8 (A, thick shells stay float: A Stotz 14.4 s,
+        // G5 0.35 A converges); plates keep double whenever robust (v3: G2 plates, HB P4, B plates)
+        if ( app.count( "--stokes-hc-auto-double" ) == 0 )
+            sp.hc_auto_double = fsfs ? 0 : -1; // v4r2: free slip double only via the layer ratio (X23 fs 30 -> 43 s with 1e7, C/W +40 %)
+        if ( app.count( "--stokes-hc-auto-double-lrr" ) == 0 )
+            sp.hc_auto_double_lrr = fsfs ? 8 : 0;
+        if ( app.count( "--stokes-hc-auto-double-mono" ) == 0 )
+            sp.hc_auto_double_mono = 1;
+        // v4: the gate is off (GN 574965: Mono double under raised GCA keeps C/W within target, +30-50 %)
+        // v4: GCA gate off on free slip only (C/W fs double under GCA 7 within target); plates keep it (gate off: G2 craton
+        // plates 16 -> 97 its, G2 all plates stall, GN pl4/v4s085)
+        if ( app.count( "--stokes-hc-auto-double-gca-gate" ) == 0 )
+            sp.hc_auto_double_gca_gate = fsfs ? 0 : 1;
+        // v4: free slip, layer-mean radial ratio > 8 -> GCA fine-2 (GC 574972; always-on diverges G2 all fs, GN 574984)
+        if ( app.count( "--stokes-hc-lrr-gca" ) == 0 )
+            sp.hc_lrr_gca = 8;
+        // v4 (HS 15a38524): free slip, lateral ratio < 10 -> interior-only kd probing (P fs 7.4-8.4 -> 5.9-6.9 s, its unchanged)
+        if ( app.count( "--stokes-hc-kdfast-lat" ) == 0 )
+            sp.hc_kdfast_lat = 10;
+        // plates / no-slip: the estimate may only raise the fixed bound (GC 574861: EXP100 plates stall fixed, J100 plates
+        // stall with the plain estimate; max rule passes all); free slip needs the plain estimate (J30E 138 vs 54 its)
+        if ( !fsfs && app.count( "--stokes-mono-kd-lambda-floor" ) == 0 )
+            sp.mono_kd_lambda_floor = 1;
+        // v4 (HB 574997): soft floor max(0.85, estimate ratio) x fixed: J100 30, J100E 48, G2 all 47 its (s = 1 stalls the last two)
+        if ( !fsfs && app.count( "--stokes-mono-kd-lambda-floor-s" ) == 0 )
+            sp.mono_kd_lambda_floor_s = 0.85;
+        if ( fsfs && sp.one_fs_robust && app.count( "--stokes-hc-auto-contrast" ) == 0 )
+            sp.hc_auto_contrast = 1.0; // robust whenever the viscosity is not constant
+        if ( !fsfs && app.count( "--stokes-hc-lat-gate" ) == 0 )
+            sp.hc_lat_gate = 10;
+        // (HW G2 proposal "plates: GCA on all coarse levels in robust mode" reverted in v2: A plates 34 -> 49 its at 1e-6,
+        //  plates tails at 1e-8 stall a decade higher (HS G6). Plates keep the lateral-ratio GCA switch.)
+        // (GC) third tier: contrast > 3e8 -> GCA to fine-1 (free slip) / fine-2 (other BCs); a negative value disables
+        if ( sp.hc_tier3_contrast == 0 )
+            sp.hc_tier3_contrast = 3e8;
+        if ( fsfs )
+        {
+            // target10 free-slip set
+            if ( app.count( "--stokes-rotation-free-operator" ) == 0 ) sp.rotation_free_operator = true;
+            if ( app.count( "--stokes-velocity-deflation-nodes" ) == 0 ) sp.velocity_deflation_nodes = "0.75,0.8125,0.875,0.90625,0.9375,0.96875";
+            if ( app.count( "--stokes-deflation-skip-residual" ) == 0 ) sp.deflation_skip_residual = true;
+            if ( app.count( "--stokes-deflation-float-z" ) == 0 ) sp.deflation_float_z = true;
+            if ( app.count( "--stokes-mono-fine-pre-sweeps" ) == 0 ) sp.mono_fine_pre_sweeps = 2;
+            if ( app.count( "--stokes-mono-fine-post-sweeps" ) == 0 ) sp.mono_fine_post_sweeps = 2;
+            if ( app.count( "--stokes-mono-pstep-ahat" ) == 0 ) sp.mono_pstep_ahat = 1;
+            if ( app.count( "--stokes-mono-pstep-ahat-scale" ) == 0 ) sp.mono_pstep_ahat_scale = 1.5;
+            // robust mode only: fine 3/1 + fine smoother steps 1, low 2/2 (GC, HS), T2 x 4 hats coarse space (HW)
+            if ( app.count( "--stokes-hc-robust-fine-pre" ) == 0 ) sp.hc_robust_fine_pre = 3;
+            if ( app.count( "--stokes-hc-robust-fine-post" ) == 0 ) sp.hc_robust_fine_post = 1;
+            if ( app.count( "--stokes-hc-robust-fine-steps" ) == 0 ) sp.hc_robust_fine_steps = 1;
+            if ( app.count( "--stokes-hc-robust-low-pre" ) == 0 ) sp.hc_robust_low_pre = 2;
+            if ( app.count( "--stokes-hc-robust-low-post" ) == 0 ) sp.hc_robust_low_post = 2;
+            // (HS, L9 B Stotz breakdown) low sweeps on vl <= min(fine-2, 4): L8 bit-identical, L9 B Stotz 78-81 its
+            if ( app.count( "--stokes-mono-low-max-level" ) == 0 ) sp.mono_low_max_level = 4;
+            if ( app.count( "--stokes-coarse-space-kinds" ) == 0 ) sp.coarse_space_kinds = "o";
+            if ( app.count( "--stokes-coarse-space-lmax" ) == 0 ) sp.coarse_space_lmax = 2;
+            if ( app.count( "--stokes-coarse-space-mode" ) == 0 ) sp.coarse_space_mode = 2;
+            if ( app.count( "--stokes-coarse-space-nodes" ) == 0 ) sp.coarse_space_nodes = "0,0.5,0.9,1";
+            if ( app.count( "--stokes-hc-robust-coarse-space" ) == 0 ) sp.hc_robust_coarse_space = 1;
+            // (BF-C) thin shells: radial-line smoother on the finest level when the cell aspect ratio (lateral spacing
+            // ~1.107 r / 2^L over radial spacing (r_surf - r_cmb) / 2^(L + radial_extra_levels)) exceeds 2: radius ratio
+            // 0.8 -> 2.8 (P Stotz 30 55 -> 33 its), Earth 0.55 -> 1.2 (off: no gain there, +1.3 s). Free slip only
+            // (thin-shell plates stall with it), never on coarser levels (2 levels stall).
+            const auto&  mp     = parameters.mesh_parameters;
+            const double aspect = 1.107 * std::pow( 2.0, mp.radial_extra_levels ) /
+                                  ( 1.0 - mp.radius_cmb_m / mp.radius_surface_m );
+            if ( aspect > 2.0 )
+            {
+                sp.mono_line_mode   = 1;
+                sp.mono_line_levels = 1;
+            }
+            util::logroot << "\nONE-SOLVER: cell aspect ratio " << aspect << " -> radial-line smoother on the finest level "
+                          << ( aspect > 2.0 ? "ON" : "off" ) << std::endl;
+        }
+        else
+        {
+            // (GC) robust mode only: degree-1 toroidal x 4 hats coarse space (E23 plates plateau = 99 % T1 under the lid)
+            // agent HB: explicit options override (experiments only)
+            if ( app.count( "--stokes-coarse-space-kinds" ) == 0 ) sp.coarse_space_kinds = "c"; // v4r2 (HB kind c: plates 20/20, GN pl4/v4c)
+            if ( app.count( "--stokes-coarse-space-lmax" ) == 0 ) sp.coarse_space_lmax = 1;
+            if ( app.count( "--stokes-coarse-space-mode" ) == 0 ) sp.coarse_space_mode = 2;
+            if ( app.count( "--stokes-coarse-space-nodes" ) == 0 ) sp.coarse_space_nodes = "0,0.5,0.9,1";
+            if ( app.count( "--stokes-hc-robust-coarse-space" ) == 0 ) sp.hc_robust_coarse_space = 1;
+        }
+        util::logroot << "\nONE-SOLVER: robust auto switches on, BC set " << ( fsfs ? "free slip" : "no-slip / plates" )
+                      << std::endl;
+    }
     // Setting parameters for low-memory mode
     if ( parameters.stokes_solver_parameters.low_mem )
     {

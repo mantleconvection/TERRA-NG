@@ -1,5 +1,8 @@
 #pragma once
 
+#include <functional>
+#include <memory>
+
 #include "terra/linalg/operator.hpp"
 #include "terra/linalg/solvers/solver.hpp"
 #include "terra/linalg/vector.hpp"
@@ -208,14 +211,67 @@ class BlockTriangularPreconditioner2x2
     /// @param b Right-hand side block vector (input).
     void solve_impl( OperatorType& A, SolutionVectorType& x, const RHSVectorType& b )
     {
+        if ( *wrapper_ )
+        {
+            ( *wrapper_ )( x, b, [this]( SolutionVectorType& xx, const RHSVectorType& bb ) { solve_inner( xx, bb ); } );
+            return;
+        }
+        solve_inner( x, b );
+    }
+
+    /// Replace the block solve by f( x, b ), e.g. a monolithic multigrid cycle (shared by all copies).
+    void set_replacement( std::function< void( SolutionVectorType&, const RHSVectorType& ) > f )
+    {
+        *replacement_ = std::move( f );
+    }
+
+    /// (agent MF) use the replacement only on calls k with k % period < count (period 0: always).
+    void set_replacement_schedule( const int period, const int count )
+    {
+        *replacement_period_ = period;
+        *replacement_count_  = count;
+    }
+
+    using InnerSolve = std::function< void( SolutionVectorType&, const RHSVectorType& ) >;
+
+    /// Drop the gradient coupling: block-diagonal preconditioner diag( P11, -P22 ) (shared by all copies).
+    void set_block_diagonal( const bool on ) { *diagonal_ = on; }
+
+    /// Wrap the whole preconditioner (block solve or replacement): w( x, b, inner ) is called instead and may
+    /// call inner( x', b' ) any number of times, e.g. for a coarse-space correction (shared by all copies).
+    void set_wrapper( std::function< void( SolutionVectorType&, const RHSVectorType&, const InnerSolve& ) > w )
+    {
+        *wrapper_ = std::move( w );
+    }
+
+  private:
+    void solve_inner( SolutionVectorType& x, const RHSVectorType& b )
+    {
+        if ( *replacement_ )
+        {
+            const long k = ( *replacement_calls_ )++;
+            if ( *replacement_period_ <= 0 || ( k % *replacement_period_ ) < *replacement_count_ )
+            {
+                ( *replacement_ )( x, b );
+                return;
+            }
+        }
+
         // solve schur op
         solve( block22_preconditioner_, block22_, x.block_2(), b.block_2() );
 
-        // apply gradient op / 12Block to schur-preconditioned pressure
-        apply( block12_, x.block_2(), tmp_.block_1() );
+        if ( *diagonal_ )
+        {
+            assign( tmp_.block_1(), b.block_1() );
+        }
+        else
+        {
+            // apply gradient op / 12Block to schur-preconditioned pressure
+            apply( block12_, x.block_2(), tmp_.block_1() );
 
-        // compute velocity residual
-        lincomb( tmp_.block_1(), { 1, 1 }, { tmp_.block_1(), b.block_1() } );
+            // compute velocity residual
+            lincomb( tmp_.block_1(), { 1, 1 }, { tmp_.block_1(), b.block_1() } );
+        }
 
         // schur comp has negative sign
         lincomb( x.block_2(), { -1 }, { x.block_2() } );
@@ -224,7 +280,15 @@ class BlockTriangularPreconditioner2x2
         solve( block11_preconditioner_, block11_, x.block_1(), tmp_.block_1() );
     }
 
-  private:
+    std::shared_ptr< std::function< void( SolutionVectorType&, const RHSVectorType& ) > > replacement_ =
+        std::make_shared< std::function< void( SolutionVectorType&, const RHSVectorType& ) > >();
+    std::shared_ptr< std::function< void( SolutionVectorType&, const RHSVectorType&, const InnerSolve& ) > > wrapper_ =
+        std::make_shared< std::function< void( SolutionVectorType&, const RHSVectorType&, const InnerSolve& ) > >();
+    std::shared_ptr< bool > diagonal_ = std::make_shared< bool >( false );
+    std::shared_ptr< int >  replacement_period_ = std::make_shared< int >( 0 );
+    std::shared_ptr< int >  replacement_count_  = std::make_shared< int >( 1 );
+    std::shared_ptr< long > replacement_calls_  = std::make_shared< long >( 0 );
+
     Block11T block11_; ///< (1,1) block of operator.
     Block22T block22_; ///< (2,2) block of operator.
     Block12T block12_; ///< (1,2) block of operator.

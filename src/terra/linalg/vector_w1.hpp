@@ -165,6 +165,30 @@ class VectorW1Scalar
     /// @brief Get mutable reference to mask data.
     grid::Grid4DDataScalar< grid::NodeOwnershipFlag >& mask_data() { return mask_data_; }
 
+    /// @brief Fused classical Gram-Schmidt support (flat contiguous storage only).
+    bool multi_gs_available() const
+    {
+        return grid_data_.span_is_contiguous() && mask_data_.span_is_contiguous() &&
+               mask_data_.span() == grid_data_.span();
+    }
+    /// @brief out[i] = local (unreduced) owned-node dot of *this with xs[i].
+    void multi_dot_local( const std::vector< const VectorW1Scalar* >& xs, double* out ) const
+    {
+        std::vector< std::array< const ScalarType*, 1 > > ys;
+        for ( auto* x : xs )
+            ys.push_back( { x->grid_data_.data() } );
+        kernels::common::masked_multi_dot_local< ScalarType, grid::NodeOwnershipFlag, 1 >(
+            { grid_data_.data() }, ys, mask_data_.data(), grid::NodeOwnershipFlag::OWNED, grid_data_.span(), out );
+    }
+    /// @brief *this += sum_i c[i] xs[i].
+    void multi_axpy( const std::vector< double >& c, const std::vector< const VectorW1Scalar* >& xs )
+    {
+        std::vector< std::array< const ScalarType*, 1 > > ys;
+        for ( auto* x : xs )
+            ys.push_back( { x->grid_data_.data() } );
+        kernels::common::multi_axpy< ScalarType, 1 >( { grid_data_.data() }, ys, c, grid_data_.span() );
+    }
+
     /// @brief MPI communicator this vector's reductions run on.
     MPI_Comm comm() const { return comm_; }
 
@@ -328,6 +352,48 @@ class VectorW1Vec
     const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >& mask_data() const { return mask_data_; }
     /// @brief Get mutable reference to mask data.
     grid::Grid4DDataScalar< grid::NodeOwnershipFlag >& mask_data() { return mask_data_; }
+
+    /// @brief Fused classical Gram-Schmidt support (flat contiguous storage only).
+    bool multi_gs_available() const
+    {
+        for ( int d = 0; d < VecDim; ++d )
+            if ( !grid_data_.comp_[d].span_is_contiguous() || grid_data_.comp_[d].span() != mask_data_.span() )
+                return false;
+        return mask_data_.span_is_contiguous();
+    }
+    /// @brief out[i] = local (unreduced) owned-node dot of *this with xs[i].
+    void multi_dot_local( const std::vector< const VectorW1Vec* >& xs, double* out ) const
+    {
+        std::vector< std::array< const ScalarType*, VecDim > > ys;
+        for ( auto* x : xs )
+        {
+            std::array< const ScalarType*, VecDim > a;
+            for ( int d = 0; d < VecDim; ++d )
+                a[d] = x->grid_data_.comp_[d].data();
+            ys.push_back( a );
+        }
+        std::array< const ScalarType*, VecDim > me;
+        for ( int d = 0; d < VecDim; ++d )
+            me[d] = grid_data_.comp_[d].data();
+        kernels::common::masked_multi_dot_local< ScalarType, grid::NodeOwnershipFlag, VecDim >(
+            me, ys, mask_data_.data(), grid::NodeOwnershipFlag::OWNED, mask_data_.span(), out );
+    }
+    /// @brief *this += sum_i c[i] xs[i].
+    void multi_axpy( const std::vector< double >& c, const std::vector< const VectorW1Vec* >& xs )
+    {
+        std::vector< std::array< const ScalarType*, VecDim > > ys;
+        for ( auto* x : xs )
+        {
+            std::array< const ScalarType*, VecDim > a;
+            for ( int d = 0; d < VecDim; ++d )
+                a[d] = x->grid_data_.comp_[d].data();
+            ys.push_back( a );
+        }
+        std::array< ScalarType*, VecDim > me;
+        for ( int d = 0; d < VecDim; ++d )
+            me[d] = grid_data_.comp_[d].data();
+        kernels::common::multi_axpy< ScalarType, VecDim >( me, ys, c, mask_data_.span() );
+    }
 
     /// @brief MPI communicator this vector's reductions run on.
     MPI_Comm comm() const { return comm_; }

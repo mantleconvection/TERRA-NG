@@ -1,6 +1,7 @@
 
 
 #pragma once
+#include "kernels/common/grid_operations.hpp"
 
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
@@ -66,7 +67,7 @@ class ProlongationConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
     }
 
     KOKKOS_INLINE_FUNCTION void
@@ -112,6 +113,7 @@ class ProlongationVecConstant
 
     grid::Grid4DDataVec< ScalarType, VecDim > src_;
     grid::Grid4DDataVec< ScalarType, VecDim > dst_;
+    Kokkos::View< double*** >                 lat_scale_; // agent GC
 
   public:
     explicit ProlongationVecConstant(
@@ -128,6 +130,7 @@ class ProlongationVecConstant
 
         src_ = src.grid_data();
         dst_ = dst.grid_data();
+        lat_scale_ = wedge::shell::gc_find_lateral_scale( dst_.extent( 0 ), dst_.extent( 1 ), dst_.extent( 2 ) );
 
         if ( src_.extent( 0 ) != dst_.extent( 0 ) )
         {
@@ -155,7 +158,7 @@ class ProlongationVecConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
     }
 
     KOKKOS_INLINE_FUNCTION void
@@ -178,7 +181,8 @@ class ProlongationVecConstant
                  fine_stencil_y < dst_.extent( 2 ) && fine_stencil_r >= 0 && fine_stencil_r < dst_.extent( 3 ) )
             {
                 const auto weight = wedge::shell::prolongation_constant_weight< ScalarType >(
-                    fine_stencil_x, fine_stencil_y, fine_stencil_r, x_coarse, y_coarse, r_coarse );
+                    fine_stencil_x, fine_stencil_y, fine_stencil_r, x_coarse, y_coarse, r_coarse ) *
+                                   ( lat_scale_.extent( 0 ) ? ScalarType( lat_scale_( local_subdomain_id, fine_stencil_x, fine_stencil_y ) ) : ScalarType( 1 ) );
 
                 for ( int d = 0; d < VecDim; ++d )
                 {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kokkos_Core.hpp>
+#include "kernels/common/grid_operations.hpp"
 
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
@@ -98,7 +99,7 @@ class RestrictionLinear
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 
@@ -332,7 +333,7 @@ class RestrictionVecLinear
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 

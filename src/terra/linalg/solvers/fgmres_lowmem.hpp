@@ -62,6 +62,17 @@ class FGMRESLowMem
     void set_tag( const std::string& tag ) { tag_ = tag; }
     void set_restart( int m ) { options_.restart = std::max( 1, m ); }
 
+    /// @brief Change the stopping criteria of subsequent solves.
+    void set_stopping_criteria(
+        const ScalarType relative_residual_tolerance,
+        const ScalarType absolute_residual_tolerance,
+        const int        max_iterations )
+    {
+        options_.relative_residual_tolerance = relative_residual_tolerance;
+        options_.absolute_residual_tolerance = absolute_residual_tolerance;
+        options_.max_iterations              = std::max( 1, max_iterations );
+    }
+
     void solve_impl( OperatorType& A, SolutionVectorType& x, const RHSVectorType& b )
     {
         util::Timer timer_fgmres_solve( "fgmres_solve" );
@@ -116,9 +127,12 @@ class FGMRESLowMem
         std::vector< ScalarType >                                   cs( m_req + 1, 0 ), sn( m_req + 1, 0 );
 
         int total_iters = 0;
+        int bd_consec   = 0; // (s10) consecutive breakdown / stagnation cycles
 
         while ( total_iters < options_.max_iterations )
         {
+            bool             cycle_bd    = false;
+            const ScalarType beta_cycle0 = beta0;
             // V_0 = r / ||r||   (compute in double, store as reduced precision)
             lincomb( v_work, { 1.0 / beta0 }, { r } );
             convert( v_work, basis_[offV + 0] );
@@ -175,6 +189,8 @@ class FGMRESLowMem
                 {
                     H( j + 1, j ) = 0;
                     inner_its     = j + 1;
+                    cycle_bd      = true;
+                    if ( bd_consec == 0 )
                     util::logroot << "FGMRESLowMem: Arnoldi breakdown. Restarting. (total_iters = " << total_iters
                                   << ", j = " << j << ")" << std::endl;
                     break;
@@ -210,6 +226,7 @@ class FGMRESLowMem
                     if ( std::abs( H( j, j ) ) < std::numeric_limits< ScalarType >::epsilon() )
                     {
                         inner_its = j;
+                        cycle_bd  = true;
                         util::logroot << "FGMRESLowMem: Stagnation after Givens. Restarting. (total_iters = "
                                       << total_iters << ", j = " << j << ")" << std::endl;
                         break;
@@ -294,6 +311,18 @@ class FGMRESLowMem
             {
                 return;
             }
+            if ( cycle_bd )
+            {
+                ++bd_consec;
+                if ( !( beta0 < beta_cycle0 ) || bd_consec >= 2 )
+                {
+                    util::logroot << "FGMRESLowMem: stopping after " << bd_consec
+                                  << " breakdown restart(s), residual " << beta0 / initial_residual << std::endl;
+                    return;
+                }
+            }
+            else
+                bd_consec = 0;
         }
     }
 

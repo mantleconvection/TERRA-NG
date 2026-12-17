@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <tuple>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "grid/shell/spherical_shell.hpp"
 #include "terra/communication/buffer_copy_kernels.hpp"
 #include "terra/communication/shell/communication.hpp"
+#include "kernels/common/grid_operations.hpp"
 #include "util/timer.hpp"
 
 namespace terra::communication::shell {
@@ -316,6 +318,27 @@ void launch_unpack_chunks_batched(
 //   longer used by this fully batched plan.
 // - It does not depend on send_buffers_ (your argument is unused currently anyway).
 //
+/// T10K: fused exchange (TERRA_COMM_FUSED): all remote ranks packed by ONE kernel into one flat send buffer and,
+/// after MPI_Waitall, unpacked by ONE kernel (instead of one pack and one unpack kernel per neighbour rank with
+/// MPI_Waitany overlap). 0 = off, 1 = always, n > 1 = only if the total remote receive size is below n scalars
+/// (latency-bound coarse levels). The unpack reduces with atomics either way: same sums, other order.
+inline long g_comm_fused = []() {
+    const char* e = std::getenv( "TERRA_COMM_FUSED" );
+    return e ? std::atol( e ) : 1L; // default on (T10K: -10 % on the mono cycle, PVC)
+}();
+inline long g_comm_host_stage = []() {
+    const char* e = std::getenv( "TERRA_COMM_HOST_STAGE" ); // stage MPI buffers on the host below this many scalars
+    return e ? std::atol( e ) : 0L;
+}();
+inline int g_comm_persistent = []() {
+    const char* e = std::getenv( "TERRA_COMM_PERSISTENT" ); // persistent MPI requests + MPI_Startall (fused mode)
+    return e ? std::atoi( e ) : 0;
+}();
+inline int g_comm_nofence = []() {
+    const char* e = std::getenv( "TERRA_COMM_NOFENCE" );
+    return e ? std::atoi( e ) : 1;
+}();
+
 template < class GridDataType >
 class ShellBoundaryCommPlan
 {
@@ -324,6 +347,11 @@ class ShellBoundaryCommPlan
     static constexpr int VecDim = grid::grid_data_vec_dim< GridDataType >();
     using memory_space          = typename GridDataType::memory_space;
     using rank_buffer_view      = Kokkos::View< ScalarType*, memory_space >;
+#ifdef KOKKOS_ENABLE_SYCL
+    using host_stage_view = Kokkos::View< ScalarType*, Kokkos::SYCLHostUSMSpace >;
+#else
+    using host_stage_view = Kokkos::View< ScalarType*, Kokkos::HostSpace >;
+#endif
 
     explicit ShellBoundaryCommPlan( const grid::shell::DistributedDomain& domain, bool enable_local_comm = true )
         : domain_( &domain ), enable_local_comm_( enable_local_comm )
@@ -344,23 +372,41 @@ class ShellBoundaryCommPlan
         // now uses its own flat local scratch buffer and the per-rank buffers.
         (void)boundary_recv_buffers;
 
-        post_irecvs_();
+        const bool fused = g_comm_fused == 1 || ( g_comm_fused > 1 && recv_flat_total_ < g_comm_fused );
+        // T10K (fused, TERRA_COMM_NOFENCE=1 default): no host fence at the end of the exchange in async mode; the
+        // receives are posted after the pack fence instead, which also guarantees that the previous exchange's
+        // unpack kernel (in-order queue) has finished reading the receive buffer before MPI may overwrite it.
+        const bool late_irecv = fused && g_comm_nofence && kernels::common::g_vec_nofence;
+        if ( !late_irecv )
+            post_irecvs_();
 
         // Local and remote packing both read the original grid state.  Keep
         // those reads in the packing phase before any reduction modifies data.
-        pack_local_( data );
-        pack_remote_sends_( data );
+        if ( fused )
+            pack_remote_sends_fused_( data ); // remote and local chunks
+        else
+        {
+            pack_local_( data );
+            pack_remote_sends_( data );
+        }
 
+        if ( late_irecv )
+            post_irecvs_();
         post_isends_();
 
         // Reduce the snapshotted local chunks while MPI progresses.
-        unpack_local_( data, reduction );
+        if ( !fused )
+            unpack_local_( data, reduction );
 
         // Waitany loop: for each remote recv as it lands, unpack its chunks
         // directly from the flat per-rank recv buffer. Sends are drained at end.
-        wait_and_unpack_remote_( data, reduction );
+        if ( fused )
+            wait_and_unpack_remote_fused_( data, reduction );
+        else
+            wait_and_unpack_remote_( data, reduction );
 
-        Kokkos::fence();
+        if ( !late_irecv )
+            Kokkos::fence();
     }
 
     // Optional: if domain topology changes (rare), rebuild everything.
@@ -589,27 +635,123 @@ class ShellBoundaryCommPlan
         send_rank_buffers_.clear();
         recv_rank_buffers_.clear();
 
+        // One flat buffer per direction; the per-rank buffers are contiguous slices of it (fused exchange).
+        send_base_.clear();
+        recv_base_.clear();
+        long send_flat = 0, recv_flat = 0;
+        for ( const auto& [rank, total] : send_total_by_rank_ )
+            if ( total > 0 )
+            {
+                send_base_[rank] = static_cast< int >( send_flat );
+                send_flat += total;
+            }
+        for ( const auto& [rank, total] : recv_total_by_rank_ )
+            if ( total > 0 )
+            {
+                recv_base_[rank] = static_cast< int >( recv_flat );
+                recv_flat += total;
+            }
+        // big_ = [ remote sends | remote receives | local snapshot ]: one pack and one unpack kernel in fused mode.
+        send_flat_size_  = send_flat;
+        recv_flat_size_  = recv_flat;
+        big_             = rank_buffer_view( "comm_plan_flat", std::max( 1L, send_flat + recv_flat + local_total_ ) );
+        send_flat_       = Kokkos::subview( big_, Kokkos::make_pair( 0L, std::max( 1L, send_flat ) ) );
+        recv_flat_       = Kokkos::subview( big_, Kokkos::make_pair( send_flat, send_flat + std::max( 1L, recv_flat ) ) );
+        recv_flat_total_ = recv_flat;
+        host_stage_ = g_comm_host_stage > 0 && g_comm_fused == 1 && ( send_flat + recv_flat ) > 0 &&
+                      ( send_flat + recv_flat ) < g_comm_host_stage;
+        if ( host_stage_ )
+            host_sr_ = host_stage_view( "comm_plan_host_stage", send_flat + recv_flat );
         for ( const auto& [rank, total] : send_total_by_rank_ )
         {
             if ( total > 0 )
-                send_rank_buffers_[rank] = rank_buffer_view( "rank_send_buffer", total );
+                send_rank_buffers_[rank] = Kokkos::subview(
+                    send_flat_, Kokkos::make_pair( send_base_[rank], send_base_[rank] + total ) );
         }
         for ( const auto& [rank, total] : recv_total_by_rank_ )
         {
             if ( total > 0 )
-                recv_rank_buffers_[rank] = rank_buffer_view( "rank_recv_buffer", total );
+                recv_rank_buffers_[rank] = Kokkos::subview(
+                    recv_flat_, Kokkos::make_pair( recv_base_[rank], recv_base_[rank] + total ) );
         }
 
         if ( local_total_ > 0 )
-            local_buffer_ = rank_buffer_view( "local_comm_buffer", local_total_ );
+            local_buffer_ = Kokkos::subview(
+                big_, Kokkos::make_pair( send_flat + recv_flat, send_flat + recv_flat + long( local_total_ ) ) );
         else
             local_buffer_ = rank_buffer_view();
 
+        if ( pers_send_init_ )
+            for ( int k = 0; k < send_req_count_; ++k )
+                MPI_Request_free( &data_send_requests_[k] );
+        if ( pers_recv_init_ )
+            for ( int k = 0; k < recv_req_count_; ++k )
+                MPI_Request_free( &data_recv_requests_[k] );
+        pers_send_init_ = pers_recv_init_ = false;
         data_send_requests_.resize( send_rank_buffers_.size() );
         data_recv_requests_.resize( recv_rank_buffers_.size() );
         recv_request_ranks_.resize( recv_rank_buffers_.size() );
 
         build_device_chunks_();
+        build_fused_chunks_();
+    }
+
+    /// Fused exchange: remote + local chunks in one pack and one unpack list, offsets relative to big_.
+    void build_fused_chunks_()
+    {
+        const long S = send_flat_size_, Rr = recv_flat_size_;
+        std::size_t ns = 0, nr = 0;
+        for ( const auto& [rank, v] : send_pack_chunks_device_ )
+            ns += v.extent( 0 );
+        for ( const auto& [rank, v] : recv_unpack_chunks_device_ )
+            nr += v.extent( 0 );
+        const std::size_t nl = local_total_ > 0 ? local_pack_chunks_device_.extent( 0 ) : 0;
+        send_pack_all_   = device_pack_chunk_view( "pack_all", std::max< std::size_t >( 1, ns + nl ) );
+        recv_unpack_all_ = device_unpack_chunk_view( "unpack_all", std::max< std::size_t >( 1, nr + nl ) );
+        n_send_all_      = static_cast< int >( ns + nl );
+        n_recv_all_      = static_cast< int >( nr + nl );
+        auto        hs   = Kokkos::create_mirror_view( send_pack_all_ );
+        auto        hr   = Kokkos::create_mirror_view( recv_unpack_all_ );
+        std::size_t a    = 0;
+        for ( const auto& [rank, v] : send_pack_chunks_device_ )
+        {
+            auto hv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), v );
+            for ( std::size_t i = 0; i < hv.extent( 0 ); ++i, ++a )
+            {
+                hs( a ) = hv( i );
+                hs( a ).offset += send_base_.at( rank );
+            }
+        }
+        if ( nl > 0 )
+        {
+            auto hv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), local_pack_chunks_device_ );
+            for ( std::size_t i = 0; i < nl; ++i, ++a )
+            {
+                hs( a ) = hv( i );
+                hs( a ).offset += static_cast< int >( S + Rr );
+            }
+        }
+        a = 0;
+        for ( const auto& [rank, v] : recv_unpack_chunks_device_ )
+        {
+            auto hv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), v );
+            for ( std::size_t i = 0; i < hv.extent( 0 ); ++i, ++a )
+            {
+                hr( a ) = hv( i );
+                hr( a ).offset += static_cast< int >( S ) + recv_base_.at( rank );
+            }
+        }
+        if ( nl > 0 )
+        {
+            auto hv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), local_unpack_chunks_device_ );
+            for ( std::size_t i = 0; i < nl; ++i, ++a )
+            {
+                hr( a ) = hv( i );
+                hr( a ).offset += static_cast< int >( S + Rr );
+            }
+        }
+        Kokkos::deep_copy( send_pack_all_, hs );
+        Kokkos::deep_copy( recv_unpack_all_, hr );
     }
 
     void build_device_chunks_()
@@ -853,22 +995,40 @@ class ShellBoundaryCommPlan
     {
         util::Timer timer( "ShellBoundaryCommPlan::post_irecvs" );
 
+        const bool pers = g_comm_persistent && g_comm_fused == 1 && !host_stage_;
+        if ( pers && pers_recv_init_ )
+        {
+            if ( recv_req_count_ > 0 )
+                MPI_Startall( recv_req_count_, data_recv_requests_.data() );
+            return;
+        }
         int i = 0;
         for ( const auto& [rank, buf] : recv_rank_buffers_ )
         {
             const int total_sz = static_cast< int >( buf.extent( 0 ) );
-            MPI_Irecv(
-                buf.data(),
-                total_sz,
-                mpi::mpi_datatype< ScalarType >(),
-                rank,
-                MPI_TAG_BOUNDARY_DATA,
-                domain_->comm(),
-                &data_recv_requests_[i] );
+            if ( pers )
+                MPI_Recv_init(
+                    buf.data(), total_sz, mpi::mpi_datatype< ScalarType >(), rank, MPI_TAG_BOUNDARY_DATA,
+                    domain_->comm(), &data_recv_requests_[i] );
+            else
+                MPI_Irecv(
+                    host_stage_ ? host_sr_.data() + ( buf.data() - big_.data() ) : buf.data(),
+                    total_sz,
+                    mpi::mpi_datatype< ScalarType >(),
+                    rank,
+                    MPI_TAG_BOUNDARY_DATA,
+                    domain_->comm(),
+                    &data_recv_requests_[i] );
             recv_request_ranks_[i] = rank;
             ++i;
         }
         recv_req_count_ = i;
+        if ( pers )
+        {
+            pers_recv_init_ = true;
+            if ( recv_req_count_ > 0 )
+                MPI_Startall( recv_req_count_, data_recv_requests_.data() );
+        }
     }
 
     void pack_local_( const GridDataType& data ) const
@@ -908,25 +1068,77 @@ class ShellBoundaryCommPlan
         Kokkos::fence( "pack_rank_send_buffers" );
     }
 
+    void pack_remote_sends_fused_( const GridDataType& data ) const
+    {
+        util::Timer timer( "ShellBoundaryCommPlan::pack_remote" );
+        if ( n_send_all_ > 0 )
+            detail::launch_pack_chunks_batched< VecDim >(
+                "pack_all_fused", data, big_, Kokkos::subview( send_pack_all_, Kokkos::make_pair( 0, n_send_all_ ) ) );
+        Kokkos::fence( "pack_rank_send_buffers" );
+        if ( host_stage_ && send_flat_size_ > 0 )
+            Kokkos::deep_copy(
+                Kokkos::subview( host_sr_, Kokkos::make_pair( 0L, long( send_flat_size_ ) ) ),
+                Kokkos::subview( big_, Kokkos::make_pair( 0L, long( send_flat_size_ ) ) ) );
+    }
+
+    void wait_and_unpack_remote_fused_( const GridDataType& data, CommunicationReduction reduction ) const
+    {
+        util::Timer timer( "ShellBoundaryCommPlan::waitall" );
+        if ( recv_req_count_ > 0 )
+            MPI_Waitall( recv_req_count_, data_recv_requests_.data(), MPI_STATUSES_IGNORE );
+        if ( host_stage_ && recv_flat_size_ > 0 )
+        {
+            const auto r = Kokkos::make_pair( long( send_flat_size_ ), long( send_flat_size_ + recv_flat_size_ ) );
+            Kokkos::deep_copy( Kokkos::subview( big_, r ), Kokkos::subview( host_sr_, r ) );
+        }
+        if ( n_recv_all_ > 0 )
+            detail::launch_unpack_chunks_batched< VecDim >(
+                "unpack_all_fused",
+                data,
+                big_,
+                Kokkos::subview( recv_unpack_all_, Kokkos::make_pair( 0, n_recv_all_ ) ),
+                reduction );
+        if ( send_req_count_ > 0 )
+            MPI_Waitall( send_req_count_, data_send_requests_.data(), MPI_STATUSES_IGNORE );
+    }
+
     void post_isends_() const
     {
         util::Timer timer( "ShellBoundaryCommPlan::post_isends" );
 
+        const bool pers = g_comm_persistent && g_comm_fused == 1 && !host_stage_;
+        if ( pers && pers_send_init_ )
+        {
+            if ( send_req_count_ > 0 )
+                MPI_Startall( send_req_count_, data_send_requests_.data() );
+            return;
+        }
         int i = 0;
         for ( const auto& [rank, buf] : send_rank_buffers_ )
         {
             const int total_sz = static_cast< int >( buf.extent( 0 ) );
-            MPI_Isend(
-                buf.data(),
-                total_sz,
-                mpi::mpi_datatype< ScalarType >(),
-                rank,
-                MPI_TAG_BOUNDARY_DATA,
-                domain_->comm(),
-                &data_send_requests_[i] );
+            if ( pers )
+                MPI_Send_init(
+                    buf.data(), total_sz, mpi::mpi_datatype< ScalarType >(), rank, MPI_TAG_BOUNDARY_DATA,
+                    domain_->comm(), &data_send_requests_[i] );
+            else
+                MPI_Isend(
+                    host_stage_ ? host_sr_.data() + ( buf.data() - big_.data() ) : buf.data(),
+                    total_sz,
+                    mpi::mpi_datatype< ScalarType >(),
+                    rank,
+                    MPI_TAG_BOUNDARY_DATA,
+                    domain_->comm(),
+                    &data_send_requests_[i] );
             ++i;
         }
         send_req_count_ = i;
+        if ( pers )
+        {
+            pers_send_init_ = true;
+            if ( send_req_count_ > 0 )
+                MPI_Startall( send_req_count_, data_send_requests_.data() );
+        }
     }
 
     // Unpack/reduce the snapshotted local chunks in one kernel.  This remains a
@@ -1042,6 +1254,18 @@ class ShellBoundaryCommPlan
     mutable std::vector< mpi::MPIRank > recv_request_ranks_;
     mutable int                         send_req_count_ = 0;
     mutable int                         recv_req_count_ = 0;
+    mutable bool                        pers_send_init_ = false, pers_recv_init_ = false;
+
+    // Fused exchange (TERRA_COMM_FUSED)
+    rank_buffer_view              big_, send_flat_, recv_flat_;
+    host_stage_view               host_sr_;
+    bool                          host_stage_ = false;
+    long                          send_flat_size_ = 0, recv_flat_size_ = 0;
+    long                          recv_flat_total_ = 0;
+    std::map< mpi::MPIRank, int > send_base_, recv_base_;
+    device_pack_chunk_view        send_pack_all_;
+    device_unpack_chunk_view      recv_unpack_all_;
+    int                           n_send_all_ = 0, n_recv_all_ = 0;
 };
 
 // --------------------------------------------------------------------------------------

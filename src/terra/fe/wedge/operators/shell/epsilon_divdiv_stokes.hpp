@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "communication/shell/communication.hpp"
 #include "divergence_kerngen.hpp"
 #include "epsilon_divdiv.hpp"
@@ -36,7 +38,16 @@ class EpsDivDivStokes
 
     bool diagonal_;
 
+    // Optional projection of the velocity part of the output (e.g. rigid rotations for fs/fs).
+    std::function< void( linalg::VectorW1Vec< ScalarT, VecDim >& ) > velocity_output_projection_;
+
   public:
+    /// Apply f to the (communicated) velocity block of every output: K~ = P K for a projector P.
+    void set_velocity_output_projection( std::function< void( linalg::VectorW1Vec< ScalarT, VecDim >& ) > f )
+    {
+        velocity_output_projection_ = std::move( f );
+    }
+
     EpsDivDivStokes(
         const grid::shell::DistributedDomain&                           domain_fine,
         const grid::shell::DistributedDomain&                           domain_coarse,
@@ -73,6 +84,8 @@ class EpsDivDivStokes
         {
             apply( B_T_, src.block_2(), dst.block_1() );
             apply( B_, src.block_1(), dst.block_2() );
+            if ( velocity_output_projection_ )
+                velocity_output_projection_( dst.block_1() );
         }
 
         A_.set_operator_apply_and_communication_modes(

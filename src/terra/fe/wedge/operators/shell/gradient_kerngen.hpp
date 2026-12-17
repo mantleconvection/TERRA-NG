@@ -1,4 +1,8 @@
 #pragma once
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include "kernels/common/grid_operations.hpp"
 
 /// @file  gradient_kerngen.hpp
 /// @brief Team-based matrix-free Gradient operator for the spherical shell,
@@ -49,6 +53,18 @@
 #include "util/timer.hpp"
 
 namespace terra::fe::wedge::operators::shell {
+#ifndef TERRA_T10K_GB_FENCE
+#define TERRA_T10K_GB_FENCE
+inline int g_gb_fence = []() {
+    const char* e = std::getenv( "TERRA_GB_FENCE" );
+    return e ? std::atoi( e ) : 0;
+}();
+inline int g_gb_prof = []() {
+    const char* e = std::getenv( "TERRA_EDD_PROF" );
+    return e ? std::atoi( e ) : 0;
+}();
+#endif
+
 
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
@@ -90,6 +106,7 @@ class GradientKerngen
     grid::Grid3DDataVec< ScalarT, 3 > normals_surface_;
     // false: free-slip uses r̂ (original code paths), see set_freeslip_normals().
     bool custom_freeslip_normals_ = false;
+    bool skip_zero_tiles_         = false; ///< (s10) see set_skip_zero_tiles()
 
     BoundaryConditions bcs_;
 
@@ -198,6 +215,10 @@ class GradientKerngen
 
     bool has_custom_freeslip_normals() const { return custom_freeslip_normals_; }
 
+    /// (search2 s10) fast path: a team whose coarse pressure tile is identically zero adds nothing and returns at once
+    /// (exact: its contributions are zeros). Meant for sparse probe vectors (kd setup); default off.
+    void set_skip_zero_tiles( const bool on ) { skip_zero_tiles_ = on; }
+
     void set_operator_apply_and_communication_modes(
         const linalg::OperatorApplyMode         operator_apply_mode,
         const linalg::OperatorCommunicationMode operator_communication_mode )
@@ -249,12 +270,15 @@ class GradientKerngen
                 } );
         }
 
+        // T10K: the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
+        // a host fence here only adds latency (TERRA_GB_FENCE=1 restores it).
+        if ( g_gb_fence || g_gb_prof || !terra::kernels::common::g_vec_nofence )
         Kokkos::fence();
         timer_kernel.stop();
 
         if ( operator_communication_mode_ == linalg::OperatorCommunicationMode::CommunicateAdditively )
         {
-            util::Timer timer_comm( "gradient_comm" );
+            util::Timer timer_comm( g_gb_prof ? "gradient_comm_L" + std::to_string( hex_lat_ ) : std::string( "gradient_comm" ) );
             terra::communication::shell::send_recv_with_plan( comm_plan_, dst_, recv_buffers_ );
         }
     }
@@ -270,7 +294,7 @@ class GradientKerngen
         const int nlev_c = ( r_tile_block_ / 2 ) + 1;
         // coords_sh(nxy,3) + r_sh(nlev) + p_sh(nxy_c, nlev_c)
         const size_t nscalars = size_t( nxy ) * 3 + size_t( nlev ) + size_t( nxy_c ) * nlev_c;
-        return sizeof( ScalarType ) * nscalars;
+        return sizeof( double ) * nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
     }
 
   private:
@@ -439,7 +463,7 @@ class GradientKerngen
 
                     for ( int bn = 0; bn < 3; ++bn )
                     {
-                        dense::Vec< double, 3 > normal;
+                        dense::Vec< ScalarT, 3 > normal; // T10K: ScalarT (float instantiation)
                         if ( custom_freeslip_normals_ )
                         {
                             const auto& normals = at_cmb ? normals_cmb_ : normals_surface_;
@@ -487,8 +511,9 @@ class GradientKerngen
             A[wedge].hadamard_product( boundary_mask );
 
         dense::Vec< ScalarT, 18 > dst_loc[num_wedges_per_hex_cell];
-        dst_loc[0] = A[0] * src[0];
-        dst_loc[1] = A[1] * src[1];
+        // Geometric pairing: the centre sub-triangle (lateral index 3) lies in the other coarse wedge.
+        dst_loc[0] = A[0] * src[fine_lateral_wedge_idx( x_cell, y_cell, 0 ) == 3 ? 1 : 0];
+        dst_loc[1] = A[1] * src[fine_lateral_wedge_idx( x_cell, y_cell, 1 ) == 3 ? 0 : 1];
 
         if ( freeslip_reorder )
         {
@@ -607,6 +632,21 @@ class GradientKerngen
 
         team.team_barrier();
 
+        if ( skip_zero_tiles_ )
+        {
+            int any = 0;
+            Kokkos::parallel_reduce(
+                Kokkos::TeamThreadRange( team, total_coarse ),
+                [&]( int t, int& a ) {
+                    const int node_c = t / nlev_c;
+                    if ( p_sh( node_c, t - node_c * nlev_c ) != 0.0 )
+                        a = 1;
+                },
+                Kokkos::Max< int >( any ) );
+            if ( any == 0 )
+                return;
+        }
+
         // One cell per team thread on a device; on the host the single team thread walks the whole tile.
         for_each_tile_cell( team, team_size_, [&]( const int cell ) {
             const int tr     = cell % r_tile_;
@@ -720,9 +760,10 @@ class GradientKerngen
 #pragma unroll
                     for ( int j = 0; j < num_nodes_per_wedge; ++j )
                     {
-                        const int cddx = WEDGE_NODE_OFF[w][j][0];
-                        const int cddy = WEDGE_NODE_OFF[w][j][1];
-                        const int cddr = WEDGE_NODE_OFF[w][j][2];
+                    const int cw   = ( fine_lat_wedge == 3 ) ? 1 - w : w; // geometric pairing
+                    const int cddx = WEDGE_NODE_OFF[cw][j][0];
+                    const int cddy = WEDGE_NODE_OFF[cw][j][1];
+                    const int cddr = WEDGE_NODE_OFF[cw][j][2];
                         const int nidc = node_id_c( cxc_in_tile + cddx, cyc_in_tile + cddy );
                         const int lvlc = crc_in_tile + cddr;
                         const double pj = p_sh( nidc, lvlc );

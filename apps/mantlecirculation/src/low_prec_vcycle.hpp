@@ -123,6 +123,16 @@ class LowPrecVCycle : public linalg::solvers::VelocityPrecHandle< ViscousDouble 
                 smoother_tmps,
                 prm.stokes_solver_parameters.viscous_pc_num_smoothing_steps_prepost,
                 prm.stokes_solver_parameters.viscous_pc_num_power_iterations );
+            // agent MP: the double V-cycle's interval / finest-level options (agent MF)
+            const auto& spm = prm.stokes_solver_parameters;
+            smoothers_.back().set_bounds_factors( spm.viscous_pc_cheby_lmin, spm.viscous_pc_cheby_lmax );
+            if ( l == num_levels_ - 1 )
+            {
+                if ( spm.viscous_pc_cheby_fine_order > 0 )
+                    smoothers_.back().set_order( spm.viscous_pc_cheby_fine_order );
+                if ( spm.viscous_pc_fine_steps > 0 )
+                    smoothers_.back().set_iterations( spm.viscous_pc_fine_steps );
+            }
         }
 
         // --- Coarse grid solver (PCG on level 0) ---
@@ -144,6 +154,23 @@ class LowPrecVCycle : public linalg::solvers::VelocityPrecHandle< ViscousDouble 
         // --- Boundary scratch (double <-> MGScalar) ---
         r_ = std::make_unique< VelVec >( "mg_r", *domains[num_levels_ - 1], ownership_mask[num_levels_ - 1] );
         z_ = std::make_unique< VelVec >( "mg_z", *domains[num_levels_ - 1], ownership_mask[num_levels_ - 1] );
+    }
+
+    /// agent MP: new viscosity (the hierarchy is otherwise frozen at construction): convert eta, rebuild the
+    /// inverse diagonals, re-estimate the smoother bounds in the next solve.
+    void refresh_viscosity( const std::vector< linalg::VectorW1Scalar< double > >& eta )
+    {
+        for ( int l = 0; l < num_levels_; ++l )
+        {
+            kernels::common::copy_convert( eta[l].grid_data(), eta_[l].grid_data() );
+            auto ones = tmp_mg_2_[l];
+            linalg::assign( ones, MGScalar( 1 ) );
+            A_[l].set_diagonal( true );
+            linalg::apply( A_[l], ones, inverse_diagonals_[l] );
+            A_[l].set_diagonal( false );
+            linalg::invert_entries( inverse_diagonals_[l] );
+            smoothers_[l].refresh_max_eigenvalue_estimate_in_next_solve();
+        }
     }
 
     /// Double interface: convert RHS down, run the MGScalar V-cycle, convert up.
