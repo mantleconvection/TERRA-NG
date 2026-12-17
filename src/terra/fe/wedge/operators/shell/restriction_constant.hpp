@@ -22,11 +22,7 @@
 namespace terra::fe::wedge::operators::shell {
 
 /// T10K: additive communication of the restricted vector with the batched ShellBoundaryCommPlan (one message per
-/// neighbour rank, fused pack/unpack kernels) instead of the per-subdomain-boundary exchange (TERRA_RESTRICT_PLAN=0).
-inline int g_restrict_plan = []() {
-    const char* e = nullptr;
-    return 1;
-}();
+/// neighbour rank, fused pack/unpack kernels) instead of the per-subdomain-boundary exchange.
 
 /// The plan keeps a pointer to its domain: hold a private copy of the domain next to it, so copies of the
 /// restriction operator may share the plan.
@@ -116,18 +112,9 @@ class RestrictionConstant
 
         // Additive communication.
 
-        if ( g_restrict_plan )
-        {
-            if ( !plan_ )
-                plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataScalar< ScalarType > > >( domain_coarse_ );
-            communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
-        }
-        else
-        {
-            communication::shell::pack_send_and_recv_local_subdomain_boundaries(
-                domain_coarse_, dst_, send_buffers_, recv_buffers_ );
-            communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
-        }
+        if ( !plan_ )
+            plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataScalar< ScalarType > > >( domain_coarse_ );
+        communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
     }
 
     KOKKOS_INLINE_FUNCTION void
@@ -227,29 +214,6 @@ class RestrictionVecConstant
     ///
     /// @param cmb     Zero the CMB shell (velocity BC at the core-mantle boundary is Dirichlet).
     /// @param surface Zero the SURFACE shell (velocity BC at the surface is Dirichlet).
-    /// search2 CLEAN-H ch6: apply mode setter (S2_MFG_FUSE: restrict into a pre-filled coarse vector, one exchange).
-    void set_operator_apply_mode( linalg::OperatorApplyMode m ) { operator_apply_mode_ = m; }
-    /// search2 CLEAN-H ch7 (S2_MFG_DIAG): skip the additive exchange (unassembled per-copy result, probing).
-    void s2_set_skip_comm( bool b ) { s2_skip_comm_ = b; }
-    /// search2 CLEAN-H ch8 (S2_GAL): only the additive exchange of dst (sums the per-copy partials).
-    void s2_exchange_only( DstVectorType& dst )
-    {
-        dst_ = dst.grid_data();
-        terra::kernels::common::vec_fence();
-        if ( g_restrict_plan )
-        {
-            if ( !plan_ )
-                plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >( domain_coarse_ );
-            communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
-        }
-        else
-        {
-            communication::shell::pack_send_and_recv_local_subdomain_boundaries(
-                domain_coarse_, dst_, send_buffers_, recv_buffers_ );
-            communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
-        }
-    }
-    bool s2_skip_comm_ = false;
 
     void set_dirichlet_boundary_zeroing( bool cmb, bool surface )
     {
@@ -300,21 +264,9 @@ class RestrictionVecConstant
 
         // Additive communication.
 
-        if ( !s2_skip_comm_ )
-        {
-        if ( g_restrict_plan )
-        {
-            if ( !plan_ )
-                plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >( domain_coarse_ );
-            communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
-        }
-        else
-        {
-            communication::shell::pack_send_and_recv_local_subdomain_boundaries(
-                domain_coarse_, dst_, send_buffers_, recv_buffers_ );
-            communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
-        }
-        }
+        if ( !plan_ )
+            plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >( domain_coarse_ );
+        communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
 
         // Zero the restricted residual on Dirichlet boundary shells, selected by
         // the CMB / SURFACE flag (correct under radial subdomain decomposition,
