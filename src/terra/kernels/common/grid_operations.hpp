@@ -1,9 +1,9 @@
 #pragma once
 
 #include <Kokkos_Core.hpp>
+#include <Kokkos_Random.hpp>
 #include <array>
 #include <vector>
-#include <Kokkos_Random.hpp>
 
 #include "grid/grid_types.hpp"
 #include "mpi/mpi.hpp"
@@ -17,7 +17,7 @@ namespace terra::kernels::common {
 // deep_copy to the host and the halo exchange (fence before MPI_Isend) still synchronise). The Grid4DDataVec
 // lincombs and the Chebyshev update then run as one flat kernel per component, and the masked vector dot
 // product as one reduction and one MPI_Allreduce instead of one per component.
-inline int g_vec_nofence = 0;
+inline int  g_vec_nofence = 0;
 inline void vec_fence()
 {
     if ( !g_vec_nofence )
@@ -237,7 +237,9 @@ void lincomb(
             auto* yy = y.comp_[c].data();
             auto* x1 = x_1.comp_[c].data();
             Kokkos::parallel_for(
-                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) { yy[i] = c_0 + c_1 * x1[i]; } );
+                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) {
+                    yy[i] = c_0 + c_1 * x1[i];
+                } );
         }
         return;
     }
@@ -263,7 +265,9 @@ void lincomb(
             auto* x1 = x_1.comp_[c].data();
             auto* x2 = x_2.comp_[c].data();
             Kokkos::parallel_for(
-                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) { yy[i] = c_0 + c_1 * x1[i] + c_2 * x2[i]; } );
+                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) {
+                    yy[i] = c_0 + c_1 * x1[i] + c_2 * x2[i];
+                } );
         }
         return;
     }
@@ -292,7 +296,9 @@ void lincomb(
             auto* x2 = x_2.comp_[c].data();
             auto* x3 = x_3.comp_[c].data();
             Kokkos::parallel_for(
-                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) { yy[i] = c_0 + c_1 * x1[i] + c_2 * x2[i] + c_3 * x3[i]; } );
+                "lincomb_flat", Kokkos::RangePolicy<>( 0, n ), KOKKOS_LAMBDA( const size_t i ) {
+                    yy[i] = c_0 + c_1 * x1[i] + c_2 * x2[i] + c_3 * x3[i];
+                } );
         }
         return;
     }
@@ -1029,7 +1035,8 @@ ScalarType masked_dot_product(
         const auto*  mk = mask.data();
         ScalarType   r  = 0;
         Kokkos::parallel_reduce(
-            "masked_dot_flat3", Kokkos::RangePolicy<>( 0, n ),
+            "masked_dot_flat3",
+            Kokkos::RangePolicy<>( 0, n ),
             KOKKOS_LAMBDA( const size_t i, ScalarType& acc ) {
                 if ( util::has_flag( mk[i], mask_value ) )
                     acc += x0[i] * y0[i] + x1[i] * y1[i] + x2[i] * y2[i];
@@ -1175,9 +1182,7 @@ void rand( const grid::Grid4DDataVec< ScalarTypeDst, VecDim >& dst )
 // Fused classical Gram-Schmidt helpers (TERRA_FGMRES_GS, see fgmres.hpp). Flat, contiguous component
 // arrays; pointer tables live in a device buffer that is filled with a synchronous deep_copy.
 struct MultiDot8Val
-{
-    double v[8];
-};
+{ double v[8]; };
 
 inline Kokkos::View< uintptr_t* >& gs_device_ptr_buffer( size_t need )
 {
@@ -1199,11 +1204,11 @@ template < typename T, typename F, int NC >
 struct MaskedMultiDotChunk
 {
     using value_type = MultiDot8Val;
-    const uintptr_t* p;
-    const F*         mk;
-    F                mv;
-    int              v0;
-    int              nv;
+    const uintptr_t*            p;
+    const F*                    mk;
+    F                           mv;
+    int                         v0;
+    int                         nv;
     KOKKOS_INLINE_FUNCTION void init( value_type& a ) const
     {
         for ( int k = 0; k < 8; ++k )

@@ -24,7 +24,6 @@ namespace terra::linalg::solvers {
 /// agent GC: fix of the radial coarse-index bug in the element interpolation (--stokes-gc-gca-rfix 1)
 inline bool g_gc_gca_rfix = false;
 
-
 /// @brief Modes for choosing interpolation weights.
 enum class InterpolationMode
 {
@@ -224,9 +223,10 @@ class TwoGridGCA
                         // fine_r / 2, which for a lateral-midpoint fine node on the hex's TOP shell (fine r = 2 r_c + 2, not
                         // the surface) gives r_c + 1: its weights 0.5 / 0 were then written into the hex's BOTTOM local
                         // DoFs, i.e. those fine nodes were interpolated from the wrong shell (element P inconsistent).
-                        int r_idx_coarse_bot = rfix_ ? r_coarse_idx :
-                                               ( fine_dof_idx( 3 ) < radii_fine_.extent( 1 ) - 1 ? fine_dof_idx( 3 ) / 2 :
-                                                                                                   fine_dof_idx( 3 ) / 2 - 1 );
+                        int r_idx_coarse_bot =
+                            rfix_ ? r_coarse_idx :
+                                    ( fine_dof_idx( 3 ) < radii_fine_.extent( 1 ) - 1 ? fine_dof_idx( 3 ) / 2 :
+                                                                                        fine_dof_idx( 3 ) / 2 - 1 );
                         int r_idx_coarse_top = r_idx_coarse_bot + 1;
                         (void) r_idx_coarse_top; // unused
 
@@ -400,7 +400,12 @@ class TwoGridGCA
                     if constexpr ( requires { bc_op_.gca_apply_local_bc( A_fine, 0, 0, 0, 0, 0 ); } )
                         if ( treat_boundary_ )
                             bc_op_.gca_apply_local_bc(
-                                A_fine, local_subdomain_id, fine_hex_idx( 1 ), fine_hex_idx( 2 ), fine_hex_idx( 3 ), wedge );
+                                A_fine,
+                                local_subdomain_id,
+                                fine_hex_idx( 1 ),
+                                fine_hex_idx( 2 ),
+                                fine_hex_idx( 3 ),
+                                wedge );
 
                     // core part: assemble local gca matrix by mapping from coarse wedge to current fine wedge,
                     // applying the corresponding local operator and mapping back.

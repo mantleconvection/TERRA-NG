@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+
 #include "kernels/common/grid_operations.hpp"
 
 /// @file  gradient_kerngen.hpp
@@ -53,7 +54,6 @@
 #include "util/timer.hpp"
 
 namespace terra::fe::wedge::operators::shell {
-
 
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
@@ -262,7 +262,7 @@ class GradientKerngen
         // T10K: the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
         // a host fence here only adds latency.
         if ( !terra::kernels::common::g_vec_nofence )
-        Kokkos::fence();
+            Kokkos::fence();
         timer_kernel.stop();
 
         if ( operator_communication_mode_ == linalg::OperatorCommunicationMode::CommunicateAdditively )
@@ -283,7 +283,8 @@ class GradientKerngen
         const int nlev_c = ( r_tile_block_ / 2 ) + 1;
         // coords_sh(nxy,3) + r_sh(nlev) + p_sh(nxy_c, nlev_c)
         const size_t nscalars = size_t( nxy ) * 3 + size_t( nlev ) + size_t( nxy_c ) * nlev_c;
-        return sizeof( double ) * nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
+        return sizeof( double ) *
+               nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
     }
 
   private:
@@ -749,10 +750,10 @@ class GradientKerngen
 #pragma unroll
                     for ( int j = 0; j < num_nodes_per_wedge; ++j )
                     {
-                    const int cw   = ( fine_lat_wedge == 3 ) ? 1 - w : w; // geometric pairing
-                    const int cddx = WEDGE_NODE_OFF[cw][j][0];
-                    const int cddy = WEDGE_NODE_OFF[cw][j][1];
-                    const int cddr = WEDGE_NODE_OFF[cw][j][2];
+                        const int    cw   = ( fine_lat_wedge == 3 ) ? 1 - w : w; // geometric pairing
+                        const int    cddx = WEDGE_NODE_OFF[cw][j][0];
+                        const int    cddy = WEDGE_NODE_OFF[cw][j][1];
+                        const int    cddr = WEDGE_NODE_OFF[cw][j][2];
                         const int nidc = node_id_c( cxc_in_tile + cddx, cyc_in_tile + cddy );
                         const int lvlc = crc_in_tile + cddr;
                         const double pj = p_sh( nidc, lvlc );

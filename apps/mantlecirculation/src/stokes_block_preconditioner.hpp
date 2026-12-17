@@ -50,7 +50,7 @@ class SchurChebyshevPreconditioner
     struct Laplacian
     {
         std::function< void( SolutionVectorType&, const SolutionVectorType& ) > solve;
-        ScalarType                                                               weight = 0.2;
+        ScalarType                                                              weight = 0.2;
         ScalarType alpha = 0; ///< weight * b^T M^-1 b / b^T L^-1 b of the first right-hand side; 0 = not yet set.
         SolutionVectorType t;
     };
@@ -62,13 +62,13 @@ class SchurChebyshevPreconditioner
         ScalarType lambda_max = 2.6; ///< upper eigenvalue bound of P S~ (fixed: power iterations underestimate it)
         ScalarType ratio      = 10;  ///< lambda_max / lambda_min
         std::function< void( const SolutionVectorType&, SolutionVectorType& ) > apply_S;
-        SolutionVectorType                                                     ones, r, z, d, w;
+        SolutionVectorType                                                      ones, r, z, d, w;
         int        power_iterations = 0;     ///< > 0: estimate lambda_max(P S~) after every viscosity refresh
         bool       use_estimate     = false; ///< lambda_max = 1.1 x the estimate
         bool       estimated        = false;
-        int        ritz_steps       = 0;     ///< agent S: > 0: Lanczos (PCG on S~ with P) Ritz values of P S~ after each refresh
-        int        ritz_bound       = 0;     ///< agent S: 1: lambda_max = ritz_factor x the largest Ritz value (overrides power)
-        ScalarType ritz_factor      = 1.1;
+        int        ritz_steps  = 0; ///< agent S: > 0: Lanczos (PCG on S~ with P) Ritz values of P S~ after each refresh
+        int        ritz_bound  = 0; ///< agent S: 1: lambda_max = ritz_factor x the largest Ritz value (overrides power)
+        ScalarType ritz_factor = 1.1;
     };
 
     /// Replacement of the base preconditioner P (e.g. weighted BFBT): x = P b. Used everywhere P is used
@@ -76,47 +76,36 @@ class SchurChebyshevPreconditioner
     struct Base
     {
         std::function< void( SolutionVectorType&, const SolutionVectorType& ) > apply;
-        bool                                                                     enabled = true;
+        bool                                                                    enabled = true;
     };
 
     /// The viscosity changed: estimate the Chebyshev bound again in the next call (if requested).
-    void reset_chebyshev_estimate()
-    {
-
-    }
+    void reset_chebyshev_estimate() {}
 
     /// Takes the lumped diagonal and inverts it in place (as DiagonalSolver does): later changes of the
     /// diagonal must store the inverse in the same vector.
     explicit SchurChebyshevPreconditioner( SolutionVectorType& lumped_diagonal )
     : inverse_lumped_( lumped_diagonal )
-    {
-        linalg::invert_entries( inverse_lumped_ );
-    }
+    { linalg::invert_entries( inverse_lumped_ ); }
 
     /// CG on S~ = B A^-1 G (A^-1 accurate), preconditioned by the base preconditioner: an ideal Schur solve.
     struct Exact
     {
-        int        max_iterations = 50;
-        ScalarType tolerance      = 1e-6;
+        int                                                                     max_iterations = 50;
+        ScalarType                                                              tolerance      = 1e-6;
         std::function< void( const SolutionVectorType&, SolutionVectorType& ) > apply_S;
-        SolutionVectorType                                                     ones, r, z, p, q;
-        long total_iterations = 0, calls = 0;
+        SolutionVectorType                                                      ones, r, z, p, q;
+        long                                                                    total_iterations = 0, calls = 0;
     };
 
     /// The viscosity changed: recompute alpha from the next right-hand side.
-    void reset_laplacian_weight()
-    {
-
-    }
+    void reset_laplacian_weight() {}
 
     /// Set alpha (if not yet set) from g, the continuity right-hand side before the velocity boundary values
     /// are lifted into it: the lifting term B u_D is concentrated at the surface and would make alpha up to
     /// ~100x too large if alpha were taken from the first preconditioner input. Needs the Chebyshev work vectors;
     /// g with no non-constant part leaves alpha to the first preconditioner input.
-    void calibrate_laplacian_weight( const SolutionVectorType& g )
-    {
-        return;
-}
+    void calibrate_laplacian_weight( const SolutionVectorType& g ) { return; }
 
     void solve_impl( OperatorType& M, SolutionVectorType& x, const RHSVectorType& b )
     {
@@ -128,14 +117,12 @@ class SchurChebyshevPreconditioner
     /// x = P b = M^-1 b (+ alpha L^-1 b).
     void solve_base( SolutionVectorType& x, const RHSVectorType& b )
     {
-
         linalg::assign( x, b );
-            linalg::scale_in_place( x, inverse_lumped_ );
-            return;
-}
+        linalg::scale_in_place( x, inverse_lumped_ );
+        return;
+    }
 
   public:
-
     std::shared_ptr< Exact >     exact_;
     std::shared_ptr< Base >      base_;
     SolutionVectorType           inverse_lumped_;
@@ -160,21 +147,20 @@ struct WeightedBFBT
     VVec        inverse_diagonal, tu, tu2; ///< inverse_diagonal = D^-1 (right weight)
     PVec        ones, r, p, ap, z, y;
     int         iterations = 1;
-    PVec        inverse_lumped;            ///< diagonal K preconditioner if !own_l_prec (shared with the mass preconditioner)
-    PVec        l_prec;                    ///< diagonal K_r preconditioner (if own_l_prec)
+    PVec        inverse_lumped; ///< diagonal K preconditioner if !own_l_prec (shared with the mass preconditioner)
+    PVec        l_prec;         ///< diagonal K_r preconditioner (if own_l_prec)
     bool        own_l_prec = false;
-    VVec        inverse_left;              ///< C^-1 (if own_left)
+    VVec        inverse_left; ///< C^-1 (if own_left)
     PVec        l_prec_left;
     bool        own_left = false;
     ScalarType  rtol     = 0;
     /// z = M^-1 r for the K solve of side 0 (right, D) or 1 (left, C); empty: diagonal.
     std::function< void( PVec&, const PVec&, int ) > mg;
-    bool   logged = false;
-    long   solves = 0, cg_iterations = 0, nonpositive = 0;
-    double seconds = 0;
+    bool                                             logged = false;
+    long                                             solves = 0, cg_iterations = 0, nonpositive = 0;
+    double                                           seconds = 0;
     int        kmode    = 0; ///< agent K: 0 = CG, 1 = stationary iteration with the preconditioner (no inner products)
     ScalarType ones_dot = 0;
-
 };
 
 /// x ~ L^-1 b for L = B M_u^-1 G on the pressure level minus `depth`: the right-hand side is restricted level
@@ -186,15 +172,14 @@ struct CoarsePressureLaplacian
     using PVec = linalg::VectorW1Scalar< ScalarType >;
     using VVec = linalg::VectorW1Vec< ScalarType >;
 
-    GradientT                                                                       G;
-    DivergenceT                                                                     B;
-    VVec                                                                            tu, inv_mass;
+    GradientT                                                                     G;
+    DivergenceT                                                                   B;
+    VVec                                                                          tu, inv_mass;
     std::vector< fe::wedge::operators::shell::RestrictionConstant< ScalarType > > R;
-    fe::wedge::operators::shell::ProlongationConstant< ScalarType >                P;
-    std::vector< PVec >                                                             bl, xl; ///< [k]: pressure level - 1 - k
-    PVec                                                                            r, p, ap, ones;
-    int                                                                             iterations = 10;
-
+    fe::wedge::operators::shell::ProlongationConstant< ScalarType >               P;
+    std::vector< PVec > bl, xl; ///< [k]: pressure level - 1 - k
+    PVec                r, p, ap, ones;
+    int                 iterations = 10;
 };
 
 /// Rotation deflation field number idx: rigid rotation e_k x x (k = idx % 3) times the radial hat function
@@ -204,13 +189,13 @@ struct CoarsePressureLaplacian
 /// rotation has no radial component, so free-slip conditions hold as well.
 template < typename ScalarType >
 void rotation_deflation_field(
-    const int                                    idx,
-    const std::vector< double >&                 nodes,
-    const grid::Grid3DDataVec< ScalarType, 3 >&  coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >&  coords_radii,
-    const double                                 r_min,
-    const double                                 r_max,
-    linalg::VectorW1Vec< ScalarType >&           z )
+    const int                                   idx,
+    const std::vector< double >&                nodes,
+    const grid::Grid3DDataVec< ScalarType, 3 >& coords_shell,
+    const grid::Grid2DDataScalar< ScalarType >& coords_radii,
+    const double                                r_min,
+    const double                                r_max,
+    linalg::VectorW1Vec< ScalarType >&          z )
 {
     struct Nodes
     {
@@ -301,7 +286,6 @@ class VelocityDeflation
     /// x += Z c, r -= A Z c with c = (Z^T A Z)^-1 Z^T r.
     void correct( ViscousT& A, VectorType& x, VectorType& r )
     {
-
         if ( built_epoch_ != epoch_() )
             build( A );
         const int m = m_used_;
@@ -322,40 +306,42 @@ class VelocityDeflation
         Kokkos::View< double*, Kokkos::HostSpace > ch( c.data(), m );
         Kokkos::View< double* >                    cd( "deflation_c", m );
         Kokkos::deep_copy( cd, ch );
-        const auto xg = x.grid_data();
-        const auto rg = r.grid_data();
-        auto       Zb = Zb_;
-        auto       Wb = Wb_;
+        const auto xg   = x.grid_data();
+        const auto rg   = r.grid_data();
+        auto       Zb   = Zb_;
+        auto       Wb   = Wb_;
         auto       Zf   = Zf_;
-            const bool fz   = float_z_;
-            const bool skip = skip_residual_;
-            Kokkos::parallel_for(
-                "deflation_update_cheap",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 }, { xg.extent( 0 ), xg.extent( 1 ), xg.extent( 2 ), xg.extent( 3 ) } ),
-                KOKKOS_LAMBDA( int sd, int xx, int y, int rr ) {
-                    for ( int cc = 0; cc < 3; cc++ )
+        const bool fz   = float_z_;
+        const bool skip = skip_residual_;
+        Kokkos::parallel_for(
+            "deflation_update_cheap",
+            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+                { 0, 0, 0, 0 }, { xg.extent( 0 ), xg.extent( 1 ), xg.extent( 2 ), xg.extent( 3 ) } ),
+            KOKKOS_LAMBDA( int sd, int xx, int y, int rr ) {
+                for ( int cc = 0; cc < 3; cc++ )
+                {
+                    double ax = 0, ar = 0;
+                    for ( int i = 0; i < m; i++ )
                     {
-                        double ax = 0, ar = 0;
-                        for ( int i = 0; i < m; i++ )
-                        {
-                            ax += cd( i ) * ( fz ? double( Zf( 3 * i + cc, sd, xx, y, rr ) ) : double( Zb( 3 * i + cc, sd, xx, y, rr ) ) );
-                            if ( !skip )
-                                ar += cd( i ) * Wb( 3 * i + cc, sd, xx, y, rr );
-                        }
-                        xg( sd, xx, y, rr, cc ) += ax;
+                        ax += cd( i ) * ( fz ? double( Zf( 3 * i + cc, sd, xx, y, rr ) ) :
+                                               double( Zb( 3 * i + cc, sd, xx, y, rr ) ) );
                         if ( !skip )
-                            rg( sd, xx, y, rr, cc ) -= ar;
+                            ar += cd( i ) * Wb( 3 * i + cc, sd, xx, y, rr );
                     }
-                } );
-            Kokkos::fence();
-            return;
-}
+                    xg( sd, xx, y, rr, cc ) += ax;
+                    if ( !skip )
+                        rg( sd, xx, y, rr, cc ) -= ar;
+                }
+            } );
+        Kokkos::fence();
+        return;
+    }
 
   private:
-    using Big   = Kokkos::View< ScalarType***** >;
-    using BigF  = Kokkos::View< float***** >;
-    using VGrid = std::remove_cv_t< std::remove_reference_t< decltype( std::declval< const VectorType& >().grid_data() ) > >;
+    using Big  = Kokkos::View< ScalarType***** >;
+    using BigF = Kokkos::View< float***** >;
+    using VGrid =
+        std::remove_cv_t< std::remove_reference_t< decltype( std::declval< const VectorType& >().grid_data() ) > >;
     using MGrid = grid::Grid4DDataScalar< grid::NodeOwnershipFlag >;
 
     /// sum[i] = v . z_i over the owned nodes, for i < value_count.
@@ -363,13 +349,13 @@ class VelocityDeflation
     {
         using value_type = double[];
         using size_type  = unsigned;
-        unsigned value_count;
-        VGrid    v;
-        Big      Z;
-        BigF     Zf;
-        bool     fz = false;
-        MGrid    mask;
-        int      nx, ny, nr;
+        unsigned                    value_count;
+        VGrid                       v;
+        Big                         Z;
+        BigF                        Zf;
+        bool                        fz = false;
+        MGrid                       mask;
+        int                         nx, ny, nr;
         KOKKOS_INLINE_FUNCTION void operator()( const long idx, value_type sum ) const
         {
             const int r = static_cast< int >( idx % nr );
@@ -387,7 +373,8 @@ class VelocityDeflation
                               v2 * double( Zf( 3 * i + 2, sd, x, y, r ) );
             else
                 for ( unsigned i = 0; i < value_count; i++ )
-                    sum[i] += v0 * Z( 3 * i, sd, x, y, r ) + v1 * Z( 3 * i + 1, sd, x, y, r ) + v2 * Z( 3 * i + 2, sd, x, y, r );
+                    sum[i] += v0 * Z( 3 * i, sd, x, y, r ) + v1 * Z( 3 * i + 1, sd, x, y, r ) +
+                              v2 * Z( 3 * i + 2, sd, x, y, r );
         }
         KOKKOS_INLINE_FUNCTION void init( value_type s ) const
         {
@@ -406,13 +393,13 @@ class VelocityDeflation
     {
         using value_type = double[];
         using size_type  = unsigned;
-        unsigned value_count;
-        VGrid    b, xv;
-        Big      Z;
-        BigF     Zf, Wf;
-        bool     fz = false;
-        MGrid    mask;
-        int      nx, ny, nr;
+        unsigned                    value_count;
+        VGrid                       b, xv;
+        Big                         Z;
+        BigF                        Zf, Wf;
+        bool                        fz = false;
+        MGrid                       mask;
+        int                         nx, ny, nr;
         KOKKOS_INLINE_FUNCTION void operator()( const long idx, value_type sum ) const
         {
             const int r = static_cast< int >( idx % nr );
@@ -450,16 +437,16 @@ class VelocityDeflation
     {
         const auto g = v.grid_data();
         MultiDot   f;
-        f.value_count = static_cast< unsigned >( m );
-        f.v           = g;
-        f.Z           = Zb_;
-        f.Zf          = Zf_;
-        f.fz          = float_z_;
-        f.mask        = v.mask_data();
-        f.nx          = static_cast< int >( g.extent( 1 ) );
-        f.ny          = static_cast< int >( g.extent( 2 ) );
-        f.nr          = static_cast< int >( g.extent( 3 ) );
-        const long N  = static_cast< long >( g.extent( 0 ) ) * f.nx * f.ny * f.nr;
+        f.value_count                                = static_cast< unsigned >( m );
+        f.v                                          = g;
+        f.Z                                          = Zb_;
+        f.Zf                                         = Zf_;
+        f.fz                                         = float_z_;
+        f.mask                                       = v.mask_data();
+        f.nx                                         = static_cast< int >( g.extent( 1 ) );
+        f.ny                                         = static_cast< int >( g.extent( 2 ) );
+        f.nr                                         = static_cast< int >( g.extent( 3 ) );
+        const long                                 N = static_cast< long >( g.extent( 0 ) ) * f.nx * f.ny * f.nr;
         Kokkos::View< double*, Kokkos::HostSpace > res( "deflation_multidot", m );
         Kokkos::parallel_reduce( "deflation_multidot", Kokkos::RangePolicy< long >( 0, N ), f, res );
         Kokkos::fence();
@@ -473,8 +460,8 @@ class VelocityDeflation
     {
         util::Timer timer( "velocity_deflation_setup" );
         VectorType  tz = make_( "deflation_tz" ), tw = make_( "deflation_tw" );
-        const auto  g  = tz.grid_data();
-        const int   m  = m_;
+        const auto  g = tz.grid_data();
+        const int   m = m_;
         if ( float_z_ && Zf_.extent( 0 ) != static_cast< size_t >( 3 * m ) )
             Zf_ = BigF( "deflation_Zf", 3 * m, g.extent( 0 ), g.extent( 1 ), g.extent( 2 ), g.extent( 3 ) );
 
@@ -484,15 +471,15 @@ class VelocityDeflation
             gen_( j, tz );
             const auto zg = tz.grid_data();
 
-                Kokkos::parallel_for(
-                    "deflation_round",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                        { 0, 0, 0, 0 }, { g.extent( 0 ), g.extent( 1 ), g.extent( 2 ), g.extent( 3 ) } ),
-                    KOKKOS_LAMBDA( int sd, int x, int y, int r ) {
-                        for ( int c = 0; c < 3; c++ )
-                            zg( sd, x, y, r, c ) = double( float( zg( sd, x, y, r, c ) ) );
-                    } );
-                Kokkos::fence();
+            Kokkos::parallel_for(
+                "deflation_round",
+                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+                    { 0, 0, 0, 0 }, { g.extent( 0 ), g.extent( 1 ), g.extent( 2 ), g.extent( 3 ) } ),
+                KOKKOS_LAMBDA( int sd, int x, int y, int r ) {
+                    for ( int c = 0; c < 3; c++ )
+                        zg( sd, x, y, r, c ) = double( float( zg( sd, x, y, r, c ) ) );
+                } );
+            Kokkos::fence();
 
             linalg::apply( A, tz, tw );
             const auto wg   = tw.grid_data();
@@ -538,7 +525,6 @@ class VelocityDeflation
                     sum -= L_[i * m + k] * L_[j * m + k];
                 if ( i == j )
                 {
-
                     L_[i * m + i] = std::sqrt( sum );
                 }
                 else

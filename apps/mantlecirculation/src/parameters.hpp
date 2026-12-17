@@ -1,6 +1,5 @@
 #pragma once
 #include <cmath>
-
 #include <string>
 #include <variant>
 
@@ -278,7 +277,7 @@ struct StokesSolverParameters
     /// (whose |r0| shrinks as the time step settles) from chasing |r0|-relative targets into the slowly converging
     /// part of the spectrum, ~3e-10 |f| at the MT256 production state.
     double krylov_rhs_relative_tolerance = 0.0;
-    int    krylov_restart            = 100;
+    int    krylov_restart                = 100;
     int    krylov_max_iterations     = 10;
     double krylov_relative_tolerance = 1e-6;
     double krylov_absolute_tolerance = 1e-12;
@@ -318,15 +317,15 @@ struct StokesSolverParameters
     /// > 0: add alpha L^-1 to M^-1, L = B M_u^-1 G (viscosity-free pressure Laplacian) on the pressure
     /// level minus schur_laplacian_depth, solved by this many CG steps. alpha = schur_laplacian_weight
     /// * b^T M^-1 b / b^T L^-1 b of the first right-hand side after each viscosity update.
-    int    schur_laplacian_depth      = 2;
-    double schur_laplacian_weight     = 0.2;
+    int    schur_laplacian_depth  = 2;
+    double schur_laplacian_weight = 0.2;
 
     /// Component study options (all off by default).
     /// Schur mass weighting: 0 = lumped 1/eta mass (default), 1 = lumped mass with the constant weight mean(1/eta),
     /// 2 = scaled identity (constant diagonal = mean of the mode-1 lumped mass).
     /// > 0: the Schur preconditioner is a CG solve of B A^-1 G p = b (to schur_exact_tolerance, at most this many
     /// steps), preconditioned by the mass preconditioner, with A^-1 by PCG + V-cycle to velocity_exact_inner_tolerance.
-    double schur_exact_tolerance  = 1e-6;
+    double schur_exact_tolerance = 1e-6;
     /// > 0: the velocity block is A^-1 by PCG + V-cycle to this relative tolerance (replaces V-cycle / GCR).
     double velocity_exact_inner_tolerance = 1e-10;
     /// Block-diagonal instead of block-triangular outer preconditioner.
@@ -335,29 +334,29 @@ struct StokesSolverParameters
     /// N > 0: the base Schur preconditioner P (the 1/eta mass, also inside the Schur Chebyshev iteration and the
     /// exact Schur CG) is replaced by S^-1 ~ K_l^-1 (B C^-1 A D^-1 G) K_r^-1, K_r = B D^-1 G, K_l = B C^-1 G,
     /// each K solve by N CG steps.
-    int    schur_bfbt_iterations = 0;
+    int schur_bfbt_iterations = 0;
     /// Weight D (= C unless the boundary factors differ): 0 = diag(A), 1 = lumped velocity mass, 2 = lumped mass
     /// x nodal sqrt(eta), 3 = lumped mass x eta, 4 = w-BFBT: M~_u(sqrt(eta))_ii = int sqrt(eta)_h phi_i.
-    int    schur_bfbt_scaling = 0;
+    int schur_bfbt_scaling = 0;
     /// Boundary amplification a_l (C) / a_r (D) of the weight in the element layer at Dirichlet boundaries
     /// (paper Section 5); schur_bfbt_boundary_freeslip = 1: at free-slip boundaries too.
-    int    schur_bfbt_boundary_freeslip = 0;
+    int schur_bfbt_boundary_freeslip = 0;
     /// > 0: the CG of a K solve stops at this relative residual (schur_bfbt_iterations is then the maximum).
     /// K-solve preconditioner: 0 = diagonal, 2 = V-cycle on the BFBT operators K_l = B_l W_l^-1 G_l
     /// rediscretised on every level pair (Chebyshev(2) smoothing with schur_bfbt_mg_smoothing steps).
-    int    schur_bfbt_mg_smoothing = 1;
+    int schur_bfbt_mg_smoothing = 1;
     /// Coarse-level weights of that V-cycle (scaling 4): 0 = sqrt of the coarsened viscosity, 1 = 1 / arithmetic mean,
     /// 2 = 1 / geometric mean of the fine 1/sqrt(eta), averaged level by level (agent K's fix: with 0 the cycle diverges
     /// as a stationary iteration). Coarsest-level PCG: at most schur_bfbt_mg_coarse_its steps to schur_bfbt_mg_coarse_rtol.
     /// (agent W) scaling 5: W_ii = m_i x mean of eta^beta over the support of phi_i (wsmooth averaging passes, mean kind wmean
     /// 0 arithmetic / 1 geometric / 2 harmonic); scaling 6: W = diag(A). Separate left weight C: scaling_left / beta_left
     /// (-1 = as the right weight D). wcoarse 1: coarse K-level weights from the fine viscosity (scaling 5).
-    int    schur_bfbt_mg_coarse_its   = 30;
+    int schur_bfbt_mg_coarse_its = 30;
     /// (agent MF) K V-cycle smoother: Chebyshev interval factors, order on non-finest levels, power iterations
-    double schur_bfbt_mg_coarse_rtol  = 1e-3;
+    double schur_bfbt_mg_coarse_rtol = 1e-3;
     /// N > 0: before the first solve, compare the mass and BFBT preconditioners with S = B A^-1 G
     /// (A solved with N V-cycles) on seven smooth pressure modes, plus a discrete-gradient check.
-    int    schur_bfbt_selftest = 0;
+    int schur_bfbt_selftest = 0;
     /// agent HB: N > 0: before the first solve, N-step PCG-Lanczos on the TRUE Schur complement S = B A^-1 G
     /// (A^-1 by PCG + V-cycle to schur_ritz_diag_atol) from a pseudo-random pressure, preconditioned by the
     /// lumped 1/eta pressure mass and (if configured) the base Schur preconditioner (w-BFBT): logs the extreme
@@ -375,16 +374,16 @@ struct StokesSolverParameters
     /// (inexact-Uzawa smoothing, K-cycle on the level below the finest, see monolithic_stokes_multigrid.hpp),
     /// followed by the velocity deflation of velocity_deflation_nodes. Needs mg_precision double and no
     /// MG agglomeration. The smoother is the velocity V-cycle's Chebyshev smoother.
-    bool   mono_multigrid                = true;
-    int    mono_coarse_sweeps            = 4;   ///< Uzawa sweeps on the coarsest level
+    bool mono_multigrid     = true;
+    int  mono_coarse_sweeps = 4; ///< Uzawa sweeps on the coarsest level
     /// (agent MF) hybrid: with the block preconditioner AND mono set up, outer call k uses the mono cycle if
     /// k % hybrid_mono_period < hybrid_mono_count, else the block solve (period 0: always mono).
     bool   deflation_skip_residual       = false; ///< agent MC (ported): deflation does not update the residual
     bool   deflation_float_z             = false; ///< agent MC (ported): deflation basis in single precision
     int    hybrid_mono_period            = 0;
     int    hybrid_mono_count             = 1;
-    int    mono_smoother_order           = -1;  ///< -1: viscous_pc_chebyshev_order
-    int    mono_smoother_steps           = -1;  ///< -1: viscous_pc_num_smoothing_steps_prepost
+    int    mono_smoother_order           = -1; ///< -1: viscous_pc_chebyshev_order
+    int    mono_smoother_steps           = -1; ///< -1: viscous_pc_num_smoothing_steps_prepost
     double mono_smoother_lmin            = 0.1;
     double mono_smoother_lmax            = 1.5;
     int    mono_kcycle_steps             = 3;   ///< GCR steps of the K-cycle (0: plain V-cycle)
@@ -400,107 +399,115 @@ struct StokesSolverParameters
     int         mono_plam_est_min_level   = 1;
     int         mono_plam_est_floor       = 0;
     double      hc_auto_contrast          = 0;
-    int         s2_gates                  = 1; ///< (search2 CLEAN-R r5) measured-property gates A+B, see stokes_solver.hpp (0 off)
-    double      hc_kdfast_lat             = 10; ///< (HS) free slip: interior-only kd probing while the lateral neighbour ratio < this (0 off)
-    int         gc_gca_min_level          = 0;  ///< agent GC: Galerkin only on mesh levels >= this  ///< (GN, HC) > 0: GCA switch also when the radial neighbour ratio > this
-    int         hc_nbr_mode               = 0;  ///< (GN, HC) 0: max(lateral, radial) neighbour ratio, 1: lateral only
-    double      hc_auto_geo               = 0;  ///< (GN, HC) > 0: coarse viscosity mean hc_robust_coarse_mean while contrast > this
-    int         hc_robust_coarse_mean     = 1;
-    int         hc_robust_pstep_ahat      = -1;
-    int         hc_robust_fine_pre        = -1;
-    int         hc_robust_fine_post       = -1;
-    int         hc_robust_fine_steps      = -1;
-    int         hc_robust_low_pre         = -1;
-    int         hc_robust_low_post        = -1;
-    int         mono_pmass_mean           = 0;
-    int         mono_line_mode            = 0;
-    int         mono_line_levels          = 1;
-    int         mono_line_seg             = 0;
-    int         mono_pstep_ahat           = 0;
-    int         mono_hg_mode = 0, mono_hg_dirs = 1, mono_hg_min_level = 1, mono_hg_steps = 1, mono_hg_envlevel = 0, mono_hg_pstep = 0, mono_defl_pre = 0;
-    double      mono_hg_damp = 1.0;
-    int         mono_pstep_ahat_levels    = 1;
-    double      mono_pstep_ahat_scale     = 1.0;
-    int         mono_pre_mode             = 0;
-    int         mono_post_mode            = 0;
-    int         mono_fine_pre_sweeps      = -1;
-    int         mono_fine_post_sweeps     = -1;
-    int         gca_max_level             = 1000;
+    int         s2_gates = 1; ///< (search2 CLEAN-R r5) measured-property gates A+B, see stokes_solver.hpp (0 off)
+    double      hc_kdfast_lat =
+        10; ///< (HS) free slip: interior-only kd probing while the lateral neighbour ratio < this (0 off)
+    int gc_gca_min_level =
+        0; ///< agent GC: Galerkin only on mesh levels >= this  ///< (GN, HC) > 0: GCA switch also when the radial neighbour ratio > this
+    int    hc_nbr_mode = 0; ///< (GN, HC) 0: max(lateral, radial) neighbour ratio, 1: lateral only
+    double hc_auto_geo = 0; ///< (GN, HC) > 0: coarse viscosity mean hc_robust_coarse_mean while contrast > this
+    int    hc_robust_coarse_mean = 1;
+    int    hc_robust_pstep_ahat  = -1;
+    int    hc_robust_fine_pre    = -1;
+    int    hc_robust_fine_post   = -1;
+    int    hc_robust_fine_steps  = -1;
+    int    hc_robust_low_pre     = -1;
+    int    hc_robust_low_post    = -1;
+    int    mono_pmass_mean       = 0;
+    int    mono_line_mode        = 0;
+    int    mono_line_levels      = 1;
+    int    mono_line_seg         = 0;
+    int    mono_pstep_ahat       = 0;
+    int    mono_hg_mode = 0, mono_hg_dirs = 1, mono_hg_min_level = 1, mono_hg_steps = 1, mono_hg_envlevel = 0,
+           mono_hg_pstep = 0, mono_defl_pre = 0;
+    double mono_hg_damp           = 1.0;
+    int    mono_pstep_ahat_levels = 1;
+    double mono_pstep_ahat_scale  = 1.0;
+    int    mono_pre_mode          = 0;
+    int    mono_post_mode         = 0;
+    int    mono_fine_pre_sweeps   = -1;
+    int    mono_fine_post_sweeps  = -1;
+    int    gca_max_level          = 1000;
     /// Hybrid of the mono cycle M and the block-triangular preconditioner T (whatever the block options
     /// configure, e.g. w-BFBT), applied multiplicatively within one outer iteration (r = b - K x between stages):
     /// 0 off (M only); 1 M then T; 2 T then M; 3 M then a pressure-only P22 correction plus velocity update
     /// with the finest mono smoother; 4 M then pressure-only P22 correction (no velocity update);
     /// 5 M then a lower-upper block correction (P11, P22, P11); 6 M then T then M (symmetric).
-    int    mono_hybrid                   = 0;
+    int mono_hybrid = 0;
     /// Finest-level Uzawa pressure step of the mono cycle preconditioned by the block Schur preconditioner (w-BFBT)
     /// instead of the 1/eta mass: bound lambda (>0 fixed) or factor x power estimate; sweeps 0 both, 1 pre, 2 post.
-    double hourglass_c            = 0.3; ///< agent BF-C: 1-point wedge hourglass control C in EpsDivDiv (0 off, preprint value 0.3)
-    int    precond_no_penalty     = 1; ///< agent MP: fs/fs rotation penalty off in preconditioner operators (1: not on the coarsest level, 2: all)
-    int    mono_fine_bfbt         = 0;
+    double hourglass_c =
+        0.3; ///< agent BF-C: 1-point wedge hourglass control C in EpsDivDiv (0 off, preprint value 0.3)
+    int precond_no_penalty =
+        1; ///< agent MP: fs/fs rotation penalty off in preconditioner operators (1: not on the coarsest level, 2: all)
+    int mono_fine_bfbt = 0;
     // agent MB: ceiling (exact S~ pressure step by PCG) and bound-free (1-D fitted) pressure steps of the mono smoother
-    int    mono_exact_its           = 0;
-    int    mono_exact_min_level     = 1000;
-    int    mono_exact_max_level     = 1000;
-    int    mono_ls_min_level        = 1000;
-    int    mono_ls_max_level        = -1;
-    int    mono_ls_mode             = 2;
-    double mono_ls_scale            = 1.0;
-    double mono_exact_rtol          = 1e-3;
-    double mono_exact_omega         = 0.7;
-    int    mono_adaptive            = 0;
-    int    mono_adaptive_min_level  = 1000;
-    double mono_adaptive_damping    = 0.7;
-    int    mono_log_calls           = 0;
-    int    mono_bs_min_level        = 1000; ///< Braess-Sarazin control: Jacobi velocity smoother c D on levels >= this
-    double mono_bs_c                = 1.0;
-    int    mono_bs_power            = 30;
-    int    mono_sweeps              = 1;
-    int    mono_diag                = 0;
-    int    gc_gca_rfix              = 1;   ///< agent GC: GCA element P radial coarse-index fix   ///< agent GC: lateral-midpoint scaled velocity transfer (exact rigid rotations)   ///< agent GC: project rigid rotations out of every coarse rhs / correction (fs/fs)
-    int mono_kmg = 0;
-    int mono_kmg_min_level = 2;
-    int mono_kmg_fixed = 0;
-    double mono_kmg_omega = 1.0;
-    double mono_kmg_wscale = 1.0;
-    int mono_kmg_order = 2;
-    int mono_kmg_steps = 1;
-    double mono_kmg_ratio = 10;
-    double mono_kmg_margin = 1.2;
-    int mono_kmg_coarse_its = 50;
+    int    mono_exact_its          = 0;
+    int    mono_exact_min_level    = 1000;
+    int    mono_exact_max_level    = 1000;
+    int    mono_ls_min_level       = 1000;
+    int    mono_ls_max_level       = -1;
+    int    mono_ls_mode            = 2;
+    double mono_ls_scale           = 1.0;
+    double mono_exact_rtol         = 1e-3;
+    double mono_exact_omega        = 0.7;
+    int    mono_adaptive           = 0;
+    int    mono_adaptive_min_level = 1000;
+    double mono_adaptive_damping   = 0.7;
+    int    mono_log_calls          = 0;
+    int    mono_bs_min_level       = 1000; ///< Braess-Sarazin control: Jacobi velocity smoother c D on levels >= this
+    double mono_bs_c               = 1.0;
+    int    mono_bs_power           = 30;
+    int    mono_sweeps             = 1;
+    int    mono_diag               = 0;
+    int    gc_gca_rfix =
+        1; ///< agent GC: GCA element P radial coarse-index fix   ///< agent GC: lateral-midpoint scaled velocity transfer (exact rigid rotations)   ///< agent GC: project rigid rotations out of every coarse rhs / correction (fs/fs)
+    int    mono_kmg             = 0;
+    int    mono_kmg_min_level   = 2;
+    int    mono_kmg_fixed       = 0;
+    double mono_kmg_omega       = 1.0;
+    double mono_kmg_wscale      = 1.0;
+    int    mono_kmg_order       = 2;
+    int    mono_kmg_steps       = 1;
+    double mono_kmg_ratio       = 10;
+    double mono_kmg_margin      = 1.2;
+    int    mono_kmg_coarse_its  = 50;
     double mono_kmg_coarse_rtol = 1e-3;
-    double mono_kmg_cpow = 0;
+    double mono_kmg_cpow        = 0;
     // agent BF-C: coarse-level w-BFBT pressure step of the mono cycle (see MonoSettings::cb_*)
-    int mono_cb_max_level = 0;
-    int mono_cb_min_level = 1;
-    double mono_cb_cpow = 128;
-    double mono_cb_factor = 1.5;
-    double mono_cb_ratio = 10;
-    int mono_cb_power = 10;
-    int mono_cb_coarse_its = 30;
-    double mono_cb_coarse_rtol = 1e-2;
-    int mono_cb_kcycles = 1;
-    int mono_cb_fit = 0;
-    double mono_cb_damping = 0.7;
-    int mono_coarsest_level = 1;
-    int mono_low_pre_sweeps = 2;
-    int mono_low_post_sweeps = 2;
-    int mono_low_max_level = 4; ///< (GN/HS) low sweeps only on vl <= min(fine-2, this)
-    int mono_kd_min_level = 1;
-    int mono_kd_max_level = 1000;
-    double mono_kd_theta = 0.5;
+    int         mono_cb_max_level    = 0;
+    int         mono_cb_min_level    = 1;
+    double      mono_cb_cpow         = 128;
+    double      mono_cb_factor       = 1.5;
+    double      mono_cb_ratio        = 10;
+    int         mono_cb_power        = 10;
+    int         mono_cb_coarse_its   = 30;
+    double      mono_cb_coarse_rtol  = 1e-2;
+    int         mono_cb_kcycles      = 1;
+    int         mono_cb_fit          = 0;
+    double      mono_cb_damping      = 0.7;
+    int         mono_coarsest_level  = 1;
+    int         mono_low_pre_sweeps  = 2;
+    int         mono_low_post_sweeps = 2;
+    int         mono_low_max_level   = 4; ///< (GN/HS) low sweeps only on vl <= min(fine-2, this)
+    int         mono_kd_min_level    = 1;
+    int         mono_kd_max_level    = 1000;
+    double      mono_kd_theta        = 0.5;
     std::string mono_kd_theta_levels = "1";
-    int mono_kd_relative = 1; ///< (GN, HC) 1: kd-min/max-level are offsets below the fine velocity level (fine - n; max >= 1000: no cap), kd-theta-levels lists fine, fine-1, ...; also --stokes-hc-robust-gca-max-level n = fine mesh level - n
-    int    mono_kd_fast  = 3; ///< agent HB: 1 = probe only subdomain-interior nodes (27 probes), band nodes copy the ratio of the nearest interior node
-    int mono_kd_layers = 0;
-    double mono_kd_lambda = -1;
-    double mono_kd_lambda_floor_s = 1.2; ///< agent HB: floor scale s, bound = max(s, estimate ratio) x fixed
-    int    mono_kd_lambda_floor = 1; ///< (GC) 1: estimated kd bound only raises the fixed one
-    int mono_coarse_smoother_order = 2;
-    int mono_fused_residual = 1;
-    int mono_float = 1; ///< T10K: 1 = monolithic multigrid cycle in single precision (outer FGMRES stays double)
-    int mono_coarse_smoother_steps = 1;
-    int mono_fine_smoother_order = -1;
-    int mono_fine_smoother_steps = -1;
+    int         mono_kd_relative =
+        1; ///< (GN, HC) 1: kd-min/max-level are offsets below the fine velocity level (fine - n; max >= 1000: no cap), kd-theta-levels lists fine, fine-1, ...; also --stokes-hc-robust-gca-max-level n = fine mesh level - n
+    int mono_kd_fast =
+        3; ///< agent HB: 1 = probe only subdomain-interior nodes (27 probes), band nodes copy the ratio of the nearest interior node
+    int    mono_kd_layers             = 0;
+    double mono_kd_lambda             = -1;
+    double mono_kd_lambda_floor_s     = 1.2; ///< agent HB: floor scale s, bound = max(s, estimate ratio) x fixed
+    int    mono_kd_lambda_floor       = 1;   ///< (GC) 1: estimated kd bound only raises the fixed one
+    int    mono_coarse_smoother_order = 2;
+    int    mono_fused_residual        = 1;
+    int    mono_float = 1; ///< T10K: 1 = monolithic multigrid cycle in single precision (outer FGMRES stays double)
+    int    mono_coarse_smoother_steps = 1;
+    int    mono_fine_smoother_order   = -1;
+    int    mono_fine_smoother_steps   = -1;
 
     /// Run the vector kernels and grid transfers without a host fence after each kernel and fuse the
     /// per-component vector kernels (see kernels::common::vec_fence()). Needs an in-order device queue.
@@ -532,18 +539,19 @@ struct StokesSolverParameters
     int coarse_viscosity_mean = 1;
     /// search2 CLEAN-X (cx1): gate on free slip: fraction of fine nodes stiffer than s2_stiff_ratio x their radial-layer
     /// geometric mean above this value -> arithmetic coarse viscosity mean (0 off).
-    double s2_stiff_gate = 5e-3;
+    double s2_stiff_gate  = 5e-3;
     double s2_stiff_ratio = 100;
-    double coarse_visc_radial_harmonic = 0; ///< (GC, GEN) > 0: coarse eta harmonic across radial fine layers whose lateral means differ by more than this ratio
+    double coarse_visc_radial_harmonic =
+        0; ///< (GC, GEN) > 0: coarse eta harmonic across radial fine layers whose lateral means differ by more than this ratio
     /// agent GC: cell-local (Q0) coarse viscosity for the coarse viscous operators: 0 off (nodal full weighting),
     /// 1 arithmetic (Galerkin energy of piecewise linear coarse fields), 2 geometric, 3 harmonic.
     int coarse_visc_q0 = 0;
     /// agent GC: Q0 coarse viscosity only on mesh levels <= this (absolute numbering).
     /// agent GC: 1 = coarse mono pressure masses take 1/eta from the Q0 cells as well.
     /// agent GC: 1 = GCA levels run the fast stored-matrix kernel (baked hex matrices), 0 = slow generic path.
-    int gca_fast = 1;
+    int gca_fast  = 1;
     int gca_pmass = 0;
-    int gca_bc = 0;
+    int gca_bc    = 0;
     /// Outer FGMRES: LGMRES augmentation with this many previous cycle corrections (kept across solves).
 
     /// Galerkin coarse-grid approximation mode for the multigrid preconditioner of the
@@ -1254,9 +1262,7 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         "--stokes-viscous-pc-num-power-iterations",
         parameters.stokes_solver_parameters.viscous_pc_num_power_iterations )
         ->group( "Stokes Solver" );
-    {
-        auto& sp = parameters.stokes_solver_parameters;
-    }
+    {}
 
     if ( parameters.devel_parameters.extended_parameters )
     {
@@ -1521,17 +1527,17 @@ inline util::Result< std::variant< CLIHelp, Parameters > > parse_parameters( int
         const bool fsfs = parameters.boundary_parameters.velocity_bc_cmb == FS &&
                           parameters.boundary_parameters.velocity_bc_surface == FS;
 
-            sp.gca_max_level = parameters.mesh_parameters.refinement_level_mesh_max - 3; // 5 at L8 (TARGET10)
+        sp.gca_max_level = parameters.mesh_parameters.refinement_level_mesh_max - 3; // 5 at L8 (TARGET10)
         if ( fsfs )
         {
-             sp.rotation_free_operator = true;
-             sp.velocity_deflation_nodes = "0.75,0.8125,0.875,0.90625,0.9375,0.96875";
-             sp.deflation_skip_residual = true;
-             sp.deflation_float_z = true;
-             sp.mono_fine_pre_sweeps = 2;
-             sp.mono_fine_post_sweeps = 2;
-             sp.mono_pstep_ahat = 1;
-             sp.mono_pstep_ahat_scale = 1.5;
+            sp.rotation_free_operator   = true;
+            sp.velocity_deflation_nodes = "0.75,0.8125,0.875,0.90625,0.9375,0.96875";
+            sp.deflation_skip_residual  = true;
+            sp.deflation_float_z        = true;
+            sp.mono_fine_pre_sweeps     = 2;
+            sp.mono_fine_post_sweeps    = 2;
+            sp.mono_pstep_ahat          = 1;
+            sp.mono_pstep_ahat_scale    = 1.5;
         }
         util::logroot << "\nONE-SOLVER: plain TARGET10 set (B0, no robust switches), BC set "
                       << ( fsfs ? "free slip" : "no-slip / plates" ) << std::endl;

@@ -191,8 +191,8 @@ class FGMRESLowMem
                     inner_its     = j + 1;
                     cycle_bd      = true;
                     if ( bd_consec == 0 )
-                    util::logroot << "FGMRESLowMem: Arnoldi breakdown. Restarting. (total_iters = " << total_iters
-                                  << ", j = " << j << ")" << std::endl;
+                        util::logroot << "FGMRESLowMem: Arnoldi breakdown. Restarting. (total_iters = " << total_iters
+                                      << ", j = " << j << ")" << std::endl;
                     break;
                 }
 
@@ -316,8 +316,8 @@ class FGMRESLowMem
                 ++bd_consec;
                 if ( !( beta0 < beta_cycle0 ) || bd_consec >= 2 )
                 {
-                    util::logroot << "FGMRESLowMem: stopping after " << bd_consec
-                                  << " breakdown restart(s), residual " << beta0 / initial_residual << std::endl;
+                    util::logroot << "FGMRESLowMem: stopping after " << bd_consec << " breakdown restart(s), residual "
+                                  << beta0 / initial_residual << std::endl;
                     return;
                 }
             }

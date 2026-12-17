@@ -1,16 +1,16 @@
 
 
 #pragma once
-#include "fe/wedge/shell/grid_transfer_constant.hpp"
+#include <cstdlib>
+#include <memory>
 
 #include "../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
 #include "communication/shell/communication_plan.hpp"
-#include <cstdlib>
-#include <memory>
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
+#include "fe/wedge/shell/grid_transfer_constant.hpp"
 #include "fe/wedge/shell/grid_transfer_linear.hpp"
 #include "grid/shell/bit_masks.hpp"
 #include "grid/shell/spherical_shell.hpp"
@@ -265,7 +265,8 @@ class RestrictionVecConstant
         // Additive communication.
 
         if ( !plan_ )
-            plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >( domain_coarse_ );
+            plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >(
+                domain_coarse_ );
         communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
 
         // Zero the restricted residual on Dirichlet boundary shells, selected by

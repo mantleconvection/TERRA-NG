@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Kokkos_Core.hpp>
-#include "kernels/common/grid_operations.hpp"
 
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
@@ -9,6 +8,7 @@
 #include "fe/wedge/kernel_helpers.hpp"
 #include "fe/wedge/shell/grid_transfer_linear.hpp"
 #include "grid/shell/spherical_shell.hpp"
+#include "kernels/common/grid_operations.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "linalg/vector_w1.hpp"

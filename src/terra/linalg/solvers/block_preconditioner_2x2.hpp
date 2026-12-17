@@ -221,9 +221,7 @@ class BlockTriangularPreconditioner2x2
 
     /// Replace the block solve by f( x, b ), e.g. a monolithic multigrid cycle (shared by all copies).
     void set_replacement( std::function< void( SolutionVectorType&, const RHSVectorType& ) > f )
-    {
-        *replacement_ = std::move( f );
-    }
+    { *replacement_ = std::move( f ); }
 
     /// (agent MF) use the replacement only on calls k with k % period < count (period 0: always).
     void set_replacement_schedule( const int period, const int count )
@@ -237,9 +235,7 @@ class BlockTriangularPreconditioner2x2
     /// Wrap the whole preconditioner (block solve or replacement): w( x, b, inner ) is called instead and may
     /// call inner( x', b' ) any number of times, e.g. for a coarse-space correction (shared by all copies).
     void set_wrapper( std::function< void( SolutionVectorType&, const RHSVectorType&, const InnerSolve& ) > w )
-    {
-        *wrapper_ = std::move( w );
-    }
+    { *wrapper_ = std::move( w ); }
 
   private:
     void solve_inner( SolutionVectorType& x, const RHSVectorType& b )
@@ -275,7 +271,7 @@ class BlockTriangularPreconditioner2x2
         std::make_shared< std::function< void( SolutionVectorType&, const RHSVectorType& ) > >();
     std::shared_ptr< std::function< void( SolutionVectorType&, const RHSVectorType&, const InnerSolve& ) > > wrapper_ =
         std::make_shared< std::function< void( SolutionVectorType&, const RHSVectorType&, const InnerSolve& ) > >();
-    std::shared_ptr< bool > diagonal_ = std::make_shared< bool >( false );
+    std::shared_ptr< bool > diagonal_           = std::make_shared< bool >( false );
     std::shared_ptr< int >  replacement_period_ = std::make_shared< int >( 0 );
     std::shared_ptr< int >  replacement_count_  = std::make_shared< int >( 1 );
     std::shared_ptr< long > replacement_calls_  = std::make_shared< long >( 0 );

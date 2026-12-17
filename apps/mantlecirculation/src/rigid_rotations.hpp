@@ -25,31 +25,32 @@ class RigidRotations
   public:
     using Vec = linalg::VectorW1Vec< ScalarType >;
 
-    RigidRotations( const grid::shell::DistributedDomain&                         dom,
-                    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        owned,
-                    const grid::Grid3DDataVec< ScalarType, 3 >&                     coords,
-                    const grid::Grid2DDataScalar< ScalarType >&                     radii,
-                    const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& bmask,
-                    const grid::Grid3DDataVec< ScalarType, 3 >&                     normals_cmb,
-                    const grid::Grid3DDataVec< ScalarType, 3 >&                     normals_surface )
+    RigidRotations(
+        const grid::shell::DistributedDomain&                           dom,
+        const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        owned,
+        const grid::Grid3DDataVec< ScalarType, 3 >&                     coords,
+        const grid::Grid2DDataScalar< ScalarType >&                     radii,
+        const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& bmask,
+        const grid::Grid3DDataVec< ScalarType, 3 >&                     normals_cmb,
+        const grid::Grid3DDataVec< ScalarType, 3 >&                     normals_surface )
     {
         for ( int k = 0; k < 3; ++k )
         {
             modes_.emplace_back( "rigid_rotation_" + std::to_string( k ), dom, owned );
-            auto       v   = modes_.back().grid_data();
-            const auto cs  = coords;
-            const auto rr  = radii;
-            const auto bm  = bmask;
-            const auto nc  = normals_cmb;
-            const auto ns  = normals_surface;
-            const int  a1  = ( k + 1 ) % 3;
-            const int  a2  = ( k + 2 ) % 3;
+            auto       v  = modes_.back().grid_data();
+            const auto cs = coords;
+            const auto rr = radii;
+            const auto bm = bmask;
+            const auto nc = normals_cmb;
+            const auto ns = normals_surface;
+            const int  a1 = ( k + 1 ) % 3;
+            const int  a2 = ( k + 2 ) % 3;
             Kokkos::parallel_for(
                 "rigid_rotation_fill",
                 Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
                     { 0, 0, 0, 0 }, { v.extent( 0 ), v.extent( 1 ), v.extent( 2 ), v.extent( 3 ) } ),
                 KOKKOS_LAMBDA( int s, int x, int y, int r ) {
-                    const auto c = grid::shell::coords( s, x, y, r, cs, rr );
+                    const auto c    = grid::shell::coords( s, x, y, r, cs, rr );
                     double     w[3] = { 0.0, 0.0, 0.0 };
                     w[a1]           = c( a2 );
                     w[a2]           = -c( a1 );

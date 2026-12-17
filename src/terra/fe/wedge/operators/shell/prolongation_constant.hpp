@@ -1,11 +1,10 @@
 
 
 #pragma once
-#include "kernels/common/grid_operations.hpp"
-
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
 #include "fe/wedge/shell/grid_transfer_constant.hpp"
+#include "kernels/common/grid_operations.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "linalg/vector_w1.hpp"

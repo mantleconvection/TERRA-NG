@@ -21,8 +21,7 @@
 #endif
 #include <cmath>
 
-namespace assess_solution
-{
+namespace assess_solution {
 constexpr double gravity = 1.0;
 
 enum class Forcing
@@ -35,7 +34,7 @@ struct Params
 {
     int     l        = 2;
     int     m        = 2;
-    int     k        = 2;     // smooth family only
+    int     k        = 2; // smooth family only
     Forcing forcing  = Forcing::SMOOTH;
     double  rp       = 1.72;  // delta family: radius of the density anomaly
     bool    freeslip = false; // free-slip/free-slip, otherwise no-slip/no-slip
@@ -44,9 +43,7 @@ struct Params
 };
 
 struct Radial
-{
-    double A = 0, B = 0, C = 0, D = 0, E = 0, G = 0, H = 0, K = 0;
-};
+{ double A = 0, B = 0, C = 0, D = 0, E = 0, G = 0, H = 0, K = 0; };
 
 struct Coeffs
 {
@@ -72,9 +69,7 @@ struct Visc
 
 // ---------------------------------------------------------------- coefficients (host)
 inline double P( double b, int e )
-{
-    return std::pow( b, static_cast< double >( e ) );
-}
+{ return std::pow( b, static_cast< double >( e ) ); }
 
 inline Radial smooth_fs( double Rp, double Rm, int k, int l, double g, double nu )
 {
@@ -94,11 +89,11 @@ inline Radial smooth_fs( double Rp, double Rm, int k, int l, double g, double nu
 
 inline Radial smooth_ns( double Rp, double Rm, int k, int l, double g, double nu )
 {
-    const double a     = Rm / Rp;
-    const double Gamma = ( ( P( a, l + 1 ) + P( a, l - 3 ) ) * ( 2 * l + 1 ) * ( 2 * l + 1 ) -
-                           2.0 * P( a, l - 1 ) * ( 2 * l + 3 ) * ( 2 * l - 1 ) - 4.0 * P( a, 3 * l ) -
-                           4.0 * P( a, -l - 2 ) ) *
-                         ( k + l + 4 ) * ( k + l + 2 ) * ( k - l + 3 ) * ( k - l + 1 );
+    const double a = Rm / Rp;
+    const double Gamma =
+        ( ( P( a, l + 1 ) + P( a, l - 3 ) ) * ( 2 * l + 1 ) * ( 2 * l + 1 ) -
+          2.0 * P( a, l - 1 ) * ( 2 * l + 3 ) * ( 2 * l - 1 ) - 4.0 * P( a, 3 * l ) - 4.0 * P( a, -l - 2 ) ) *
+        ( k + l + 4 ) * ( k + l + 2 ) * ( k - l + 3 ) * ( k - l + 1 );
     Radial c;
     c.A = ( ( P( a, k + 2 ) + P( a, l - 1 ) ) * ( k + l + 2 ) * ( 2 * l + 3 ) -
             ( P( a, k ) + P( a, l + 1 ) ) * ( k + l + 4 ) * ( 2 * l + 1 ) -
@@ -123,25 +118,23 @@ inline Radial smooth_ns( double Rp, double Rm, int k, int l, double g, double nu
 inline void finish( Radial& c, const Params& p, bool smooth )
 {
     const double nu = 1.0, g = gravity;
-    c.G             = -2.0 * nu * ( p.l + 1 ) * ( 2 * p.l + 3 ) * c.C;
-    c.H             = -2.0 * nu * p.l * ( 2 * p.l - 1 ) * c.D;
+    c.G = -2.0 * nu * ( p.l + 1 ) * ( 2 * p.l + 3 ) * c.C;
+    c.H = -2.0 * nu * p.l * ( 2 * p.l - 1 ) * c.D;
     c.K = smooth ? -g * ( p.k + 2 ) / ( ( p.k + 1 ) * ( p.k + 2 ) - p.l * ( p.l + 1 ) ) / P( p.Rp, p.k ) : 0.0;
 }
 
 inline bool valid( const Params& p )
-{
-
-    return ( p.k + 1 ) * ( p.k + 2 ) != p.l * ( p.l + 1 ) && ( p.k + 3 ) * ( p.k + 4 ) != p.l * ( p.l + 1 );
-}
+{ return ( p.k + 1 ) * ( p.k + 2 ) != p.l * ( p.l + 1 ) && ( p.k + 3 ) * ( p.k + 4 ) != p.l * ( p.l + 1 ); }
 
 inline Coeffs make_coeffs( const Params& p )
 {
     Coeffs c;
     c.prm = p;
 
-        c.lo = p.freeslip ? smooth_fs( p.Rp, p.Rm, p.k, p.l, gravity, 1.0 ) : smooth_ns( p.Rp, p.Rm, p.k, p.l, gravity, 1.0 );
-        finish( c.lo, p, true );
-        c.hi = c.lo;
+    c.lo =
+        p.freeslip ? smooth_fs( p.Rp, p.Rm, p.k, p.l, gravity, 1.0 ) : smooth_ns( p.Rp, p.Rm, p.k, p.l, gravity, 1.0 );
+    finish( c.lo, p, true );
+    c.hi = c.lo;
 
     return c;
 }
@@ -167,8 +160,8 @@ KOKKOS_INLINE_FUNCTION double ipow( double b, int e )
 
 // Q_j^mu = P_j^mu / sin(theta) for mu >= 1 (associated Legendre with Condon-Shortley phase), for
 // j and j - 1, by the recurrence (j - mu) P_j = (2j - 1) x P_{j-1} - (j + mu - 1) P_{j-2}.
-KOKKOS_INLINE_FUNCTION void legendre_Q( const int j, const int mu, const double xx, const double ss, double& Q_jm1,
-                                        double& Q_j )
+KOKKOS_INLINE_FUNCTION void
+    legendre_Q( const int j, const int mu, const double xx, const double ss, double& Q_jm1, double& Q_j )
 {
     double q = 1.0; // (-1)^mu (2mu-1)!! s^(mu-1)
     for ( int i = 1; i <= mu; ++i )
@@ -189,8 +182,15 @@ KOKKOS_INLINE_FUNCTION void legendre_Q( const int j, const int mu, const double 
 // Real spherical harmonic Y_lm = N_lm P_l^m(cos theta) cos(m phi) (Condon-Shortley phase, as
 // scipy.special.sph_harm_y), with dY/dtheta and (dY/dphi)/sin(theta). Q_l^m = P_l^m / sin(theta)
 // is built by the standard recurrence so that the pole limits are finite.
-KOKKOS_INLINE_FUNCTION void harmonic( const int l, const int m, const double x, const double s, const double phi,
-                                      double& Y, double& dY_dtheta, double& dY_dphi_over_s )
+KOKKOS_INLINE_FUNCTION void harmonic(
+    const int    l,
+    const int    m,
+    const double x,
+    const double s,
+    const double phi,
+    double&      Y,
+    double&      dY_dtheta,
+    double&      dY_dphi_over_s )
 {
     double norm = ( 2.0 * l + 1.0 ) / ( 4.0 * 3.14159265358979323846 );
     for ( int i = l - m + 1; i <= l + m; ++i )
@@ -236,9 +236,7 @@ KOKKOS_INLINE_FUNCTION double dPldr( const Radial& c, const int l, const int k, 
            ( -l + 1 ) * c.D * ipow( r, -l ) + ( k + 3 ) * c.E * ipow( r, k + 2 );
 }
 KOKKOS_INLINE_FUNCTION double p_radial( const Radial& c, const int l, const int k, const double r )
-{
-    return c.G * ipow( r, l ) + c.H * ipow( r, -l - 1 ) + c.K * ipow( r, k + 1 );
-}
+{ return c.G * ipow( r, l ) + c.H * ipow( r, -l - 1 ) + c.K * ipow( r, k + 1 ); }
 
 // side: -1 / +1 force the lower / upper coefficient set of the delta family, 0 picks by r.
 KOKKOS_INLINE_FUNCTION const Radial& radial_for( const Coeffs& c, const double r, const int side )
@@ -249,8 +247,8 @@ KOKKOS_INLINE_FUNCTION const Radial& radial_for( const Coeffs& c, const double r
     return lower ? c.lo : c.hi;
 }
 
-KOKKOS_INLINE_FUNCTION void to_spherical( const double cx, const double cy, const double cz, double& r, double& theta,
-                                          double& phi )
+KOKKOS_INLINE_FUNCTION void
+    to_spherical( const double cx, const double cy, const double cz, double& r, double& theta, double& phi )
 {
     r     = Kokkos::sqrt( cx * cx + cy * cy + cz * cz );
     theta = Kokkos::acos( cz / r );
@@ -258,8 +256,15 @@ KOKKOS_INLINE_FUNCTION void to_spherical( const double cx, const double cy, cons
 }
 
 // u_r = -l(l+1) P_l Y / r,  u_theta = -(P_l/r + P_l') dY/dtheta,  u_phi = -(P_l/r + P_l') (dY/dphi)/sin(theta).
-KOKKOS_INLINE_FUNCTION void velocity_cartesian( const Coeffs& c, const double cx, const double cy, const double cz,
-                                                double& ux, double& uy, double& uz, const int side = 0 )
+KOKKOS_INLINE_FUNCTION void velocity_cartesian(
+    const Coeffs& c,
+    const double  cx,
+    const double  cy,
+    const double  cz,
+    double&       ux,
+    double&       uy,
+    double&       uz,
+    const int     side = 0 )
 {
     const int l = c.prm.l, m = c.prm.m, k = c.prm.k;
     double    r, theta, phi;
@@ -278,13 +283,13 @@ KOKKOS_INLINE_FUNCTION void velocity_cartesian( const Coeffs& c, const double cx
     const double req  = Kokkos::sqrt( cx * cx + cy * cy );
     const double cphi = ( req > 0.0 ) ? cx / req : 1.0;
     const double sphi = ( req > 0.0 ) ? cy / req : 0.0;
-    ux = st * cphi * u_r + ct * cphi * u_theta - sphi * u_phi;
-    uy = st * sphi * u_r + ct * sphi * u_theta + cphi * u_phi;
-    uz = ct * u_r - st * u_theta;
+    ux                = st * cphi * u_r + ct * cphi * u_theta - sphi * u_phi;
+    uy                = st * sphi * u_r + ct * sphi * u_theta + cphi * u_phi;
+    uz                = ct * u_r - st * u_theta;
 }
 
-KOKKOS_INLINE_FUNCTION double pressure_cartesian( const Coeffs& c, const double cx, const double cy, const double cz,
-                                                  const int side = 0 )
+KOKKOS_INLINE_FUNCTION double
+    pressure_cartesian( const Coeffs& c, const double cx, const double cy, const double cz, const int side = 0 )
 {
     double r, theta, phi;
     to_spherical( cx, cy, cz, r, theta, phi );
@@ -294,9 +299,7 @@ KOKKOS_INLINE_FUNCTION double pressure_cartesian( const Coeffs& c, const double 
 }
 
 KOKKOS_INLINE_FUNCTION bool on_interface( const Coeffs& c, const double r )
-{
-    return c.prm.forcing == Forcing::DELTA && Kokkos::fabs( r - c.prm.rp ) < 1.0e-8 * c.prm.rp;
-}
+{ return c.prm.forcing == Forcing::DELTA && Kokkos::fabs( r - c.prm.rp ) < 1.0e-8 * c.prm.rp; }
 
 // Y_lm at a point (for the delta surface load).
 KOKKOS_INLINE_FUNCTION double Ylm( const Coeffs& c, const double cx, const double cy, const double cz )
@@ -309,8 +312,14 @@ KOKKOS_INLINE_FUNCTION double Ylm( const Coeffs& c, const double cx, const doubl
 }
 
 // Volumetric body force of the viscosity-1 problem: -g (r/Rp)^k Y r_hat (smooth), 0 (delta).
-KOKKOS_INLINE_FUNCTION void body_force_cartesian( const Coeffs& c, const double cx, const double cy, const double cz,
-                                                  double& fx, double& fy, double& fz )
+KOKKOS_INLINE_FUNCTION void body_force_cartesian(
+    const Coeffs& c,
+    const double  cx,
+    const double  cy,
+    const double  cz,
+    double&       fx,
+    double&       fy,
+    double&       fz )
 {
     if ( c.prm.forcing == Forcing::DELTA )
     {
@@ -349,10 +358,18 @@ KOKKOS_INLINE_FUNCTION double viscosity( const Visc& v, const double cx, const d
 }
 
 // f = eta (f0 - grad p) + grad p - 2 eps(u) grad eta, one coefficient side, central differences.
-KOKKOS_INLINE_FUNCTION void manufactured_side( const Coeffs& c, const Visc& v, const double cx, const double cy,
-                                               const double cz, const int side, double& fx, double& fy, double& fz )
+KOKKOS_INLINE_FUNCTION void manufactured_side(
+    const Coeffs& c,
+    const Visc&   v,
+    const double  cx,
+    const double  cy,
+    const double  cz,
+    const int     side,
+    double&       fx,
+    double&       fy,
+    double&       fz )
 {
-    constexpr double h = 1.0e-5;
+    constexpr double h    = 1.0e-5;
     const double     x[3] = { cx, cy, cz };
     double           gp[3], ge[3], J[3][3];
     for ( int j = 0; j < 3; ++j )
@@ -365,7 +382,8 @@ KOKKOS_INLINE_FUNCTION void manufactured_side( const Coeffs& c, const Visc& v, c
         velocity_cartesian( c, xm[0], xm[1], xm[2], um[0], um[1], um[2], side );
         for ( int i = 0; i < 3; ++i )
             J[i][j] = ( up[i] - um[i] ) / ( 2.0 * h );
-        gp[j] = ( pressure_cartesian( c, xp[0], xp[1], xp[2], side ) - pressure_cartesian( c, xm[0], xm[1], xm[2], side ) ) /
+        gp[j] = ( pressure_cartesian( c, xp[0], xp[1], xp[2], side ) -
+                  pressure_cartesian( c, xm[0], xm[1], xm[2], side ) ) /
                 ( 2.0 * h );
         ge[j] = ( viscosity( v, xp[0], xp[1], xp[2] ) - viscosity( v, xm[0], xm[1], xm[2] ) ) / ( 2.0 * h );
     }
@@ -387,8 +405,15 @@ KOKKOS_INLINE_FUNCTION void manufactured_side( const Coeffs& c, const Visc& v, c
 
 // The body force of the (possibly manufactured) problem at a node. On the delta interface the two
 // one-sided values are averaged.
-KOKKOS_INLINE_FUNCTION void manufactured_body_force( const Coeffs& c, const Visc& v, const double cx, const double cy,
-                                                     const double cz, double& fx, double& fy, double& fz )
+KOKKOS_INLINE_FUNCTION void manufactured_body_force(
+    const Coeffs& c,
+    const Visc&   v,
+    const double  cx,
+    const double  cy,
+    const double  cz,
+    double&       fx,
+    double&       fy,
+    double&       fz )
 {
     if ( v.rmu == 1.0 )
     {
@@ -419,8 +444,8 @@ KOKKOS_INLINE_FUNCTION double nodal_pressure( const Coeffs& c, const double cx, 
 }
 
 // Radial surface load per unit area on r' (delta family): -(eta' g Y + (eta' - 1) [p]), [p] = p_hi - p_lo.
-KOKKOS_INLINE_FUNCTION double surface_load( const Coeffs& c, const Visc& v, const double cx, const double cy,
-                                            const double cz )
+KOKKOS_INLINE_FUNCTION double
+    surface_load( const Coeffs& c, const Visc& v, const double cx, const double cy, const double cz )
 {
     const double eta  = viscosity( v, cx, cy, cz );
     const double Y    = Ylm( c, cx, cy, cz );

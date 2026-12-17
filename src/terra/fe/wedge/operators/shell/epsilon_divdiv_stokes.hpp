@@ -44,9 +44,7 @@ class EpsDivDivStokes
   public:
     /// Apply f to the (communicated) velocity block of every output: K~ = P K for a projector P.
     void set_velocity_output_projection( std::function< void( linalg::VectorW1Vec< ScalarT, VecDim >& ) > f )
-    {
-        velocity_output_projection_ = std::move( f );
-    }
+    { velocity_output_projection_ = std::move( f ); }
 
     EpsDivDivStokes(
         const grid::shell::DistributedDomain&                           domain_fine,

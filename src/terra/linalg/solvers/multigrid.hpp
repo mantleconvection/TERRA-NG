@@ -1,14 +1,13 @@
 #pragma once
+#include <cmath>
+#include <cstdlib>
 #include <functional>
-
+#include <map>
 #include <mpi.h>
 #include <type_traits>
-#include <cstdlib>
-#include <cmath>
-#include <map>
-#include "util/logging.hpp"
 
 #include "solver.hpp"
+#include "util/logging.hpp"
 #include "util/table.hpp"
 #include "util/timer.hpp"
 
@@ -84,25 +83,34 @@ class Multigrid
     std::vector< SmootherType >       smoothers_post_; ///< Post-smoothers for each level.
     CoarseGridSolverType              coarse_grid_solver_; ///< Coarse grid solver.
 
-    bool       zero_initial_guess_       = false; ///< Callers pass x == 0 (see set_zero_initial_guess()).
-    bool       fine_level_zero_guess_    = false; ///< x == 0 on the finest level in the current cycle.
+    bool       zero_initial_guess_    = false; ///< Callers pass x == 0 (see set_zero_initial_guess()).
+    bool       fine_level_zero_guess_ = false; ///< x == 0 on the finest level in the current cycle.
     int        num_cycles_;                   ///< Number of multigrid cycles to perform.
     std::function< void( SolutionVectorType&, int ) > transfer_proj_;
-    int gamma_ = 1, gamma_levels_ = 0; ///< search2 CLEAN-H m17: coarse corrections per level (W-cycle 2) on the finest gamma_levels_ levels
+    int                                               gamma_ = 1,
+                                                      gamma_levels_ =
+                                                          0; ///< search2 CLEAN-H m17: coarse corrections per level (W-cycle 2) on the finest gamma_levels_ levels
     // search2 CLEAN-H m19 S2_LVDIAG (default off): per coarse correction on level l (first of the gamma corrections,
     // zero start): q = r^T B r (B = coarse cycle as an operator; <= 0 = loss of positivity) and the Rayleigh quotient
     // rho = e^T A_l e / r^T e of B A_l (> 2 = the coarse cycle overshoots: I - (I - B A)^gamma is then indefinite).
-    struct S2Diag { long calls = 0, bad = 0, over = 0; int printed = 0; double rmin = 1e300, rmax = -1e300; };
+    struct S2Diag
+    {
+        long   calls = 0, bad = 0, over = 0;
+        int    printed = 0;
+        double rmin = 1e300, rmax = -1e300;
+    };
     std::map< int, S2Diag > s2_diag_;
     // search2 CLEAN-H m19 S2_WDAMP w (default 1 = off): every coarse correction on a W level (gamma > 1) is scaled by w.
-    static double s2_wdamp_() { static const double v = nullptr ? std::atof( nullptr ) : 1.0; return v; }
+    static double s2_wdamp_()
+    {
+        static const double v = nullptr ? std::atof( nullptr ) : 1.0;
+        return v;
+    }
 
     template < typename OpT >
     void s2_lvdiag_( OpT& Ac, int l )
-    {
-        return;
-}
-    bool transfer_proj_both_ = false;
+    { return; }
+    bool       transfer_proj_both_ = false;
     ScalarType relative_residual_threshold_;  ///< Relative residual threshold for stopping.
 
     std::shared_ptr< util::Table > statistics_; ///< Statistics table.
@@ -352,10 +360,12 @@ class Multigrid
         }
 
         bool active_at_coarse = true;
-        const int s2_ng = ( gamma_ > 1 && level - 1 > 0 && level > static_cast< int >( P_additive_.size() ) - gamma_levels_ ) ? gamma_ : 1;
+        const int s2_ng =
+            ( gamma_ > 1 && level - 1 > 0 && level > static_cast< int >( P_additive_.size() ) - gamma_levels_ ) ?
+                gamma_ :
+                1;
         for ( int s2_g = 0; s2_g < s2_ng; ++s2_g )
         {
-
 #ifdef TERRA_MG_AGGLOM_DEBUG
         auto dbg = [&]( const char* phase ) {
             int r; MPI_Comm_rank( MPI_COMM_WORLD, &r );
@@ -384,7 +394,10 @@ class Multigrid
 
                 assign( tmp_e_[level - 1], 0.0 );
                 solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
-                if ( s2_g == 0 ) s2_lvdiag_( A_c_[level - 1], level - 1 ); if ( s2_ng > 1 && s2_wdamp_() != 1.0 ) lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
+                if ( s2_g == 0 )
+                    s2_lvdiag_( A_c_[level - 1], level - 1 );
+                if ( s2_ng > 1 && s2_wdamp_() != 1.0 )
+                    lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
 
                 {
                     util::Timer t_p( "mg_prolongate_correct" + level_suffix );
@@ -426,7 +439,10 @@ class Multigrid
                     assign( tmp_e_[level - 1], 0.0 );
                     dbg( "entering_coarse_recursion" );
                     solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
-                    if ( s2_g == 0 ) s2_lvdiag_( A_c_[level - 1], level - 1 ); if ( s2_ng > 1 && s2_wdamp_() != 1.0 ) lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
+                    if ( s2_g == 0 )
+                        s2_lvdiag_( A_c_[level - 1], level - 1 );
+                    if ( s2_ng > 1 && s2_wdamp_() != 1.0 )
+                        lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
                     dbg( "returned_from_coarse" );
                 }
                 else
@@ -467,7 +483,10 @@ class Multigrid
 
             assign( tmp_e_[level - 1], 0.0 );
             solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
-            if ( s2_g == 0 ) s2_lvdiag_( A_c_[level - 1], level - 1 ); if ( s2_ng > 1 && s2_wdamp_() != 1.0 ) lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
+            if ( s2_g == 0 )
+                s2_lvdiag_( A_c_[level - 1], level - 1 );
+            if ( s2_ng > 1 && s2_wdamp_() != 1.0 )
+                lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
 
             {
                 util::Timer t_p( "mg_prolongate_correct" + level_suffix );
@@ -482,7 +501,7 @@ class Multigrid
                     lincomb( x, { 1.0, 1.0 }, { x, tmp_[level] } );
                 }
                 else
-                apply( P_additive_[level - 1], tmp_e_[level - 1], x );
+                    apply( P_additive_[level - 1], tmp_e_[level - 1], x );
             }
         }
 

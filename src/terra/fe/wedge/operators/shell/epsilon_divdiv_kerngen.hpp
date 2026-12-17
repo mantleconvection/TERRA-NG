@@ -1,10 +1,9 @@
 #pragma once
 
-#include <impl/Kokkos_Profiling.hpp>
-
 #include <cstdio>
 #include <cstdlib> // for std::getenv (wave-parallel DN path opt-in)
-#include <vector>  // for the interface/interior block partition lists
+#include <impl/Kokkos_Profiling.hpp>
+#include <vector> // for the interface/interior block partition lists
 
 #include "../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
@@ -50,8 +49,8 @@ inline int g_edd_penalty_mode = 1;
 /// (agent BF-C, from EpsilonDivDivKerngenHG) 1-point wedge hourglass control: C of the stabilisation
 /// eps_w = C * k * |det J| * sum_n |grad N_n|^2 / 8 on the two hourglass patterns (xi-1/3) zeta, (eta-1/3) zeta,
 /// added to every operator instance (system, preconditioner, all levels, every BC set). 0 = off (old operator).
-inline double g_edd_hg_c = 0.0;
-inline int g_edd_fsfs_hybrid  = 1;
+inline double g_edd_hg_c        = 0.0;
+inline int    g_edd_fsfs_hybrid = 1;
 
 /**
  * @brief Matrix-free / matrix-based epsilon-div-div operator on wedge elements in a spherical shell.
@@ -188,16 +187,16 @@ class EpsilonDivDivKerngen
     static constexpr double HG_G1[6] = { 1.0 / 3.0, -2.0 / 3.0, 1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0, -1.0 / 3.0 };
     static constexpr double HG_G2[6] = { 1.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0 };
     double                  hg_c_    = 0.0;
-    double                  hg_c_local_ = 0.0; ///< agent GC: HG term in get_local_matrix (GCA source), = g_edd_hg_c at construction
+    double hg_c_local_ = 0.0; ///< agent GC: HG term in get_local_matrix (GCA source), = g_edd_hg_c at construction
 
     // Split free-slip dispatch: tiles that contain CMB cells (league indices), and which cells the
     // current launch computes (0 all, 1 only the CMB cell layer, 2 all but the CMB cell layer).
     Kokkos::View< int* > hyb_fs_idx_;
-    int                  hyb_n_fs_  = -1; ///< -1: split dispatch off
-    Kokkos::View< int* > hyb_fsfs_idx_;     ///< tiles with CMB or surface cells (fs/fs split dispatch)
+    int                  hyb_n_fs_ = -1; ///< -1: split dispatch off
+    Kokkos::View< int* > hyb_fsfs_idx_;  ///< tiles with CMB or surface cells (fs/fs split dispatch)
     int                  hyb_n_fsfs_ = 0;
     Kokkos::View< int* > hyb_cur_idx_;
-    int                  hyb_phase_ = 0;
+    int                  hyb_phase_   = 0;
     bool                 hyb_surface_ = false; ///< split dispatch also routes the surface cell layer to the fs kernel
 
     // Rotation null-space penalty (active only for fs/fs)
@@ -326,9 +325,9 @@ class EpsilonDivDivKerngen
     bool                     baked_valid_ = false;
     long                     baked_cells_ = 0;
 
-    bool has_baked() const { return baked_valid_; }
+    bool                            has_baked() const { return baked_valid_; }
     const Kokkos::View< ScalarT* >& baked_view() const { return baked_; }
-    void clear_baked() { baked_valid_ = false; }
+    void                            clear_baked() { baked_valid_ = false; }
 
     KOKKOS_INLINE_FUNCTION static int baked_hex_node( const int w, const int i )
     {
@@ -347,7 +346,9 @@ class EpsilonDivDivKerngen
             baked_ = Kokkos::View< ScalarT* >( "edd_baked", ncell * 576 );
         baked_cells_ = ncell;
         Kokkos::parallel_for(
-            "edd_bake", Kokkos::RangePolicy<>( 0, ncell ), KOKKOS_CLASS_LAMBDA( const long c ) { this->bake_cell_( c ); } );
+            "edd_bake", Kokkos::RangePolicy<>( 0, ncell ), KOKKOS_CLASS_LAMBDA( const long c ) {
+                this->bake_cell_( c );
+            } );
         Kokkos::fence();
         baked_valid_ = true;
         util::logroot << "[EpsilonDivDiv] baked stored matrices: lateral level " << lat_refinement_level_ << ", "
@@ -422,8 +423,8 @@ class EpsilonDivDivKerngen
                 {
                     const auto& normals = at_cmb ? normals_cmb_ : normals_surface_;
                     for ( int d = 0; d < 3; ++d )
-                        normal( d ) = normals(
-                            sid, x_cell + layer_hex_offset_x[w][b], y_cell + layer_hex_offset_y[w][b], d );
+                        normal( d ) =
+                            normals( sid, x_cell + layer_hex_offset_x[w][b], y_cell + layer_hex_offset_y[w][b], d );
                 }
                 else
                     normal = grid::shell::coords(
@@ -440,8 +441,8 @@ class EpsilonDivDivKerngen
                         R( off + b * 3 + di, off + b * 3 + dj ) = R_i( di, dj );
             }
             // Mr = R M R^T, mask the normal rows/cols of the boundary nodes (keep the diagonal), M = R^T Mr R
-            dense::Mat< ScalarT, 18, 18 > Mr = R * M * R.transposed();
-            const int node_start = at_surface ? 3 : 0;
+            dense::Mat< ScalarT, 18, 18 > Mr         = R * M * R.transposed();
+            const int                     node_start = at_surface ? 3 : 0;
             for ( int n = node_start; n < node_start + 3; ++n )
             {
                 const int idx = n * 3;
@@ -492,14 +493,14 @@ class EpsilonDivDivKerngen
         ScalarT* H = &baked_( c * 576 );
         for ( int i = 0; i < 576; ++i )
             H[i] = 0;
-        const bool at_cmb     = has_flag( sid, x_cell, y_cell, r_cell, CMB );
-        const bool at_surface = has_flag( sid, x_cell, y_cell, r_cell + 1, SURFACE );
+        const bool                  at_cmb     = has_flag( sid, x_cell, y_cell, r_cell, CMB );
+        const bool                  at_surface = has_flag( sid, x_cell, y_cell, r_cell + 1, SURFACE );
         const BoundaryConditionFlag bcf =
             ( at_cmb || at_surface ) ? get_boundary_condition_flag( bcs_, at_cmb ? CMB : SURFACE ) : NEUMANN;
         for ( int w = 0; w < 2; ++w )
         {
             // A in nodewise ordering: An(i*3+di, j*3+dj) = A(i + di*6, j + dj*6)
-            const auto A = local_matrix_storage_.get_matrix( sid, x_cell, y_cell, r_cell, w );
+            const auto                    A = local_matrix_storage_.get_matrix( sid, x_cell, y_cell, r_cell, w );
             dense::Mat< ScalarT, 18, 18 > M;
             for ( int i = 0; i < 6; ++i )
                 for ( int di = 0; di < 3; ++di )
@@ -701,7 +702,7 @@ class EpsilonDivDivKerngen
             double     g00 = 0, g11 = 0, g22 = 0, g01 = 0, g02 = 0, g12 = 0;
             const auto mask = ownership_mask_;
             const auto own  = grid::NodeOwnershipFlag::OWNED;
-            const auto pol  = Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >(
+            const auto pol = Kokkos::MDRangePolicy< Kokkos::Rank< 4, Kokkos::Iterate::Right, Kokkos::Iterate::Right > >(
                 { 0, 0, 0, 0 }, { nsub, nlat, nlat, nrad } );
             Kokkos::parallel_reduce(
                 "penalty_gram_diag",
@@ -743,7 +744,7 @@ class EpsilonDivDivKerngen
             // symmetric [[a b c][b e f][c f i]]
             const double A00 = e * i - f * f, A01 = c * f - b * i, A02 = b * f - c * e;
             const double A11 = a * i - c * c, A12 = b * c - a * f, A22 = a * e - b * b;
-            const double det = a * A00 + b * A01 + c * A02;
+            const double det    = a * A00 + b * A01 + c * A02;
             const double inv[9] = { A00, A01, A02, A01, A11, A12, A02, A12, A22 };
             for ( int q = 0; q < 9; ++q )
                 penalty_ginv_[q] = inv[q] / det;
@@ -900,10 +901,16 @@ class EpsilonDivDivKerngen
         const int                                              w ) const
     {
         constexpr double ONE_THIRD = 1.0 / 3.0, ONE_SIXTH = 1.0 / 6.0;
-        constexpr double dN[6][3]  = { { -0.5, -0.5, -ONE_SIXTH }, { 0.5, 0.0, -ONE_SIXTH }, { 0.0, 0.5, -ONE_SIXTH },
-                                       { -0.5, -0.5, ONE_SIXTH },  { 0.5, 0.0, ONE_SIXTH },  { 0.0, 0.5, ONE_SIXTH } };
-        constexpr int    OFF[2][6][3] = { { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } },
-                                          { { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, 0 }, { 1, 1, 1 }, { 0, 1, 1 }, { 1, 0, 1 } } };
+        constexpr double dN[6][3] = {
+            { -0.5, -0.5, -ONE_SIXTH },
+            { 0.5, 0.0, -ONE_SIXTH },
+            { 0.0, 0.5, -ONE_SIXTH },
+            { -0.5, -0.5, ONE_SIXTH },
+            { 0.5, 0.0, ONE_SIXTH },
+            { 0.0, 0.5, ONE_SIXTH } };
+        constexpr int OFF[2][6][3] = {
+            { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } },
+            { { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, 0 }, { 1, 1, 1 }, { 0, 1, 1 }, { 1, 0, 1 } } };
         constexpr double G1[6] = { 1.0 / 3.0, -2.0 / 3.0, 1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0, -1.0 / 3.0 };
         constexpr double G2[6] = { 1.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0 };
         const double     r0 = radii_( s, r ), r1 = radii_( s, r + 1 );
@@ -991,7 +998,8 @@ class EpsilonDivDivKerngen
     /// all other cells. The result is identical to the full free-slip launch.
     void setup_hybrid_freeslip_dispatch_()
     {
-        if ( blocks_ < g_epsdivdiv_hybrid_min_blocks || std::is_same_v< Kokkos::DefaultExecutionSpace, Kokkos::Serial > )
+        if ( blocks_ < g_epsdivdiv_hybrid_min_blocks ||
+             std::is_same_v< Kokkos::DefaultExecutionSpace, Kokkos::Serial > )
             return;
         Kokkos::View< int* > touches( "edd_hyb_touches", blocks_ );
         auto                 mask_l      = mask_;
@@ -1015,7 +1023,7 @@ class EpsilonDivDivKerngen
                     ( util::has_flag( mask_l( tmp, lx * lat_tile_l, ly * lat_tile_l, rtop ), SURFACE ) ? 2 : 0 );
             } );
         Kokkos::fence();
-        auto th = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), touches );
+        auto       th    = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), touches );
         const auto build = [&]( const int bits, Kokkos::View< int* >& idx, int& n, const char* name ) {
             n = 0;
             for ( int i = 0; i < blocks_; ++i )
@@ -1034,10 +1042,10 @@ class EpsilonDivDivKerngen
 
     void hybrid_freeslip_launch_()
     {
-        const int  nfs = hyb_surface_ ? hyb_n_fsfs_ : hyb_n_fs_;
+        const int nfs = hyb_surface_ ? hyb_n_fsfs_ : hyb_n_fs_;
         if ( nfs > 0 )
         {
-            hyb_phase_ = 1;
+            hyb_phase_   = 1;
             hyb_cur_idx_ = hyb_surface_ ? hyb_fsfs_idx_ : hyb_fs_idx_;
             Kokkos::TeamPolicy<> fs_policy( nfs, team_size_ );
             fs_policy.set_scratch_size( 0, Kokkos::PerTeam( team_shmem_size( team_size_ ) ) );
@@ -1069,7 +1077,8 @@ class EpsilonDivDivKerngen
 
         dst_ = dst.grid_data();
         src_ = src.grid_data();
-        const bool hg_fused = ( kernel_path_ == KernelPath::FastFreeslip || kernel_path_ == KernelPath::FastDirichletNeumann );
+        const bool hg_fused =
+            ( kernel_path_ == KernelPath::FastFreeslip || kernel_path_ == KernelPath::FastDirichletNeumann );
         hg_c_ = hg_fused ? g_edd_hg_c : 0.0; // fused into the two fast kernels, other paths: separate kernel
 
         util::Timer          timer_kernel( "epsilon_divdiv_kernel" );
@@ -1096,16 +1105,18 @@ class EpsilonDivDivKerngen
                     this->run_team_slow( team );
                 } );
         }
-        else if ( kernel_path_ == KernelPath::FastFreeslip && !diagonal_ && hyb_n_fs_ >= 0 &&
-                  get_boundary_condition_flag( bcs_, CMB ) == FREESLIP &&
-                  get_boundary_condition_flag( bcs_, SURFACE ) != FREESLIP )
+        else if (
+            kernel_path_ == KernelPath::FastFreeslip && !diagonal_ && hyb_n_fs_ >= 0 &&
+            get_boundary_condition_flag( bcs_, CMB ) == FREESLIP &&
+            get_boundary_condition_flag( bcs_, SURFACE ) != FREESLIP )
         {
             hyb_surface_ = false;
             hybrid_freeslip_launch_();
         }
-        else if ( kernel_path_ == KernelPath::FastFreeslip && !diagonal_ && hyb_n_fs_ >= 0 && g_edd_fsfs_hybrid &&
-                  get_boundary_condition_flag( bcs_, CMB ) == FREESLIP &&
-                  get_boundary_condition_flag( bcs_, SURFACE ) == FREESLIP )
+        else if (
+            kernel_path_ == KernelPath::FastFreeslip && !diagonal_ && hyb_n_fs_ >= 0 && g_edd_fsfs_hybrid &&
+            get_boundary_condition_flag( bcs_, CMB ) == FREESLIP &&
+            get_boundary_condition_flag( bcs_, SURFACE ) == FREESLIP )
         {
             hyb_surface_ = true;
             hybrid_freeslip_launch_();
@@ -1234,30 +1245,37 @@ class EpsilonDivDivKerngen
         if ( !( c > 0.0 ) || operator_stored_matrix_mode_ != linalg::OperatorStoredMatrixMode::Off )
             return;
         util::Timer timer_hg( "epsilon_divdiv_hg" );
-        const auto   dst   = dst_;
-        const auto   src   = src_;
-        const auto   grid  = grid_;
-        const auto   ncmb  = normals_cmb_;
-        const auto   nsurf = normals_surface_;
-        const auto   radii = radii_;
-        const auto   k     = k_;
-        const auto   kq0   = k_q0_;
-        const auto   mask  = mask_;
-        const bool   diag  = diagonal_;
-        const bool   q0    = use_q0_coefficient_;
-        const bool   hom   = homogenize_eta_per_cell_;
-        const int    hmean = eta_homogenization_mean_;
-        const auto   cbc   = get_boundary_condition_flag( bcs_, CMB );
-        const auto   sbc   = get_boundary_condition_flag( bcs_, SURFACE );
+        const auto  dst   = dst_;
+        const auto  src   = src_;
+        const auto  grid  = grid_;
+        const auto  ncmb  = normals_cmb_;
+        const auto  nsurf = normals_surface_;
+        const auto  radii = radii_;
+        const auto  k     = k_;
+        const auto  kq0   = k_q0_;
+        const auto  mask  = mask_;
+        const bool  diag  = diagonal_;
+        const bool  q0    = use_q0_coefficient_;
+        const bool  hom   = homogenize_eta_per_cell_;
+        const int   hmean = eta_homogenization_mean_;
+        const auto  cbc   = get_boundary_condition_flag( bcs_, CMB );
+        const auto  sbc   = get_boundary_condition_flag( bcs_, SURFACE );
         Kokkos::parallel_for(
             "epsilon_divdiv_hg",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { local_subdomains_, hex_lat_, hex_lat_, hex_rad_ } ),
+            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+                { 0, 0, 0, 0 }, { local_subdomains_, hex_lat_, hex_lat_, hex_rad_ } ),
             KOKKOS_LAMBDA( const int s, const int x, const int y, const int r ) {
                 constexpr double ONE_THIRD = 1.0 / 3.0, ONE_SIXTH = 1.0 / 6.0;
-                constexpr double dN[6][3]  = { { -0.5, -0.5, -ONE_SIXTH }, { 0.5, 0.0, -ONE_SIXTH }, { 0.0, 0.5, -ONE_SIXTH },
-                                               { -0.5, -0.5, ONE_SIXTH },  { 0.5, 0.0, ONE_SIXTH },  { 0.0, 0.5, ONE_SIXTH } };
-                constexpr int    OFF[2][6][3] = { { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } },
-                                                  { { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, 0 }, { 1, 1, 1 }, { 0, 1, 1 }, { 1, 0, 1 } } };
+                constexpr double dN[6][3] = {
+                    { -0.5, -0.5, -ONE_SIXTH },
+                    { 0.5, 0.0, -ONE_SIXTH },
+                    { 0.0, 0.5, -ONE_SIXTH },
+                    { -0.5, -0.5, ONE_SIXTH },
+                    { 0.5, 0.0, ONE_SIXTH },
+                    { 0.0, 0.5, ONE_SIXTH } };
+                constexpr int OFF[2][6][3] = {
+                    { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 } },
+                    { { 1, 1, 0 }, { 0, 1, 0 }, { 1, 0, 0 }, { 1, 1, 1 }, { 0, 1, 1 }, { 1, 0, 1 } } };
                 constexpr double G1[6] = { 1.0 / 3.0, -2.0 / 3.0, 1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0, -1.0 / 3.0 };
                 constexpr double G2[6] = { 1.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0 };
                 const double     r0 = radii( s, r ), r1 = radii( s, r + 1 );
@@ -1282,8 +1300,9 @@ class EpsilonDivDivKerngen
                         J[d][1] = r_mid * ( cv[2][d] - cv[0][d] );
                         J[d][2] = half_dr * ONE_THIRD * ( cv[0][d] + cv[1][d] + cv[2][d] );
                     }
-                    const double det = J[0][0] * J[1][1] * J[2][2] - J[0][0] * J[1][2] * J[2][1] - J[0][1] * J[1][0] * J[2][2] +
-                                       J[0][1] * J[1][2] * J[2][0] + J[0][2] * J[1][0] * J[2][1] - J[0][2] * J[1][1] * J[2][0];
+                    const double det = J[0][0] * J[1][1] * J[2][2] - J[0][0] * J[1][2] * J[2][1] -
+                                       J[0][1] * J[1][0] * J[2][2] + J[0][1] * J[1][2] * J[2][0] +
+                                       J[0][2] * J[1][0] * J[2][1] - J[0][2] * J[1][1] * J[2][0];
                     const double id  = 1.0 / det;
                     const double i00 = id * ( J[1][1] * J[2][2] - J[1][2] * J[2][1] );
                     const double i01 = id * ( -J[1][0] * J[2][2] + J[1][2] * J[2][0] );
@@ -1294,7 +1313,7 @@ class EpsilonDivDivKerngen
                     const double i20 = id * ( J[0][1] * J[1][2] - J[0][2] * J[1][1] );
                     const double i21 = id * ( -J[0][0] * J[1][2] + J[0][2] * J[1][0] );
                     const double i22 = id * ( J[0][0] * J[1][1] - J[0][1] * J[1][0] );
-                    double       gg  = 0, ksum = 0, kinv = 0, klog = 0;
+                    double       gg = 0, ksum = 0, kinv = 0, klog = 0;
                     for ( int n = 0; n < 6; ++n )
                     {
                         const double g0 = i00 * dN[n][0] + i01 * dN[n][1] + i02 * dN[n][2];
@@ -1363,7 +1382,8 @@ class EpsilonDivDivKerngen
                                     u[d] -= un * nrm[n][d];
                             }
                             for ( int d = 0; d < 3; ++d )
-                                Kokkos::atomic_add( &dst( s, xn[n], yn[n], rn[n], d ), static_cast< ScalarType >( dq * u[d] ) );
+                                Kokkos::atomic_add(
+                                    &dst( s, xn[n], yn[n], rn[n], d ), static_cast< ScalarType >( dq * u[d] ) );
                         }
                         continue;
                     }
@@ -1529,11 +1549,11 @@ class EpsilonDivDivKerngen
             Kokkos::Sum< double >( L2 ) );
         double L[3] = { L0, L1, L2 };
         MPI_Allreduce( MPI_IN_PLACE, L, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        const double eps = static_cast< double >( penalty_epsilon_ );
-        const double* G  = penalty_ginv_;
-        const double  w0 = eps * ( G[0] * L[0] + G[1] * L[1] + G[2] * L[2] );
-        const double  w1 = eps * ( G[3] * L[0] + G[4] * L[1] + G[5] * L[2] );
-        const double  w2 = eps * ( G[6] * L[0] + G[7] * L[1] + G[8] * L[2] );
+        const double  eps = static_cast< double >( penalty_epsilon_ );
+        const double* G   = penalty_ginv_;
+        const double  w0  = eps * ( G[0] * L[0] + G[1] * L[1] + G[2] * L[2] );
+        const double  w1  = eps * ( G[3] * L[0] + G[4] * L[1] + G[5] * L[2] );
+        const double  w2  = eps * ( G[6] * L[0] + G[7] * L[1] + G[8] * L[2] );
         // sum_j w_j (e_j x X) = w x X, owned copies only (see the mode-based path)
         Kokkos::parallel_for(
             "epsilon_divdiv_penalty_angmom_axpy", pol, KOKKOS_LAMBDA( int s, int x, int y, int r ) {
@@ -2198,8 +2218,8 @@ class EpsilonDivDivKerngen
                 const bool at_cmb     = has_flag( local_subdomain_id, x_cell, y_cell, r_cell, CMB );
                 const bool at_surface = has_flag( local_subdomain_id, x_cell, y_cell, r_cell + 1, SURFACE );
 
-            if ( hyb_phase_ == 2 && ( at_cmb || ( hyb_surface_ && at_surface ) ) ) // split dispatch: fs launch
-                continue;
+                if ( hyb_phase_ == 2 && ( at_cmb || ( hyb_surface_ && at_surface ) ) ) // split dispatch: fs launch
+                    continue;
 
                 const bool at_boundary              = at_cmb || at_surface;
                 bool       treat_boundary_dirichlet = false;
@@ -2241,12 +2261,12 @@ class EpsilonDivDivKerngen
                             const int nid = node_id( tx + WEDGE_NODE_OFF[w][node][0], ty + WEDGE_NODE_OFF[w][node][1] );
                             const double k_corner = k_sh( nid, lvl0 + WEDGE_NODE_OFF[w][node][2] );
                             k_sum += k_corner;
-                        if ( homogenize_eta_per_cell_ ) // uniform branch: no log/div per node otherwise
-                        {
-                            inv_k_sum += 1.0 / k_corner;
-                            log_k_sum += Kokkos::log( k_corner );
+                            if ( homogenize_eta_per_cell_ ) // uniform branch: no log/div per node otherwise
+                            {
+                                inv_k_sum += 1.0 / k_corner;
+                                log_k_sum += Kokkos::log( k_corner );
+                            }
                         }
-                    }
                         if ( !homogenize_eta_per_cell_ )
                             k_eval = ONE_SIXTH * k_sum;
                         else if ( eta_homogenization_mean_ == 2 )
@@ -2265,7 +2285,7 @@ class EpsilonDivDivKerngen
                     double gu10 = 0.0, gu11 = 0.0;
                     double gu20 = 0.0, gu21 = 0.0, gu22 = 0.0;
                     double div_u = 0.0;
-                double hg_eps = 0.0, hp1[3] = { 0.0, 0.0, 0.0 }, hp2[3] = { 0.0, 0.0, 0.0 };
+                    double hg_eps = 0.0, hp1[3] = { 0.0, 0.0, 0.0 }, hp2[3] = { 0.0, 0.0, 0.0 };
                     {
                         const double half_dr = 0.5 * ( r_1 - r_0 );
                         const double r_mid   = 0.5 * ( r_0 + r_1 );
@@ -2302,13 +2322,14 @@ class EpsilonDivDivKerngen
                         const double i21 = inv_det * ( -J_0_0 * J_1_2 + J_0_2 * J_1_0 );
                         const double i22 = inv_det * ( J_0_0 * J_1_1 - J_0_1 * J_1_0 );
 
-                    if ( hg_c_ > 0.0 )
-                    {
-                        // (T10K) sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
-                        const double hgg = i00 * ( i00 + i01 ) + i01 * i01 + i10 * ( i10 + i11 ) + i11 * i11 + i20 * ( i20 + i21 ) +
-                                           i21 * i21 + ( i02 * i02 + i12 * i12 + i22 * i22 ) * ( 1.0 / 6.0 );
-                        hg_eps = hg_c_ * kwJ * hgg * 0.125;
-                    }
+                        if ( hg_c_ > 0.0 )
+                        {
+                            // (T10K) sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
+                            const double hgg = i00 * ( i00 + i01 ) + i01 * i01 + i10 * ( i10 + i11 ) + i11 * i11 +
+                                               i20 * ( i20 + i21 ) + i21 * i21 +
+                                               ( i02 * i02 + i12 * i12 + i22 * i22 ) * ( 1.0 / 6.0 );
+                            hg_eps           = hg_c_ * kwJ * hgg * 0.125;
+                        }
 
                         if ( !Diagonal )
                         {
@@ -2339,12 +2360,12 @@ class EpsilonDivDivKerngen
                                 gu20 += 0.5 * ( g2 * s0 + g0 * s2 );
                                 gu21 += 0.5 * ( g2 * s1 + g1 * s2 );
                                 div_u += g0 * s0 + g1 * s1 + g2 * s2;
-                            hp1[0] += HG_G1[n] * s0;
-                            hp1[1] += HG_G1[n] * s1;
-                            hp1[2] += HG_G1[n] * s2;
-                            hp2[0] += HG_G2[n] * s0;
-                            hp2[1] += HG_G2[n] * s1;
-                            hp2[2] += HG_G2[n] * s2;
+                                hp1[0] += HG_G1[n] * s0;
+                                hp1[1] += HG_G1[n] * s1;
+                                hp1[2] += HG_G1[n] * s2;
+                                hp2[0] += HG_G2[n] * s0;
+                                hp2[1] += HG_G2[n] * s1;
+                                hp2[2] += HG_G2[n] * s2;
                             }
                         }
                     }
@@ -2403,16 +2424,19 @@ class EpsilonDivDivKerngen
                                 const int ddr = WEDGE_NODE_OFF[w][n][2];
                                 Kokkos::atomic_add(
                                     &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 0 ),
-                                kwJ * ( 2.0 * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) + NEG_TWO_THIRDS * g0 * div_u ) +
-                                    hg_eps * ( HG_G1[n] * hp1[0] + HG_G2[n] * hp2[0] ) );
+                                    kwJ * ( 2.0 * ( g0 * gu00 + g1 * gu10 + g2 * gu20 ) +
+                                            NEG_TWO_THIRDS * g0 * div_u ) +
+                                        hg_eps * ( HG_G1[n] * hp1[0] + HG_G2[n] * hp2[0] ) );
                                 Kokkos::atomic_add(
                                     &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 1 ),
-                                kwJ * ( 2.0 * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) + NEG_TWO_THIRDS * g1 * div_u ) +
-                                    hg_eps * ( HG_G1[n] * hp1[1] + HG_G2[n] * hp2[1] ) );
+                                    kwJ * ( 2.0 * ( g0 * gu10 + g1 * gu11 + g2 * gu21 ) +
+                                            NEG_TWO_THIRDS * g1 * div_u ) +
+                                        hg_eps * ( HG_G1[n] * hp1[1] + HG_G2[n] * hp2[1] ) );
                                 Kokkos::atomic_add(
                                     &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 2 ),
-                                kwJ * ( 2.0 * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) + NEG_TWO_THIRDS * g2 * div_u ) +
-                                    hg_eps * ( HG_G1[n] * hp1[2] + HG_G2[n] * hp2[2] ) );
+                                    kwJ * ( 2.0 * ( g0 * gu20 + g1 * gu21 + g2 * gu22 ) +
+                                            NEG_TWO_THIRDS * g2 * div_u ) +
+                                        hg_eps * ( HG_G1[n] * hp1[2] + HG_G2[n] * hp2[2] ) );
                             }
                         }
 
@@ -2441,16 +2465,16 @@ class EpsilonDivDivKerngen
                                 const int ddr = WEDGE_NODE_OFF[w][n][2];
                                 Kokkos::atomic_add(
                                     &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 0 ),
-                                kwJ * sv0 * ( gg + ONE_THIRD * g0 * g0 ) +
-                                    hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] ) * sv0 );
+                                    kwJ * sv0 * ( gg + ONE_THIRD * g0 * g0 ) +
+                                        hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] ) * sv0 );
                                 Kokkos::atomic_add(
                                     &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 1 ),
-                                kwJ * sv1 * ( gg + ONE_THIRD * g1 * g1 ) +
-                                    hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] ) * sv1 );
+                                    kwJ * sv1 * ( gg + ONE_THIRD * g1 * g1 ) +
+                                        hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] ) * sv1 );
                                 Kokkos::atomic_add(
                                     &dst_( local_subdomain_id, x_cell + ddx, y_cell + ddy, r_cell + ddr, 2 ),
-                                kwJ * sv2 * ( gg + ONE_THIRD * g2 * g2 ) +
-                                    hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] ) * sv2 );
+                                    kwJ * sv2 * ( gg + ONE_THIRD * g2 * g2 ) +
+                                        hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] ) * sv2 );
                             }
                         }
                     }
@@ -2667,8 +2691,8 @@ class EpsilonDivDivKerngen
                 const BoundaryConditionFlag cmb_bc     = get_boundary_condition_flag( bcs_, CMB );
                 const BoundaryConditionFlag surface_bc = get_boundary_condition_flag( bcs_, SURFACE );
 
-            if ( hyb_phase_ == 1 && !at_cmb && !( hyb_surface_ && at_surface ) ) // split dispatch: DN launch
-                continue;
+                if ( hyb_phase_ == 1 && !at_cmb && !( hyb_surface_ && at_surface ) ) // split dispatch: DN launch
+                    continue;
 
                 const bool cmb_freeslip      = at_cmb && ( cmb_bc == FREESLIP );
                 const bool surf_freeslip     = at_surface && ( surface_bc == FREESLIP );
@@ -2741,12 +2765,12 @@ class EpsilonDivDivKerngen
                             const int    lvl      = lvl0 + ddr;
                             const double k_corner = k_sh( nid, lvl );
                             k_sum += k_corner;
-                        if ( homogenize_eta_per_cell_ ) // uniform branch: no log/div per node otherwise
-                        {
-                            inv_k_sum += 1.0 / k_corner;
-                            log_k_sum += Kokkos::log( k_corner );
+                            if ( homogenize_eta_per_cell_ ) // uniform branch: no log/div per node otherwise
+                            {
+                                inv_k_sum += 1.0 / k_corner;
+                                log_k_sum += Kokkos::log( k_corner );
+                            }
                         }
-                    }
                         if ( !homogenize_eta_per_cell_ )
                             k_eval = ONE_SIXTH * k_sum;
                         else if ( eta_homogenization_mean_ == 2 )
@@ -2802,15 +2826,16 @@ class EpsilonDivDivKerngen
                     }
 
                     const double kwJ = k_eval * wJ;
-                double       hg_eps = 0.0;
-                if ( hg_c_ > 0.0 )
-                {
-                    // (T10K) sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
-                    const double hgg = i00 * ( i00 + i01 ) + i01 * i01 + i10 * ( i10 + i11 ) + i11 * i11 + i20 * ( i20 + i21 ) +
-                                       i21 * i21 + ( i02 * i02 + i12 * i12 + i22 * i22 ) * ( 1.0 / 6.0 );
-                    hg_eps = hg_c_ * kwJ * hgg * 0.125;
-                }
-                CompT hq1[3] = { 0, 0, 0 }, hq2[3] = { 0, 0, 0 };
+                    double       hg_eps = 0.0;
+                    if ( hg_c_ > 0.0 )
+                    {
+                        // (T10K) sum_n |invJ dN_n|^2 = sum_rows (a^2 + b^2 + a b + c^2 / 6) (sum_n dN dN^T = [[1,.5,0],[.5,1,0],[0,0,1/6]])
+                        const double hgg = i00 * ( i00 + i01 ) + i01 * i01 + i10 * ( i10 + i11 ) + i11 * i11 +
+                                           i20 * ( i20 + i21 ) + i21 * i21 +
+                                           ( i02 * i02 + i12 * i12 + i22 * i22 ) * ( 1.0 / 6.0 );
+                        hg_eps           = hg_c_ * kwJ * hgg * 0.125;
+                    }
+                    CompT hq1[3] = { 0, 0, 0 }, hq2[3] = { 0, 0, 0 };
 
                     // ---- Fused trial + test side with merged Ann accumulation ----
                     static constexpr int CMB_NODE_TO_CORNER[2][3] = { { 0, 1, 2 }, { 3, 2, 1 } };
@@ -2873,12 +2898,12 @@ class EpsilonDivDivKerngen
                             gu20 += static_cast< CompT >( 0.5 ) * ( g2 * s0 + g0 * s2 );
                             gu21 += static_cast< CompT >( 0.5 ) * ( g2 * s1 + g1 * s2 );
                             div_u += g0 * s0 + g1 * s1 + g2 * s2;
-                        hq1[0] += static_cast< CompT >( HG_G1[n] ) * s0;
-                        hq1[1] += static_cast< CompT >( HG_G1[n] ) * s1;
-                        hq1[2] += static_cast< CompT >( HG_G1[n] ) * s2;
-                        hq2[0] += static_cast< CompT >( HG_G2[n] ) * s0;
-                        hq2[1] += static_cast< CompT >( HG_G2[n] ) * s1;
-                        hq2[2] += static_cast< CompT >( HG_G2[n] ) * s2;
+                            hq1[0] += static_cast< CompT >( HG_G1[n] ) * s0;
+                            hq1[1] += static_cast< CompT >( HG_G1[n] ) * s1;
+                            hq1[2] += static_cast< CompT >( HG_G1[n] ) * s2;
+                            hq2[0] += static_cast< CompT >( HG_G2[n] ) * s0;
+                            hq2[1] += static_cast< CompT >( HG_G2[n] ) * s1;
+                            hq2[2] += static_cast< CompT >( HG_G2[n] ) * s2;
                         }
 
                         // Test side + merged Ann accumulation (CompT arithmetic).
@@ -2905,7 +2930,8 @@ class EpsilonDivDivKerngen
                             if ( hg_c_ > 0.0 )
                             {
                                 const CompT he = static_cast< CompT >( hg_eps );
-                                const CompT c1 = static_cast< CompT >( HG_G1[n] ), c2 = static_cast< CompT >( HG_G2[n] );
+                                const CompT c1 = static_cast< CompT >( HG_G1[n] ),
+                                            c2 = static_cast< CompT >( HG_G2[n] );
                                 dst8[0][uid] += he * ( c1 * hq1[0] + c2 * hq2[0] );
                                 dst8[1][uid] += he * ( c1 * hq1[1] + c2 * hq2[1] );
                                 dst8[2][uid] += he * ( c1 * hq1[2] + c2 * hq2[2] );
@@ -2964,10 +2990,10 @@ class EpsilonDivDivKerngen
                             const double s1  = src_sh( nid, 1, lvl );
                             const double s2  = src_sh( nid, 2, lvl );
 
-                        const double hdq = hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] );
-                        dst8[0][uid] += kwJ * s0 * ( gg + ONE_THIRD * g0 * g0 ) + hdq * s0;
-                        dst8[1][uid] += kwJ * s1 * ( gg + ONE_THIRD * g1 * g1 ) + hdq * s1;
-                        dst8[2][uid] += kwJ * s2 * ( gg + ONE_THIRD * g2 * g2 ) + hdq * s2;
+                            const double hdq = hg_eps * ( HG_G1[n] * HG_G1[n] + HG_G2[n] * HG_G2[n] );
+                            dst8[0][uid] += kwJ * s0 * ( gg + ONE_THIRD * g0 * g0 ) + hdq * s0;
+                            dst8[1][uid] += kwJ * s1 * ( gg + ONE_THIRD * g1 * g1 ) + hdq * s1;
+                            dst8[2][uid] += kwJ * s2 * ( gg + ONE_THIRD * g2 * g2 ) + hdq * s2;
                         }
 
                         // For free-slip boundary nodes in diagonal mode: compute R^T diag(R A_3x3 R^T) R src.
@@ -3020,13 +3046,13 @@ class EpsilonDivDivKerngen
                                 dst8[0][u] += R_rot( 0, 0 ) * v0 + R_rot( 1, 0 ) * v1 + R_rot( 2, 0 ) * v2;
                                 dst8[1][u] += R_rot( 0, 1 ) * v0 + R_rot( 1, 1 ) * v1 + R_rot( 2, 1 ) * v2;
                                 dst8[2][u] += R_rot( 0, 2 ) * v0 + R_rot( 1, 2 ) * v1 + R_rot( 2, 2 ) * v2;
-                            // hourglass term: tangential part only (the matvec projects it on both sides)
-                            const double hdq =
-                                hg_eps * ( HG_G1[node_idx] * HG_G1[node_idx] + HG_G2[node_idx] * HG_G2[node_idx] );
-                            const double hun = nxu * s0 + nyu * s1 + nzu * s2;
-                            dst8[0][u] += hdq * ( s0 - hun * nxu );
-                            dst8[1][u] += hdq * ( s1 - hun * nyu );
-                            dst8[2][u] += hdq * ( s2 - hun * nzu );
+                                // hourglass term: tangential part only (the matvec projects it on both sides)
+                                const double hdq =
+                                    hg_eps * ( HG_G1[node_idx] * HG_G1[node_idx] + HG_G2[node_idx] * HG_G2[node_idx] );
+                                const double hun = nxu * s0 + nyu * s1 + nzu * s2;
+                                dst8[0][u] += hdq * ( s0 - hun * nxu );
+                                dst8[1][u] += hdq * ( s1 - hun * nyu );
+                                dst8[2][u] += hdq * ( s2 - hun * nzu );
                             };
 
                             if ( cmb_freeslip )

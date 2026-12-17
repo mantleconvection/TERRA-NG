@@ -71,7 +71,7 @@ class VectorW1IsoW2W1
     bool multi_gs_available() const { return u_.multi_gs_available() && p_.multi_gs_available(); }
     void multi_dot( const std::vector< const VectorW1IsoW2W1* >& xs, double* out ) const
     {
-        const int                 n = static_cast< int >( xs.size() );
+        const int                        n = static_cast< int >( xs.size() );
         std::vector< const Block1Type* > us;
         std::vector< const Block2Type* > ps;
         for ( auto* x : xs )

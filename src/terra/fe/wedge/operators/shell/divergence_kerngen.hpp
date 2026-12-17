@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+
 #include "kernels/common/grid_operations.hpp"
 
 /// @file  divergence_kerngen.hpp
@@ -42,7 +43,6 @@
 #include "util/timer.hpp"
 
 namespace terra::fe::wedge::operators::shell {
-
 
 using grid::shell::BoundaryConditionFlag::DIRICHLET;
 using grid::shell::BoundaryConditionFlag::FREESLIP;
@@ -254,7 +254,7 @@ class DivergenceKerngen
         // T10K: the halo exchange is ordered after the kernel on the in-order queue and fences before MPI;
         // a host fence here only adds latency.
         if ( !terra::kernels::common::g_vec_nofence )
-        Kokkos::fence();
+            Kokkos::fence();
         timer_kernel.stop();
 
         if ( operator_communication_mode_ == linalg::OperatorCommunicationMode::CommunicateAdditively )
@@ -275,7 +275,8 @@ class DivergenceKerngen
         const int nxy  = n * n;
         // coords_sh(nxy,3) + src_sh(nxy,3,nlev) + r_sh(nlev)
         const size_t nscalars = size_t( nxy ) * 3 + size_t( nxy ) * 3 * nlev + size_t( nlev );
-        return sizeof( double ) * nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
+        return sizeof( double ) *
+               nscalars; // T10K: the fast path carves double scratch (was sizeof( ScalarType ): overflow in float)
     }
 
   private:
@@ -817,10 +818,10 @@ class DivergenceKerngen
                     for ( int i = 0; i < num_nodes_per_wedge; ++i )
                     {
                         const double shape_i = shape_coarse( i, fine_rad_wedge, fine_lat_wedge, quad_points[0] );
-                    const int    cw      = ( fine_lat_wedge == 3 ) ? 1 - w : w; // geometric pairing
-                    const int    ddx     = WEDGE_NODE_OFF[cw][i][0];
-                    const int    ddy     = WEDGE_NODE_OFF[cw][i][1];
-                    const int    ddr     = WEDGE_NODE_OFF[cw][i][2];
+                        const int    cw      = ( fine_lat_wedge == 3 ) ? 1 - w : w; // geometric pairing
+                        const int    ddx     = WEDGE_NODE_OFF[cw][i][0];
+                        const int    ddy     = WEDGE_NODE_OFF[cw][i][1];
+                        const int    ddr     = WEDGE_NODE_OFF[cw][i][2];
                         Kokkos::atomic_add( &dst_( local_subdomain_id, xc + ddx, yc + ddy, rc + ddr ),
                                              prefactor * shape_i );
                     }

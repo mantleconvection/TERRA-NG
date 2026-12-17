@@ -43,8 +43,8 @@
 #include "communication/shell/communication.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/linearforms/shell/energy_source_terms.hpp"
-#include "fe/wedge/operators/shell/kmass.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv_stokes.hpp"
+#include "fe/wedge/operators/shell/kmass.hpp"
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
 #include "io/xdmf.hpp"
@@ -89,52 +89,54 @@ using grid::shell::ShellBoundaryFlag::SURFACE;
 
 struct SweepParameters
 {
-    std::vector< double > tolerances         = { 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8 };
-    int                   max_iterations     = -1;    // -1: take --stokes-krylov-max-iterations
-    bool                  guess_from_snapshot = false; // start vector: zero (false) or snapshot (u, p) (true)
-    bool                  lagged_from_snapshot = true; // velocity in the compressible mass right-hand side
-    bool                  surface_from_snapshot = true; // surface Dirichlet values: snapshot (true) or plate data
-    double                plate_age_Ma       = -1;    // -1: take --initial-plate-age-Ma
-    bool                  write_xdmf         = false;
-    bool                  diagnose           = false;
-    double                hg_baseline_tol    = 0; // agent BF-C: > 0: first solve the unstabilised system (hourglass C = 0) to this tolerance
-    int                   deflproof_off_from = -1; // sweep index from which the velocity deflation is switched off
-    int                   deflproof          = 0; // bitmask: 1 tracking, 4 profiles, 8 fields, 16 LOBPCG (A,D), 32 LOBPCG V A
+    std::vector< double > tolerances            = { 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8 };
+    int                   max_iterations        = -1;    // -1: take --stokes-krylov-max-iterations
+    bool                  guess_from_snapshot   = false; // start vector: zero (false) or snapshot (u, p) (true)
+    bool                  lagged_from_snapshot  = true;  // velocity in the compressible mass right-hand side
+    bool                  surface_from_snapshot = true;  // surface Dirichlet values: snapshot (true) or plate data
+    double                plate_age_Ma          = -1;    // -1: take --initial-plate-age-Ma
+    bool                  write_xdmf            = false;
+    bool                  diagnose              = false;
+    double                hg_baseline_tol =
+        0; // agent BF-C: > 0: first solve the unstabilised system (hourglass C = 0) to this tolerance
+    int deflproof_off_from = -1; // sweep index from which the velocity deflation is switched off
+    int deflproof          = 0;  // bitmask: 1 tracking, 4 profiles, 8 fields, 16 LOBPCG (A,D), 32 LOBPCG V A
     // agent HB (TARGET-GEN G3, nonlinear rheology): after the sweep, g3_picard Picard solves with a strain-rate dependent
     // viscosity built from the current velocity: 1 = pseudo-plastic yielding, 2 = power law (exponent g3_n).
-    int                   g3_mode   = 0;
-    int                   g3_picard = 0;
-    double                g3_weaken = 1e3; // yielding: max weakening (at the largest lid stress); power law: clamp of eta / eta_T to [1/w, w]
-    double                g3_n      = 3.0;
-    double                g3_lid    = 0.1; // depth (fraction of the shell thickness) of the layer that sets the yield stress
-    int                   g3_cold     = -1;  // 1: every Picard solve from zero, 0: warm starts, -1 (auto): warm only with free slip at both boundaries
-    int                   g3_dump_at  = -1;  // write the Picard-k viscosity per rank (raw) to <outdir>/g3_eta_k<k>_r<rank>.bin
-    double                g3_quantile = 0.9; // yield stress = this quantile of the lid stress 2 eta_T eps_II (first Picard step, then fixed)
+    int    g3_mode   = 0;
+    int    g3_picard = 0;
+    double g3_weaken =
+        1e3; // yielding: max weakening (at the largest lid stress); power law: clamp of eta / eta_T to [1/w, w]
+    double g3_n   = 3.0;
+    double g3_lid = 0.1; // depth (fraction of the shell thickness) of the layer that sets the yield stress
+    int    g3_cold =
+        -1; // 1: every Picard solve from zero, 0: warm starts, -1 (auto): warm only with free slip at both boundaries
+    int    g3_dump_at = -1; // write the Picard-k viscosity per rank (raw) to <outdir>/g3_eta_k<k>_r<rank>.bin
+    double g3_quantile =
+        0.9; // yield stress = this quantile of the lid stress 2 eta_T eps_II (first Picard step, then fixed)
     // agent SC: analytic assess problem instead of a snapshot (--sweep-assess)
-    bool                  assess             = false;
-    double                assess_rmu         = 1.0;  // viscosity contrast
-    double                assess_amp         = 0.0;  // lateral Y_32 amplitude in T (lateral contrast rmu^(2 amp max|Y_32|))
-    double                assess_jump_width  = 0.0;  // > 0: tanh radial step of this width (nondim, mantle thickness 1)
-    double                assess_jump_depth  = 660.0 / 2891.0; // depth of the step below the surface (nondim)
-    int                   assess_l = 2, assess_m = 2, assess_k = 2;
+    bool   assess            = false;
+    double assess_rmu        = 1.0;            // viscosity contrast
+    double assess_amp        = 0.0;            // lateral Y_32 amplitude in T (lateral contrast rmu^(2 amp max|Y_32|))
+    double assess_jump_width = 0.0;            // > 0: tanh radial step of this width (nondim, mantle thickness 1)
+    double assess_jump_depth = 660.0 / 2891.0; // depth of the step below the surface (nondim)
+    int    assess_l = 2, assess_m = 2, assess_k = 2;
 };
 /// agent HB: unit coefficient for the shear-heating linear form (strain-rate invariant).
 struct G3UnitCoefficient
 {
     template < typename Q >
     KOKKOS_INLINE_FUNCTION ScalarType operator()( int, int, int, int, int, const Q& ) const
-    {
-        return ScalarType( 1 );
-    }
+    { return ScalarType( 1 ); }
 };
 
 /// Removes the --sweep-* options from the argument list (the mantle circulation parser does not know them)
 /// and returns them parsed.
 inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >& args )
 {
-    SweepParameters       sweep;
-    std::vector< char* >  remaining;
-    const auto            starts_with = []( const std::string& s, const std::string& p ) { return s.rfind( p, 0 ) == 0; };
+    SweepParameters      sweep;
+    std::vector< char* > remaining;
+    const auto starts_with = []( const std::string& s, const std::string& p ) { return s.rfind( p, 0 ) == 0; };
 
     for ( size_t i = 0; i < args.size(); i++ )
     {
@@ -152,7 +154,7 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
         }
 
         // All other options take a value, either "--opt value" or "--opt=value".
-        std::string key   = arg;
+        std::string key = arg;
         std::string value;
         if ( const auto eq = arg.find( '=' ); eq != std::string::npos )
         {
@@ -179,7 +181,8 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
                     sweep.tolerances.push_back( std::stod( item ) );
             }
             else if ( key == "--sweep-max-iterations" )
-                sweep.max_iterations = "2000" ? std::atoi( "2000" ) : std::stoi( value ); // search2 CLEAN-H m19 diagnostic override
+                sweep.max_iterations =
+                    "2000" ? std::atoi( "2000" ) : std::stoi( value ); // search2 CLEAN-H m19 diagnostic override
             else if ( key == "--sweep-g3" && ( value == "yield" || value == "power" || value == "powerpure" ) )
                 sweep.g3_mode = ( value == "yield" ) ? 1 : ( value == "power" ? 2 : 3 );
             else if ( key == "--sweep-g3-picard" )
@@ -196,7 +199,8 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
                 sweep.assess_jump_width = std::stod( value );
             else if ( key == "--sweep-initial-guess" && ( value == "zero" || value == "snapshot" ) )
                 sweep.guess_from_snapshot = ( value == "snapshot" );
-            else return { "Unknown sweep option or value: " + key + " " + value };
+            else
+                return { "Unknown sweep option or value: " + key + " " + value };
         }
         catch ( const std::exception& )
         {
@@ -233,23 +237,27 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
     std::vector< Grid4DDataScalar< grid::NodeOwnershipFlag > >        ownership_mask_data;
     std::vector< Grid4DDataScalar< grid::shell::ShellBoundaryFlag > > boundary_mask_data;
 
-    const int lat_sdr = ( prm.mesh_parameters.lat_sdr >= 0 ) ? prm.mesh_parameters.lat_sdr :
-                                                               prm.mesh_parameters.refinement_level_subdomains;
-    const int rad_sdr = ( prm.mesh_parameters.rad_sdr >= 0 ) ? prm.mesh_parameters.rad_sdr :
-                                                               prm.mesh_parameters.refinement_level_subdomains;
+    const int       lat_sdr = ( prm.mesh_parameters.lat_sdr >= 0 ) ? prm.mesh_parameters.lat_sdr :
+                                                                     prm.mesh_parameters.refinement_level_subdomains;
+    const int       rad_sdr = ( prm.mesh_parameters.rad_sdr >= 0 ) ? prm.mesh_parameters.rad_sdr :
+                                                                     prm.mesh_parameters.refinement_level_subdomains;
     MGAgglomeration agglom( prm );
-    for ( int level = prm.mesh_parameters.refinement_level_mesh_min; level <= prm.mesh_parameters.refinement_level_mesh_max;
+    for ( int level = prm.mesh_parameters.refinement_level_mesh_min;
+          level <= prm.mesh_parameters.refinement_level_mesh_max;
           level++ )
     {
         const int idx = level - prm.mesh_parameters.refinement_level_mesh_min;
-        domains.push_back( std::make_shared< DistributedDomain >( DistributedDomain::create_uniform_on_comm(
-            agglom.comm( idx ),
-            level,
-            build_shell_radii< double >( prm.mesh_parameters, ( 1 << ( level + prm.mesh_parameters.radial_extra_levels ) ) + 1 ),
-            lat_sdr,
-            rad_sdr,
-            agglom.subdomain_fn( idx ) ) ) );
-        coords_shell.push_back( grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( ( *domains[idx] ) ) );
+        domains.push_back(
+            std::make_shared< DistributedDomain >( DistributedDomain::create_uniform_on_comm(
+                agglom.comm( idx ),
+                level,
+                build_shell_radii< double >(
+                    prm.mesh_parameters, ( 1 << ( level + prm.mesh_parameters.radial_extra_levels ) ) + 1 ),
+                lat_sdr,
+                rad_sdr,
+                agglom.subdomain_fn( idx ) ) ) );
+        coords_shell.push_back(
+            grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( ( *domains[idx] ) ) );
         coords_radii.push_back( grid::shell::subdomain_shell_radii< ScalarType >( ( *domains[idx] ) ) );
         ownership_mask_data.push_back( grid::setup_node_ownership_mask_data( ( *domains[idx] ) ) );
         boundary_mask_data.push_back( grid::shell::setup_boundary_mask_data( ( *domains[idx] ) ) );
@@ -258,12 +266,15 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
     const int vl         = num_levels - 1;
     const int pl         = num_levels - 2;
 
-    const auto ndof_s = kernels::common::count_masked< long >( ownership_mask_data[vl], grid::NodeOwnershipFlag::OWNED );
-    const auto ndof_p = kernels::common::count_masked< long >( ownership_mask_data[pl], grid::NodeOwnershipFlag::OWNED );
+    const auto ndof_s =
+        kernels::common::count_masked< long >( ownership_mask_data[vl], grid::NodeOwnershipFlag::OWNED );
+    const auto ndof_p =
+        kernels::common::count_masked< long >( ownership_mask_data[pl], grid::NodeOwnershipFlag::OWNED );
     logroot << "Degrees of freedom in (u,p) = (" << 3 * ndof_s << ", " << ndof_p << ")" << std::endl;
 
     const bool fs_cmb = prm.boundary_parameters.velocity_bc_cmb == BoundaryConditionsParameters::VelocityBC::FREE_SLIP;
-    const bool fs_srf = prm.boundary_parameters.velocity_bc_surface == BoundaryConditionsParameters::VelocityBC::FREE_SLIP;
+    const bool fs_srf =
+        prm.boundary_parameters.velocity_bc_surface == BoundaryConditionsParameters::VelocityBC::FREE_SLIP;
     if ( fs_cmb != fs_srf )
         return { "--sweep-assess needs no-slip/no-slip or free-slip/free-slip boundary conditions." };
     if ( prm.boundary_parameters.plate_parameters.apply_plate_velocities )
@@ -306,7 +317,8 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
     {
         auto eta = stokes.eta_fine().grid_data();
         Kokkos::parallel_for(
-            "assess_viscosity", grid::shell::local_domain_md_range_policy_nodes( *domains[vl] ),
+            "assess_viscosity",
+            grid::shell::local_domain_md_range_policy_nodes( *domains[vl] ),
             KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r ) {
                 const auto c       = grid::shell::coords( sd, x, y, r, cs_v, cr_v );
                 eta( sd, x, y, r ) = assess_solution::viscosity( vv, c( 0 ), c( 1 ), c( 2 ) );
@@ -320,8 +332,9 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
         logroot << "[assess] " << ( fs_cmb ? "free-slip/free-slip" : "no-slip/no-slip" ) << ", l m k = " << ap.l << " "
                 << ap.m << " " << ap.k << ", Rm " << ap.Rm << " Rp " << ap.Rp << "; viscosity rmu " << vv.rmu
                 << ", lateral amp " << vv.amp << ", "
-                << ( vv.jump_w > 0 ? "tanh step width " + std::to_string( vv.jump_w ) + " at r " + std::to_string( vv.jump_r ) :
-                                     std::string( "linear FK profile" ) )
+                << ( vv.jump_w > 0 ?
+                         "tanh step width " + std::to_string( vv.jump_w ) + " at r " + std::to_string( vv.jump_r ) :
+                         std::string( "linear FK profile" ) )
                 << "; eta min " << 1.0 / linalg::norm_inf( inv ) << " max " << linalg::norm_inf( stokes.eta_fine() )
                 << std::endl;
     }
@@ -330,7 +343,8 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
     {
         auto f = force.grid_data();
         Kokkos::parallel_for(
-            "assess_force", grid::shell::local_domain_md_range_policy_nodes( *domains[vl] ),
+            "assess_force",
+            grid::shell::local_domain_md_range_policy_nodes( *domains[vl] ),
             KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r ) {
                 const auto c = grid::shell::coords( sd, x, y, r, cs_v, cr_v );
                 double     fx, fy, fz;
@@ -348,7 +362,8 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
         auto ue = exact.block_1().grid_data();
         auto pe = exact.block_2().grid_data();
         Kokkos::parallel_for(
-            "assess_exact_u", grid::shell::local_domain_md_range_policy_nodes( *domains[vl] ),
+            "assess_exact_u",
+            grid::shell::local_domain_md_range_policy_nodes( *domains[vl] ),
             KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r ) {
                 const auto c = grid::shell::coords( sd, x, y, r, cs_v, cr_v );
                 double     a, b, d;
@@ -358,7 +373,8 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
                 ue( sd, x, y, r, 2 ) = d;
             } );
         Kokkos::parallel_for(
-            "assess_exact_p", grid::shell::local_domain_md_range_policy_nodes( *domains[pl] ),
+            "assess_exact_p",
+            grid::shell::local_domain_md_range_policy_nodes( *domains[pl] ),
             KOKKOS_LAMBDA( const int sd, const int x, const int y, const int r ) {
                 const auto c      = grid::shell::coords( sd, x, y, r, cs_p, cr_p );
                 pe( sd, x, y, r ) = assess_solution::nodal_pressure( coeffs, c( 0 ), c( 1 ), c( 2 ) );
@@ -412,8 +428,8 @@ Result<> run_assess( const Parameters& prm, const SweepParameters& sweep )
         const ScalarType eu_inf = linalg::norm_inf( err.block_1() ) / nu_inf;
 
         logroot << "ASSESS_RESULT level " << prm.mesh_parameters.refinement_level_mesh_max << " bc "
-                << ( fs_cmb ? "fs" : "d" ) << " rmu " << vv.rmu << " amp " << vv.amp << " jumpw " << vv.jump_w << " tol "
-                << tol << " its " << its << " conv " << converged << " rel_res " << final_rel << " true_res "
+                << ( fs_cmb ? "fs" : "d" ) << " rmu " << vv.rmu << " amp " << vv.amp << " jumpw " << vv.jump_w
+                << " tol " << tol << " its " << its << " conv " << converged << " rel_res " << final_rel << " true_res "
                 << true_rel << " time " << solve_time << " vel_rel " << eu << " vel_inf " << eu_inf << " pre_rel " << ep
                 << std::endl;
         if ( mpi::rank() == 0 )
@@ -434,7 +450,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
 
     if ( !prm.io_parameters.load_checkpoint )
     {
-        return { "No snapshot given. Pass --load-checkpoint true --checkpoint-dir <xdmf dir> --checkpoint-step <step>." };
+        return {
+            "No snapshot given. Pass --load-checkpoint true --checkpoint-dir <xdmf dir> --checkpoint-step <step>." };
     }
 
     if ( const auto create_directories_result = create_output_directories( prm.io_parameters );
@@ -466,13 +483,14 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         const int lat_level = level;
         const int rad_level = level + prm.mesh_parameters.radial_extra_levels;
 
-        domains.push_back( std::make_shared< DistributedDomain >( DistributedDomain::create_uniform_on_comm(
-            agglom.comm( idx ),
-            lat_level,
-            build_shell_radii< double >( prm.mesh_parameters, ( 1 << rad_level ) + 1 ),
-            lat_sdr,
-            rad_sdr,
-            agglom.subdomain_fn( idx ) ) ) );
+        domains.push_back(
+            std::make_shared< DistributedDomain >( DistributedDomain::create_uniform_on_comm(
+                agglom.comm( idx ),
+                lat_level,
+                build_shell_radii< double >( prm.mesh_parameters, ( 1 << rad_level ) + 1 ),
+                lat_sdr,
+                rad_sdr,
+                agglom.subdomain_fn( idx ) ) ) );
         coords_shell.push_back(
             grid::shell::subdomain_unit_sphere_single_shell_coords< ScalarType >( ( *domains[idx] ) ) );
         coords_radii.push_back( grid::shell::subdomain_shell_radii< ScalarType >( ( *domains[idx] ) ) );
@@ -511,8 +529,7 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     const auto num_dofs_pressure =
         kernels::common::count_masked< long >( ownership_mask_data[num_levels - 2], grid::NodeOwnershipFlag::OWNED );
 
-    logroot << "Degrees of freedom in (u,p) = (" << num_dofs_velocity << ", " << num_dofs_pressure << ")"
-            << std::endl;
+    logroot << "Degrees of freedom in (u,p) = (" << num_dofs_velocity << ", " << num_dofs_pressure << ")" << std::endl;
     logroot << "Rayleigh number: " << prm.physics_parameters.rayleigh_number << std::endl;
     logroot << "Reference viscosity: " << prm.physics_parameters.viscosity_parameters.reference_viscosity << std::endl;
 
@@ -562,9 +579,13 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     // finer by one level. Snapshot pressure, the viscosity check and TERRA_GN_GUESS_STEP are skipped then.
     const int gn_load_level = std::getenv( "TERRA_GN_LOAD_LEVEL" ) ? std::atoi( std::getenv( "TERRA_GN_LOAD_LEVEL" ) ) :
                                                                      prm.mesh_parameters.refinement_level_mesh_max;
-    const bool gn_transfer = gn_load_level != prm.mesh_parameters.refinement_level_mesh_max;
+    const bool gn_transfer  = gn_load_level != prm.mesh_parameters.refinement_level_mesh_max;
 
-        { const auto st_ = load_temperature_checkpoint( snapshot.block_1(), T, ( *domains[velocity_level] ), prm ); snapshot_timestep = st_.timestep; snapshot_model_time = ScalarType( st_.model_time ); }
+    {
+        const auto st_      = load_temperature_checkpoint( snapshot.block_1(), T, ( *domains[velocity_level] ), prm );
+        snapshot_timestep   = st_.timestep;
+        snapshot_model_time = ScalarType( st_.model_time );
+    }
 
     // Pressure of the snapshot (optional, only used for the snapshot start vector and its residual).
     bool              have_snapshot_pressure = false;
@@ -582,11 +603,11 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         {
             have_snapshot_pressure = true;
 
-                kernels::common::scale(
-                    snapshot.block_2().grid_data(),
-                    ScalarType( 1 ) / ( prm.physics_parameters.viscosity_parameters.reference_viscosity *
-                                        prm.physics_parameters.characteristic_velocity /
-                                        prm.mesh_parameters.mantle_thickness_m ) );
+            kernels::common::scale(
+                snapshot.block_2().grid_data(),
+                ScalarType( 1 ) /
+                    ( prm.physics_parameters.viscosity_parameters.reference_viscosity *
+                      prm.physics_parameters.characteristic_velocity / prm.mesh_parameters.mantle_thickness_m ) );
 
             logroot << "Loaded the snapshot pressure from " << pressure_dir << std::endl;
         }
@@ -615,17 +636,21 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         Parameters prm2                    = prm;
         prm2.io_parameters.checkpoint_step = std::atoi( gs );
         VectorW1Scalar< ScalarType > T2( "T2", ( *domains[velocity_level] ), ownership_mask_data[velocity_level] );
-        int        ts2 = 0;
-        ScalarType mt2 = 0;
+        int                          ts2 = 0;
+        ScalarType                   mt2 = 0;
         linalg::assign( gn_guess, ScalarType( 0 ) );
-        { const auto st_ = load_temperature_checkpoint( gn_guess.block_1(), T2, ( *domains[velocity_level] ), prm2 ); ts2 = st_.timestep; mt2 = ScalarType( st_.model_time ); }
+        {
+            const auto st_ = load_temperature_checkpoint( gn_guess.block_1(), T2, ( *domains[velocity_level] ), prm2 );
+            ts2            = st_.timestep;
+            mt2            = ScalarType( st_.model_time );
+        }
         {
             const auto metadata_p = io::read_xdmf_checkpoint_metadata( pressure_dir ).unwrap();
             kernels::common::scale(
-                    gn_guess.block_2().grid_data(),
-                    ScalarType( 1 ) / ( prm.physics_parameters.viscosity_parameters.reference_viscosity *
-                                        prm.physics_parameters.characteristic_velocity /
-                                        prm.mesh_parameters.mantle_thickness_m ) );
+                gn_guess.block_2().grid_data(),
+                ScalarType( 1 ) /
+                    ( prm.physics_parameters.viscosity_parameters.reference_viscosity *
+                      prm.physics_parameters.characteristic_velocity / prm.mesh_parameters.mantle_thickness_m ) );
         }
         gn_have_guess = true;
         logroot << "GN: start vector from snapshot step " << prm2.io_parameters.checkpoint_step << " (model time "
@@ -641,7 +666,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
                 { 0, 0, 0, 0 }, { Tg.extent( 0 ), Tg.extent( 1 ), Tg.extent( 2 ), Tg.extent( 3 ) } ),
             KOKKOS_LAMBDA( int a, int b, int c, int d ) {
-                Tg( a, b, c, d ) = ScalarType( 0.5 + 0.5 * Kokkos::tanh( k * ( double( Tg( a, b, c, d ) ) - 0.5 ) ) / th );
+                Tg( a, b, c, d ) =
+                    ScalarType( 0.5 + 0.5 * Kokkos::tanh( k * ( double( Tg( a, b, c, d ) ) - 0.5 ) ) / th );
             } );
         Kokkos::fence();
         logroot << "GN: temperature sharpened, k = " << k << std::endl;
@@ -651,15 +677,15 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
 
     subtract_radial_profile( Tdev, T, T_ref, *domains[velocity_level] );
 
-        logroot << "Computing the temperature-dependent viscosity ..." << std::endl;
-        stokes.update_viscosity( T );
+    logroot << "Computing the temperature-dependent viscosity ..." << std::endl;
+    stokes.update_viscosity( T );
 
     // agent HB (G3 refresh test): TERRA_HB_ETA_LOAD=<prefix> replaces the fine viscosity by <prefix>_r<rank>.bin
     // (raw dump of --sweep-g3-dump-at, same decomposition) before the first solve: a fresh setup with that viscosity.
     if ( const char* pf = std::getenv( "TERRA_HB_ETA_LOAD" ) )
     {
         VectorW1Scalar< ScalarType > el( "hb_eta_load", *domains[velocity_level], ownership_mask_data[velocity_level] );
-        auto          h = Kokkos::create_mirror_view( Kokkos::HostSpace(), el.grid_data() );
+        auto                         h = Kokkos::create_mirror_view( Kokkos::HostSpace(), el.grid_data() );
         std::ifstream in( std::string( pf ) + "_r" + std::to_string( mpi::rank() ) + ".bin", std::ios::binary );
         in.read( reinterpret_cast< char* >( h.data() ), sizeof( ScalarType ) * h.size() );
         if ( !in )
@@ -672,8 +698,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
     // Cross-check of the setup: the viscosity computed here against the viscosity stored in the snapshot.
     {
         const auto metadata = io::read_xdmf_checkpoint_metadata( xdmf_dir ).unwrap();
-        const bool has_eta  = std::any_of(
-            metadata.grid_data_files.begin(), metadata.grid_data_files.end(), []( const auto& f ) {
+        const bool has_eta =
+            std::any_of( metadata.grid_data_files.begin(), metadata.grid_data_files.end(), []( const auto& f ) {
                 return f.grid_name_string == "eta";
             } );
         {
@@ -688,8 +714,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             if ( success_eta.is_ok() )
             {
                 kernels::common::scale(
-                        eta_snapshot.grid_data(),
-                        ScalarType( 1 ) / prm.physics_parameters.viscosity_parameters.reference_viscosity );
+                    eta_snapshot.grid_data(),
+                    ScalarType( 1 ) / prm.physics_parameters.viscosity_parameters.reference_viscosity );
                 const ScalarType eta_snapshot_norm = linalg::norm_2( eta_snapshot );
                 const ScalarType eta_snapshot_max  = linalg::norm_inf( eta_snapshot );
                 linalg::lincomb( eta_snapshot, { 1.0, -1.0 }, { eta_snapshot, stokes.eta_fine() } );
@@ -728,29 +754,29 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             ownership_mask_data[velocity_level],
             ownership_mask_data[pressure_level] );
 
-            // The snapshot velocity carries the plate velocities the run applied on the surface.
-            // The boundary data vector must vanish away from the surface.
-            linalg::assign( *plate_velocities, ScalarType( 0 ) );
-            kernels::common::assign_masked_else_keep_old(
-                plate_velocities->block_1().grid_data(),
-                snapshot.block_1().grid_data(),
-                boundary_mask_data[velocity_level],
-                SURFACE );
-            logroot << "Surface velocity boundary values taken from the snapshot, max |u_i| "
-                    << linalg::norm_inf( plate_velocities->block_1() ) * prm.physics_parameters.calc_cm_per_year
-                    << " cm/a" << std::endl;
-
+        // The snapshot velocity carries the plate velocities the run applied on the surface.
+        // The boundary data vector must vanish away from the surface.
+        linalg::assign( *plate_velocities, ScalarType( 0 ) );
+        kernels::common::assign_masked_else_keep_old(
+            plate_velocities->block_1().grid_data(),
+            snapshot.block_1().grid_data(),
+            boundary_mask_data[velocity_level],
+            SURFACE );
+        logroot << "Surface velocity boundary values taken from the snapshot, max |u_i| "
+                << linalg::norm_inf( plate_velocities->block_1() ) * prm.physics_parameters.calc_cm_per_year << " cm/a"
+                << std::endl;
     }
 
     // ---- Output ----
 
     // u - reference velocity (written with --sweep-write-xdmf).
-    VectorW1Vec< ScalarType, 3 > err_ref( "u_minus_reference", *domains[velocity_level], ownership_mask_data[velocity_level] );
+    VectorW1Vec< ScalarType, 3 > err_ref(
+        "u_minus_reference", *domains[velocity_level], ownership_mask_data[velocity_level] );
 
     std::optional< io::XDMFOutput< ScalarType > > xdmf_output;
 
-    const int max_iterations = ( sweep.max_iterations > 0 ) ? sweep.max_iterations :
-                                                              prm.stokes_solver_parameters.krylov_max_iterations;
+    const int max_iterations =
+        ( sweep.max_iterations > 0 ) ? sweep.max_iterations : prm.stokes_solver_parameters.krylov_max_iterations;
 
     VectorW1IsoW2W1< ScalarType > reference(
         "reference",
@@ -764,7 +790,6 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         *domains[pressure_level],
         ownership_mask_data[velocity_level],
         ownership_mask_data[pressure_level] );
-    bool                          have_baseline = false;
     VectorW1IsoW2W1< ScalarType > difference(
         "difference",
         *domains[velocity_level],
@@ -790,9 +815,9 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         return linalg::norm_2( difference.block_2() ) / ( nb > 0 ? nb : 1 );
     };
 
-    const ScalarType cm_per_year  = prm.physics_parameters.calc_cm_per_year;
-    const ScalarType v_rms_snap   = v_rms( snapshot.block_1() );
-    const ScalarType u_max_snap   = linalg::norm_inf( snapshot.block_1() );
+    const ScalarType cm_per_year = prm.physics_parameters.calc_cm_per_year;
+    const ScalarType v_rms_snap  = v_rms( snapshot.block_1() );
+    const ScalarType u_max_snap  = linalg::norm_inf( snapshot.block_1() );
 
     logroot << "\n--------- Stokes tolerance sweep ---------" << std::endl;
     logroot << "Snapshot            : " << prm.io_parameters.checkpoint_dir << ", step "
@@ -821,8 +846,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
 
     logroot << "Start vector        : " << ( sweep.guess_from_snapshot ? "snapshot" : "zero" ) << std::endl;
     logroot << "Lagged velocity     : " << ( sweep.lagged_from_snapshot ? "snapshot" : "zero" ) << std::endl;
-    logroot << "Iteration budget    : " << max_iterations << " (restart "
-            << prm.stokes_solver_parameters.krylov_restart << ")" << std::endl;
+    logroot << "Iteration budget    : " << max_iterations << " (restart " << prm.stokes_solver_parameters.krylov_restart
+            << ")" << std::endl;
     logroot << "Snapshot V_rms      : " << v_rms_snap << " (" << v_rms_snap * cm_per_year << " cm/a), max |u_i| "
             << u_max_snap * cm_per_year << " cm/a" << std::endl;
 
@@ -851,14 +876,15 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         // Same state for every solve.
         if ( sweep.guess_from_snapshot && gn_have_guess )
             linalg::assign( u, gn_guess );
-        else linalg::assign( u, ScalarType( 0 ) );
+        else
+            linalg::assign( u, ScalarType( 0 ) );
 
-            stokes.set_lagged_velocity( snapshot.block_1() );
+        stokes.set_lagged_velocity( snapshot.block_1() );
 
         stokes.set_krylov_stopping_criteria( tol, ScalarType( 0 ), max_iterations );
         dp_deflation_off_flag() = sweep.deflproof_off_from >= 0 && static_cast< int >( i ) >= sweep.deflproof_off_from;
-        logroot << "[dp] sweep " << i << ": velocity deflation " << ( dp_deflation_off_flag() ? "OFF" : "as configured" )
-                << std::endl;
+        logroot << "[dp] sweep " << i << ": velocity deflation "
+                << ( dp_deflation_off_flag() ? "OFF" : "as configured" ) << std::endl;
 
         Kokkos::fence();
         const double t0 = MPI_Wtime();
@@ -889,8 +915,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
 
         logroot << "tolerance " << tol << ": " << ( converged ? "converged" : "NOT converged" ) << " after "
                 << iterations << " iterations, " << solve_time << " s" << std::endl;
-        logroot << "  residual: FGMRES relative " << final_rel << ", true |f - K u| " << true_residual
-                << ", over |f| " << true_residual / rhs_norm << std::endl;
+        logroot << "  residual: FGMRES relative " << final_rel << ", true |f - K u| " << true_residual << ", over |f| "
+                << true_residual / rhs_norm << std::endl;
         logroot << "  V_rms " << v_rms_i << " (" << v_rms_i * cm_per_year << " cm/a), max |u_i| "
                 << u_max_i * cm_per_year << " cm/a" << std::endl;
         logroot << "  velocity vs reference (tolerance " << sweep.tolerances[0] << "): relative l2 " << du_ref_l2
@@ -910,15 +936,17 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
                          << "\n";
             csv_hist.flush();
         }
-
     }
 
     // ---- agent HB, TARGET-GEN G3: nonlinear rheology, Picard solves with eta(strain rate of the current velocity) ----
     if ( sweep.g3_mode > 0 && sweep.g3_picard > 0 )
     {
-        const int  vl  = velocity_level;
-        const auto mk  = [&]( const char* n ) { return VectorW1Scalar< ScalarType >( n, *domains[vl], ownership_mask_data[vl] ); };
-        auto       etaT = mk( "g3_etaT" ), ones = mk( "g3_ones" ), bsh = mk( "g3_b" ), mlump = mk( "g3_m" ), enew = mk( "g3_eta" );
+        const int  vl = velocity_level;
+        const auto mk = [&]( const char* n ) {
+            return VectorW1Scalar< ScalarType >( n, *domains[vl], ownership_mask_data[vl] );
+        };
+        auto etaT = mk( "g3_etaT" ), ones = mk( "g3_ones" ), bsh = mk( "g3_b" ), mlump = mk( "g3_m" ),
+             enew = mk( "g3_eta" );
         linalg::assign( etaT, stokes.eta_fine() );
         linalg::assign( ones, ScalarType( 1 ) );
         fe::wedge::operators::shell::KMass< ScalarType > mass(
@@ -931,16 +959,20 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
         const auto rad  = coords_radii[vl];
         double     rmin = 1e300, rmax = 0;
         Kokkos::parallel_reduce(
-            "g3_rmin", pol, KOKKOS_LAMBDA( int id, int, int, int r, double& m ) { m = Kokkos::fmin( m, double( rad( id, r ) ) ); },
+            "g3_rmin",
+            pol,
+            KOKKOS_LAMBDA( int id, int, int, int r, double& m ) { m = Kokkos::fmin( m, double( rad( id, r ) ) ); },
             Kokkos::Min< double >( rmin ) );
         Kokkos::parallel_reduce(
-            "g3_rmax", pol, KOKKOS_LAMBDA( int id, int, int, int r, double& m ) { m = Kokkos::fmax( m, double( rad( id, r ) ) ); },
+            "g3_rmax",
+            pol,
+            KOKKOS_LAMBDA( int id, int, int, int r, double& m ) { m = Kokkos::fmax( m, double( rad( id, r ) ) ); },
             Kokkos::Max< double >( rmax ) );
         MPI_Allreduce( MPI_IN_PLACE, &rmin, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD );
         MPI_Allreduce( MPI_IN_PLACE, &rmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
-        const double rlid = rmax - sweep.g3_lid * ( rmax - rmin );
-        const double W    = sweep.g3_weaken;
-        const double ex   = ( 1.0 - sweep.g3_n ) / sweep.g3_n;
+        const double  rlid = rmax - sweep.g3_lid * ( rmax - rmin );
+        const double  W    = sweep.g3_weaken;
+        const double  ex   = ( 1.0 - sweep.g3_n ) / sweep.g3_n;
         std::ofstream g3csv;
         if ( mpi::rank() == 0 )
         {
@@ -950,13 +982,16 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
                   << std::setprecision( 10 );
         }
         VectorW1IsoW2W1< ScalarType > uprev(
-            "g3_uprev", *domains[velocity_level], *domains[pressure_level], ownership_mask_data[velocity_level],
+            "g3_uprev",
+            *domains[velocity_level],
+            *domains[pressure_level],
+            ownership_mask_data[velocity_level],
             ownership_mask_data[pressure_level] );
         const double tol = sweep.tolerances[0];
-        double       tau_fixed = -1, eref_fixed = -1; // yield stress / reference strain rate, set at the first Picard step
+        double tau_fixed = -1, eref_fixed = -1; // yield stress / reference strain rate, set at the first Picard step
         logroot << "\n=== G3 nonlinear rheology: " << ( sweep.g3_mode == 1 ? "pseudo-plastic yielding" : "power law" )
-                << ", " << sweep.g3_picard << " Picard solves, weaken " << W << ", n " << sweep.g3_n << ", tolerance " << tol
-                << " ===" << std::endl;
+                << ", " << sweep.g3_picard << " Picard solves, weaken " << W << ", n " << sweep.g3_n << ", tolerance "
+                << tol << " ===" << std::endl;
         for ( int k = 1; k <= sweep.g3_picard; ++k )
         {
             // strain-rate invariant eps_II = sqrt(eps':eps' / 2) at the nodes: (int 2 eps':eps' phi_i) / (4 int phi_i)
@@ -976,37 +1011,42 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
                     // quantile of the lid stress 2 eta_T eps_II (log10 histogram, 1000 bins)
                     double lo = 1e300, hi = 0;
                     Kokkos::parallel_reduce(
-                        "g3_tmin", pol,
+                        "g3_tmin",
+                        pol,
                         KOKKOS_LAMBDA( int id, int x, int y, int r, double& mn ) {
                             const double t = 2.0 * double( eT( id, x, y, r ) ) * double( b( id, x, y, r ) );
-                            if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) && rad( id, r ) >= rlid && t > 0 )
+                            if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) &&
+                                 rad( id, r ) >= rlid && t > 0 )
                                 mn = Kokkos::fmin( mn, t );
                         },
                         Kokkos::Min< double >( lo ) );
                     Kokkos::parallel_reduce(
-                        "g3_tmax", pol,
+                        "g3_tmax",
+                        pol,
                         KOKKOS_LAMBDA( int id, int x, int y, int r, double& mx ) {
-                            if ( !util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) || rad( id, r ) < rlid )
+                            if ( !util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) ||
+                                 rad( id, r ) < rlid )
                                 return;
                             mx = Kokkos::fmax( mx, 2.0 * double( eT( id, x, y, r ) ) * double( b( id, x, y, r ) ) );
                         },
                         Kokkos::Max< double >( hi ) );
                     MPI_Allreduce( MPI_IN_PLACE, &lo, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD );
                     MPI_Allreduce( MPI_IN_PLACE, &hi, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
-                    constexpr int        NB = 1000;
+                    constexpr int           NB = 1000;
                     Kokkos::View< double* > hist( "g3_hist", NB );
-                    const double         l0 = std::log10( lo ), dl = ( std::log10( hi ) - l0 ) / NB + 1e-30;
+                    const double            l0 = std::log10( lo ), dl = ( std::log10( hi ) - l0 ) / NB + 1e-30;
                     Kokkos::parallel_for(
                         "g3_hist", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
                             const double t = 2.0 * double( eT( id, x, y, r ) ) * double( b( id, x, y, r ) );
-                            if ( !util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) || rad( id, r ) < rlid || !( t > 0 ) )
+                            if ( !util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) ||
+                                 rad( id, r ) < rlid || !( t > 0 ) )
                                 return;
                             int ib = static_cast< int >( ( Kokkos::log10( t ) - l0 ) / dl );
                             ib     = ib < 0 ? 0 : ( ib >= NB ? NB - 1 : ib );
                             Kokkos::atomic_add( &hist( ib ), 1.0 );
                         } );
                     Kokkos::fence();
-                    auto hh = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), hist );
+                    auto                  hh = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), hist );
                     std::vector< double > hv( NB );
                     for ( int i = 0; i < NB; ++i )
                         hv[i] = hh( i );
@@ -1027,15 +1067,15 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
                     }
                     tau_fixed = std::pow( 10.0, l0 + ( iq + 1 ) * dl );
                     par       = hi;
-                    logroot << "G3: lid stress min/max " << lo << " / " << hi << ", quantile " << sweep.g3_quantile << " -> yield stress "
-                            << tau_fixed << " (max weakening at the lid maximum " << hi / tau_fixed << ", floor eta_T / " << W << ")"
-                            << std::endl;
+                    logroot << "G3: lid stress min/max " << lo << " / " << hi << ", quantile " << sweep.g3_quantile
+                            << " -> yield stress " << tau_fixed << " (max weakening at the lid maximum "
+                            << hi / tau_fixed << ", floor eta_T / " << W << ")" << std::endl;
                 }
                 const double tau_y = tau_fixed;
                 Kokkos::parallel_for(
                     "g3_yield", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
                         const double e0 = eT( id, x, y, r ), e = b( id, x, y, r );
-                        double       ev = e > 0 ? Kokkos::fmin( e0, tau_y / ( 2.0 * e ) ) : e0;
+                        double       ev   = e > 0 ? Kokkos::fmin( e0, tau_y / ( 2.0 * e ) ) : e0;
                         en( id, x, y, r ) = ScalarType( Kokkos::fmax( ev, e0 / W ) );
                     } );
                 logroot << "G3 picard " << k << ": yield stress " << tau_y << std::endl;
@@ -1044,16 +1084,20 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             {
                 double sl[2] = { 0, 0 };
                 Kokkos::parallel_reduce(
-                    "g3_logmean", pol,
+                    "g3_logmean",
+                    pol,
                     KOKKOS_LAMBDA( int id, int x, int y, int r, double& s ) {
-                        if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) && b( id, x, y, r ) > 0 )
+                        if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) &&
+                             b( id, x, y, r ) > 0 )
                             s += Kokkos::log( double( b( id, x, y, r ) ) );
                     },
                     sl[0] );
                 Kokkos::parallel_reduce(
-                    "g3_cnt", pol,
+                    "g3_cnt",
+                    pol,
                     KOKKOS_LAMBDA( int id, int x, int y, int r, double& s ) {
-                        if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) && b( id, x, y, r ) > 0 )
+                        if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) &&
+                             b( id, x, y, r ) > 0 )
                             s += 1;
                     },
                     sl[1] );
@@ -1062,10 +1106,11 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
                     eref_fixed = std::exp( sl[0] / std::max( sl[1], 1.0 ) );
                 const double eref = eref_fixed;
                 par               = eref;
-                const bool pure = sweep.g3_mode == 3;
+                const bool pure   = sweep.g3_mode == 3;
                 Kokkos::parallel_for(
                     "g3_power", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
-                        const double e0 = eT( id, x, y, r ), e = Kokkos::fmax( double( b( id, x, y, r ) ), 1e-12 * eref );
+                        const double e0 = eT( id, x, y, r ),
+                                     e  = Kokkos::fmax( double( b( id, x, y, r ) ), 1e-12 * eref );
                         // power (2): composite diffusion + dislocation creep, 1/eta = 1/eta_T + 1/(eta_T (e/eref)^((1-n)/n)),
                         // weakening only (floor eta_T / W); powerpure (3): eta_T (e/eref)^((1-n)/n) clamped to [1/W, W] eta_T
                         double f = Kokkos::pow( e / eref, ex );
@@ -1080,14 +1125,17 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             Kokkos::fence();
             double wk = 0, nn = 0;
             Kokkos::parallel_reduce(
-                "g3_weak", pol,
+                "g3_weak",
+                pol,
                 KOKKOS_LAMBDA( int id, int x, int y, int r, double& s ) {
-                    if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) && en( id, x, y, r ) < 0.1 * eT( id, x, y, r ) )
+                    if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) &&
+                         en( id, x, y, r ) < 0.1 * eT( id, x, y, r ) )
                         s += 1;
                 },
                 wk );
             Kokkos::parallel_reduce(
-                "g3_n", pol,
+                "g3_n",
+                pol,
                 KOKKOS_LAMBDA( int id, int x, int y, int r, double& s ) {
                     if ( util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
                         s += 1;
@@ -1111,8 +1159,8 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             {
                 const double r0 = stokes.residual_norm(), f0 = stokes.rhs_norm();
                 tol_k = std::min( 0.1, tol * f0 / r0 );
-                logroot << "G3 picard " << k << ": warm start |f - K u| / |f| " << r0 / f0 << " -> FGMRES relative tolerance " << tol_k
-                        << std::endl;
+                logroot << "G3 picard " << k << ": warm start |f - K u| / |f| " << r0 / f0
+                        << " -> FGMRES relative tolerance " << tol_k << std::endl;
             }
             stokes.set_krylov_stopping_criteria( tol_k, ScalarType( 0 ), max_iterations );
             Kokkos::fence();
@@ -1120,23 +1168,24 @@ Result<> run( const Parameters& prm, const SweepParameters& sweep )
             stokes.solve_tala_or_incompressible(
                 Tdev, rho_profile, alpha_profile, plate_velocities, prm.physics_parameters.compressible, true );
             Kokkos::fence();
-            const double st         = MPI_Wtime() - t0;
-            const auto   history    = stokes.last_residual_history();
-            const double rhs_norm   = stokes.rhs_norm();
-            const double true_res   = stokes.residual_norm();
-            const double init_res   = history.empty() ? 0.0 : double( history.front().absolute_residual );
-            const double final_rel  = history.empty() ? 0.0 : double( history.back().relative_residual );
-            const int    iterations = history.empty() ? 0 : history.back().iteration;
-            const bool   converged  = !history.empty() && final_rel <= tol_k;
+            const double st            = MPI_Wtime() - t0;
+            const auto   history       = stokes.last_residual_history();
+            const double rhs_norm      = stokes.rhs_norm();
+            const double true_res      = stokes.residual_norm();
+            const double init_res      = history.empty() ? 0.0 : double( history.front().absolute_residual );
+            const double final_rel     = history.empty() ? 0.0 : double( history.back().relative_residual );
+            const int    iterations    = history.empty() ? 0 : history.back().iteration;
+            const bool   converged     = !history.empty() && final_rel <= tol_k;
             const auto [du_l2, du_max] = rel_diff_u( u, uprev );
-            logroot << "G3 picard " << k << ": " << ( converged ? "converged" : "NOT converged" ) << " after " << iterations
-                    << " iterations, " << st << " s; start residual / |f| " << init_res / rhs_norm << ", true |f - K u| / |f| "
-                    << true_res / rhs_norm << "; eta " << emn << " .. " << emx << " (contrast " << emx / emn << "), "
-                    << 100.0 * wk / nn << " % of nodes weakened > 10x; |u_k - u_k-1| / |u_k-1| " << du_l2 << std::endl;
+            logroot << "G3 picard " << k << ": " << ( converged ? "converged" : "NOT converged" ) << " after "
+                    << iterations << " iterations, " << st << " s; start residual / |f| " << init_res / rhs_norm
+                    << ", true |f - K u| / |f| " << true_res / rhs_norm << "; eta " << emn << " .. " << emx
+                    << " (contrast " << emx / emn << "), " << 100.0 * wk / nn
+                    << " % of nodes weakened > 10x; |u_k - u_k-1| / |u_k-1| " << du_l2 << std::endl;
             if ( mpi::rank() == 0 )
-                g3csv << k << "," << sweep.g3_mode << "," << ( converged ? 1 : 0 ) << "," << iterations << "," << st << ","
-                      << init_res / rhs_norm << "," << final_rel << "," << true_res / rhs_norm << "," << emn << "," << emx << ","
-                      << emx / emn << "," << wk / nn << "," << du_l2 << std::endl;
+                g3csv << k << "," << sweep.g3_mode << "," << ( converged ? 1 : 0 ) << "," << iterations << "," << st
+                      << "," << init_res / rhs_norm << "," << final_rel << "," << true_res / rhs_norm << "," << emn
+                      << "," << emx << "," << emx / emn << "," << wk / nn << "," << du_l2 << std::endl;
         }
     }
 
@@ -1200,4 +1249,3 @@ int main( int argc, char** argv )
         return EXIT_FAILURE;
     }
 }
-

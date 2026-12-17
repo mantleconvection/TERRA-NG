@@ -1,23 +1,20 @@
 #pragma once
-#include <iomanip>
-
 #include <Kokkos_Core.hpp>
-
 #include <algorithm>
-#include <cstdint>
-#include <vector>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
-#include <mpi.h>
 #include <functional>
-#include <limits>
-#include <memory>
-#include <optional>
-#include <string>
 #include <initializer_list>
-#include <vector>
+#include <iomanip>
+#include <limits>
 #include <map>
+#include <memory>
+#include <mpi.h>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <vector>
 
 #include "fe/wedge/operators/shell/prolongation_constant.hpp"
 #include "fe/wedge/operators/shell/restriction_constant.hpp"
@@ -67,141 +64,144 @@ inline double s2_cgc_fine = 1.0, s2_cgc_lower1 = 1.0, s2_cgc_lowerk = 1.0;
 /// The coarse operators, transfers, Jacobi diagonals and work vectors are those of the velocity V-cycle of the
 /// StokesContext (no MG agglomeration).
 /// Settings of MonolithicStokesMultigrid (independent of the scalar type).
-    struct MonoSettings
-    {
-        int    coarse_sweeps              = 7;
-        int    coarsest_level             = 1;  ///< agent GC: the V-cycle stops here (coarse sweeps on this level)
-        int    low_pre_sweeps             = -1; ///< agent GC: Uzawa pre sweeps on vl <= fine - 2 (-1: sweeps)
-        int    low_post_sweeps            = -1;
-        int    low_max_level              = 1000; ///< (GN/HS, GEN) low sweeps only on vl <= min(fine - 2, this)
-        int    kcycle_steps               = 3;
-        int    pressure_chebyshev_steps   = 1;
-        double pressure_lambda_max        = 0.5;
-        double pressure_chebyshev_ratio   = 10;
-        int    smoother_order             = 2;
-        int    smoother_steps             = 2;
-        int    smoother_power_iterations  = 10;
-        std::vector< double > pressure_lambda_levels; ///< [vl - 1], <= 0 or missing: pressure_lambda_max
-        double smoother_lmin              = 0.1; ///< (agent MF) Chebyshev interval factors
-        double smoother_lmax              = 1.5;
-        // (agent T10I) per-level velocity Chebyshev factors ([vl], <= 0 or missing: global), per-level estimated
-        // pressure bound (plam_est > 0: lambda_max(vl) = plam_est x power estimate of lambda_max(M^-1 S~) on level vl,
-        // plam_est_its power iterations, plam_est_min_level: coarser levels keep the fixed bound), and a separate
-        // viscosity coarsening for the 1/eta pressure mass (pmass_mean 0: velocity eta, 1 geometric, 2 harmonic, 3 arithmetic, 5 max).
-        std::vector< double > smoother_lmin_levels, smoother_lmax_levels;
-        double plam_est           = 0;
-        int    plam_est_its       = 10;
-        int    plam_est_min_level = 1;
-        int    plam_est_floor     = 0; ///< (GN, HC) 1: bound = max(fixed bound, plam_est x estimate) (bounds only raised)
-        int    robust_fine_pre    = -1; ///< (GN, HC) >= 0: fine pre/post Uzawa sweeps and fine smoother steps in robust mode
-        int    robust_fine_post   = -1;
-        int    robust_fine_steps  = -1;
-        int    robust_low_pre     = -1; ///< (GN, HC) >= 0: Uzawa sweeps below the K-cycle level in robust mode
-        int    robust_low_post    = -1;
-        int    robust_pstep_ahat  = -1; ///< (GN, HC) >= 0: pstep_ahat used in robust mode (auto_contrast > 0 only)
-        double auto_contrast      = 0; ///< (GN, HC) > 0: kd and plam_est only active while set_robust(true) (contrast switch)
-        int    pmass_mean         = 0;
-        // (agent T10I) velocity smoother preconditioner: line_mode 1 = radial-line block-tridiagonal (3x3 blocks) solve per
-        // lateral node, 2 = 3x3 nodal block Jacobi; on the line_levels finest levels. Shared subdomain-boundary nodes keep D^-1.
-        int    line_mode   = 0;
-        int    line_levels = 1;
-        int    hg_mode    = 0; ///< (T10I) hourglass coarse correction on the finest level: bit 1 after the coarse correction, bit 2 after post-smoothing
-        int    hg_dirs    = 1; ///< 1: one line-search direction (both patterns), 2: 2x2 Galerkin (patterns separately)
-        int    hg_min_level = 1; ///< coarsest level of the velocity V-cycle for the envelope problem
-        int    hg_steps   = 1; ///< smoother solves per level and side in the envelope V-cycle
-        int    hg_envlevel = 0;
-        int    defl_pre = 0; ///< (T10I) deflation before the cycle (needs the stored A Z: deflation-skip-residual false)
-        int    hg_pstep = 0; ///< pressure step after the hourglass update
-        double hg_damp = 1.0; ///< 0: envelope on finest-1; > 0: restrict the demodulated residual further down to this level
-        int    pstep_ahat        = 0;   ///< (T10I) A_hat^-1 in the pressure step: 0 smoother, 1 w D^-1, 2 w P_line
-        int    pstep_ahat_levels = 1;   ///< on the n finest levels
-        double pstep_ahat_scale  = 1.0; ///< w = scale / lambda_max(D^-1 A or P A)
-        int    line_seg    = 0; ///< > 0: independent radial segments of this many nodes (parallel, block-Jacobi between segments)
-        // (agent T10I) sweep structure: pre_mode 0 velocity first (default), 1 pressure first, 2 symmetric (forward + backward);
-        // post_mode 0 pressure first (default), 1 velocity first, 2 symmetric; fine_pre / fine_post sweeps (-1: sweeps), finest level.
-        int    pre_mode        = 0;
-        int    post_mode       = 0;
-        int    fine_pre_sweeps  = -1;
-        int    fine_post_sweeps = -1;
-        // (agent MB) ceiling / bound-free pressure steps, levels vl >= *_min_level (vl = velocity level):
-        // exact: dp = omega x, x = PCG(S~ = B A_hat^-1 G, mass preconditioner) on r = B u - g, exact_its steps or rtol;
-        // adaptive: dp = damping * w * P r with w from a 1-D fit (1: min ||r - w S~ P r||, 2: (r,Pr)/(Pr,S~Pr)).
-        int    exact_its        = 0;
-        int    exact_min_level  = 1000;
-        int    exact_max_level  = 1000; ///< (agent HB) exact PCG only on levels exact_min_level..exact_max_level
-        // (agent HB) local-Schur / SIMPLE pressure step on levels ls_min_level..ls_max_level: A_hat^-1 in S~ = B A_hat^-1 G
-        // and in u -= A_hat^-1 G dp is w D^-1 (ls_mode 1), w (3x3 nodal blocks)^-1 (2) or w (radial line blocks)^-1 (3),
-        // w = ls_scale / lambda_max(P A). Combine with exact_its (PCG, kd/mass preconditioner) on the same levels.
-        int    ls_min_level     = 1000;
-        int    ls_max_level     = -1;
-        int    ls_mode          = 2;
-        double ls_scale         = 1.0;
-        double exact_rtol       = 1e-3;
-        double exact_omega      = 0.7;
-        int    adaptive         = 0;
-        int    adaptive_min_level = 1000;
-        double adaptive_damping = 0.7;
-        int    log_calls        = 0; ///< log the first N pressure steps per level (omega, PCG reduction)
-        // Braess-Sarazin control (levels vl >= bs_min_level): velocity smoother A_hat = c D, c = bs_c x lambda_max(D^-1 A)
-        // (power estimate, bs_power its), i.e. damped Jacobi; with exact_* on the same levels the pressure step is PCG on
-        // S_D = B (c D)^-1 G. sweeps = Uzawa sweeps before and after the coarse correction.
-        int    bs_min_level = 1000;
-        double bs_c         = 1.0;
-        int    bs_power     = 30;
-        int    sweeps       = 1;
-        int    diag         = 0; ///< log adjointness of B / G, symmetry and positivity of S~ per level (first apply)
-        // K V-cycle on K(vl) = B (D / kw_vl)^-1 G, kw_vl = (bs level ? 1 / bs_c : kmg_wscale) / lambda_max(D^-1 A)
-        // (= S_D of the Braess-Sarazin smoother). kmg 1: precondition the exact-step PCG with one V-cycle (levels >= kmg_min_level);
-        // kmg_fixed n > 0 (exact_its == 0): pressure step dp = omega_k * (n stationary V-cycles from zero), levels >= kmg_min_level.
-        int    kmg            = 0;
-        int    kmg_min_level  = 2;
-        int    kmg_fixed      = 0;
-        double kmg_omega      = 1.0;
-        double kmg_wscale     = 1.0;
-        int    kmg_order      = 2;   ///< Chebyshev order of the K smoother (mass-preconditioned)
-        int    kmg_steps      = 1;   ///< pre/post smoothing steps
-        double kmg_ratio      = 10;  ///< Chebyshev interval [lmax/ratio, lmax]
-        double kmg_margin     = 1.2; ///< lmax = margin x power estimate of lambda_max(M^-1 K)
-        int    kmg_coarse_its = 50;  ///< coarsest-level PCG (mass preconditioner)
-        double kmg_coarse_rtol = 1e-3;
-        int    fused_residual        = 0;  ///< (agent MB) A u + G p with one halo exchange (restrict, K-cycle)
-        int    coarse_smoother_order = -1; ///< (agent MB) velocity smoother order / steps on levels < finest (-1: same)
-        int    coarse_smoother_steps = -1;
-        int    fine_smoother_order   = -1; ///< finest level (-1: smoother_order / smoother_steps)
-        int    fine_smoother_steps   = -1;
-        double kmg_cpow        = 0;  ///< > 0: coarse K weights x eta_c / eta_eff, eta_eff = (avg eta^-p)^(-1/p) from the finest eta
-        // (agent BF-C) w-BFBT pressure preconditioner on the coarse levels cb_min_level <= vl <= cb_max_level (0: off):
-        // P = K^-1 B W^-1 A W^-1 G K^-1, W = lumped velocity mass with weight 1/c, K = B W^-1 G (one V-cycle over the levels
-        // vl .. 1, Chebyshev smoother preconditioned by the inverse lumped c-mass, PCG on level 1). c = 1/sqrt(eta_w):
-        // cb_cpow > 0: power mean (avg c_fine^p)^(1/p) of the FINEST viscosity restricted level by level; else the level's eta.
-        // Chebyshev bound of the pressure step: cb_factor x power estimate (cb_power its) of lambda_max(P S~), ratio cb_ratio.
-        int    cb_max_level    = 0;
-        int    cb_min_level    = 1;
-        double cb_cpow         = 128;
-        double cb_factor       = 1.5;
-        double cb_ratio        = 10;
-        int    cb_power        = 10;
-        int    cb_coarse_its   = 30;
-        double cb_coarse_rtol  = 1e-2;
-        int    cb_kcycles      = 1;  ///< stationary K V-cycles per K solve
-        int    cb_fit          = 0;  ///< 1: pressure step dp = cb_damping x (r,Pr)/(Pr,S~Pr) x P r instead of Chebyshev
-        double cb_damping      = 0.7;
-        // (agent BF-C) pressure-step preconditioner from the exact diagonal of K_D = B D^-1 G (probing, once per viscosity)
-        // on levels kd_min_level <= vl <= kd_max_level: P = M^-1 x (r / gm)^kd_theta with r = diag(K_D)^-1 / M^-1 per node,
-        // gm = its global geometric mean (keeps the tuned lambda bound); kd_layers n > 0: only the n pressure layers at
-        // the CMB and at the surface (mass elsewhere). kd_lambda > 0 overrides the pressure lambda_max on these levels.
-        int    kd_min_level = 1000;
-        int    kd_max_level = 1000;
-        double kd_theta     = 1.0;
-        std::vector< double > kd_theta_levels; ///< (agent HB) [vl - 1], < 0 or missing: kd_theta
-        int    kd_fast      = 0; ///< agent HB: 1 = interior-only probing, band nodes take the nearest interior ratio;
-                                   ///< agent BF-C: 2 = exact, band rounds per subdomain COLOUR (greedy colouring of the node-sharing graph);
-                                   ///< 3 = exact, diamond-global mod-3 colours, band rounds only for diamond seams (agent HW)
-        int    kd_layers    = 0;
-        double kd_lambda    = 0;
-        double kd_lambda_floor_s = 1.0; ///< (agent HB) floor = max(s, estimate ratio) x fixed
-        int    kd_lambda_floor = 0; ///< (GC) 1: with kd_lambda < 0 the bound is max(fixed, |kd_lambda| x estimate ratio x fixed)
-    };
+struct MonoSettings
+{
+    int                   coarse_sweeps   = 7;
+    int                   coarsest_level  = 1;  ///< agent GC: the V-cycle stops here (coarse sweeps on this level)
+    int                   low_pre_sweeps  = -1; ///< agent GC: Uzawa pre sweeps on vl <= fine - 2 (-1: sweeps)
+    int                   low_post_sweeps = -1;
+    int                   low_max_level   = 1000; ///< (GN/HS, GEN) low sweeps only on vl <= min(fine - 2, this)
+    int                   kcycle_steps    = 3;
+    int                   pressure_chebyshev_steps  = 1;
+    double                pressure_lambda_max       = 0.5;
+    double                pressure_chebyshev_ratio  = 10;
+    int                   smoother_order            = 2;
+    int                   smoother_steps            = 2;
+    int                   smoother_power_iterations = 10;
+    std::vector< double > pressure_lambda_levels; ///< [vl - 1], <= 0 or missing: pressure_lambda_max
+    double                smoother_lmin = 0.1;    ///< (agent MF) Chebyshev interval factors
+    double                smoother_lmax = 1.5;
+    // (agent T10I) per-level velocity Chebyshev factors ([vl], <= 0 or missing: global), per-level estimated
+    // pressure bound (plam_est > 0: lambda_max(vl) = plam_est x power estimate of lambda_max(M^-1 S~) on level vl,
+    // plam_est_its power iterations, plam_est_min_level: coarser levels keep the fixed bound), and a separate
+    // viscosity coarsening for the 1/eta pressure mass (pmass_mean 0: velocity eta, 1 geometric, 2 harmonic, 3 arithmetic, 5 max).
+    std::vector< double > smoother_lmin_levels, smoother_lmax_levels;
+    double                plam_est           = 0;
+    int                   plam_est_its       = 10;
+    int                   plam_est_min_level = 1;
+    int    plam_est_floor    = 0;  ///< (GN, HC) 1: bound = max(fixed bound, plam_est x estimate) (bounds only raised)
+    int    robust_fine_pre   = -1; ///< (GN, HC) >= 0: fine pre/post Uzawa sweeps and fine smoother steps in robust mode
+    int    robust_fine_post  = -1;
+    int    robust_fine_steps = -1;
+    int    robust_low_pre    = -1; ///< (GN, HC) >= 0: Uzawa sweeps below the K-cycle level in robust mode
+    int    robust_low_post   = -1;
+    int    robust_pstep_ahat = -1; ///< (GN, HC) >= 0: pstep_ahat used in robust mode (auto_contrast > 0 only)
+    double auto_contrast = 0; ///< (GN, HC) > 0: kd and plam_est only active while set_robust(true) (contrast switch)
+    int    pmass_mean    = 0;
+    // (agent T10I) velocity smoother preconditioner: line_mode 1 = radial-line block-tridiagonal (3x3 blocks) solve per
+    // lateral node, 2 = 3x3 nodal block Jacobi; on the line_levels finest levels. Shared subdomain-boundary nodes keep D^-1.
+    int line_mode   = 0;
+    int line_levels = 1;
+    int hg_mode =
+        0; ///< (T10I) hourglass coarse correction on the finest level: bit 1 after the coarse correction, bit 2 after post-smoothing
+    int    hg_dirs      = 1; ///< 1: one line-search direction (both patterns), 2: 2x2 Galerkin (patterns separately)
+    int    hg_min_level = 1; ///< coarsest level of the velocity V-cycle for the envelope problem
+    int    hg_steps     = 1; ///< smoother solves per level and side in the envelope V-cycle
+    int    hg_envlevel  = 0;
+    int    defl_pre = 0; ///< (T10I) deflation before the cycle (needs the stored A Z: deflation-skip-residual false)
+    int    hg_pstep = 0; ///< pressure step after the hourglass update
+    double hg_damp =
+        1.0; ///< 0: envelope on finest-1; > 0: restrict the demodulated residual further down to this level
+    int    pstep_ahat        = 0;   ///< (T10I) A_hat^-1 in the pressure step: 0 smoother, 1 w D^-1, 2 w P_line
+    int    pstep_ahat_levels = 1;   ///< on the n finest levels
+    double pstep_ahat_scale  = 1.0; ///< w = scale / lambda_max(D^-1 A or P A)
+    int line_seg = 0; ///< > 0: independent radial segments of this many nodes (parallel, block-Jacobi between segments)
+    // (agent T10I) sweep structure: pre_mode 0 velocity first (default), 1 pressure first, 2 symmetric (forward + backward);
+    // post_mode 0 pressure first (default), 1 velocity first, 2 symmetric; fine_pre / fine_post sweeps (-1: sweeps), finest level.
+    int pre_mode         = 0;
+    int post_mode        = 0;
+    int fine_pre_sweeps  = -1;
+    int fine_post_sweeps = -1;
+    // (agent MB) ceiling / bound-free pressure steps, levels vl >= *_min_level (vl = velocity level):
+    // exact: dp = omega x, x = PCG(S~ = B A_hat^-1 G, mass preconditioner) on r = B u - g, exact_its steps or rtol;
+    // adaptive: dp = damping * w * P r with w from a 1-D fit (1: min ||r - w S~ P r||, 2: (r,Pr)/(Pr,S~Pr)).
+    int exact_its       = 0;
+    int exact_min_level = 1000;
+    int exact_max_level = 1000; ///< (agent HB) exact PCG only on levels exact_min_level..exact_max_level
+    // (agent HB) local-Schur / SIMPLE pressure step on levels ls_min_level..ls_max_level: A_hat^-1 in S~ = B A_hat^-1 G
+    // and in u -= A_hat^-1 G dp is w D^-1 (ls_mode 1), w (3x3 nodal blocks)^-1 (2) or w (radial line blocks)^-1 (3),
+    // w = ls_scale / lambda_max(P A). Combine with exact_its (PCG, kd/mass preconditioner) on the same levels.
+    int    ls_min_level       = 1000;
+    int    ls_max_level       = -1;
+    int    ls_mode            = 2;
+    double ls_scale           = 1.0;
+    double exact_rtol         = 1e-3;
+    double exact_omega        = 0.7;
+    int    adaptive           = 0;
+    int    adaptive_min_level = 1000;
+    double adaptive_damping   = 0.7;
+    int    log_calls          = 0; ///< log the first N pressure steps per level (omega, PCG reduction)
+    // Braess-Sarazin control (levels vl >= bs_min_level): velocity smoother A_hat = c D, c = bs_c x lambda_max(D^-1 A)
+    // (power estimate, bs_power its), i.e. damped Jacobi; with exact_* on the same levels the pressure step is PCG on
+    // S_D = B (c D)^-1 G. sweeps = Uzawa sweeps before and after the coarse correction.
+    int    bs_min_level = 1000;
+    double bs_c         = 1.0;
+    int    bs_power     = 30;
+    int    sweeps       = 1;
+    int    diag         = 0; ///< log adjointness of B / G, symmetry and positivity of S~ per level (first apply)
+    // K V-cycle on K(vl) = B (D / kw_vl)^-1 G, kw_vl = (bs level ? 1 / bs_c : kmg_wscale) / lambda_max(D^-1 A)
+    // (= S_D of the Braess-Sarazin smoother). kmg 1: precondition the exact-step PCG with one V-cycle (levels >= kmg_min_level);
+    // kmg_fixed n > 0 (exact_its == 0): pressure step dp = omega_k * (n stationary V-cycles from zero), levels >= kmg_min_level.
+    int    kmg                   = 0;
+    int    kmg_min_level         = 2;
+    int    kmg_fixed             = 0;
+    double kmg_omega             = 1.0;
+    double kmg_wscale            = 1.0;
+    int    kmg_order             = 2;   ///< Chebyshev order of the K smoother (mass-preconditioned)
+    int    kmg_steps             = 1;   ///< pre/post smoothing steps
+    double kmg_ratio             = 10;  ///< Chebyshev interval [lmax/ratio, lmax]
+    double kmg_margin            = 1.2; ///< lmax = margin x power estimate of lambda_max(M^-1 K)
+    int    kmg_coarse_its        = 50;  ///< coarsest-level PCG (mass preconditioner)
+    double kmg_coarse_rtol       = 1e-3;
+    int    fused_residual        = 0;  ///< (agent MB) A u + G p with one halo exchange (restrict, K-cycle)
+    int    coarse_smoother_order = -1; ///< (agent MB) velocity smoother order / steps on levels < finest (-1: same)
+    int    coarse_smoother_steps = -1;
+    int    fine_smoother_order   = -1; ///< finest level (-1: smoother_order / smoother_steps)
+    int    fine_smoother_steps   = -1;
+    double kmg_cpow = 0; ///< > 0: coarse K weights x eta_c / eta_eff, eta_eff = (avg eta^-p)^(-1/p) from the finest eta
+    // (agent BF-C) w-BFBT pressure preconditioner on the coarse levels cb_min_level <= vl <= cb_max_level (0: off):
+    // P = K^-1 B W^-1 A W^-1 G K^-1, W = lumped velocity mass with weight 1/c, K = B W^-1 G (one V-cycle over the levels
+    // vl .. 1, Chebyshev smoother preconditioned by the inverse lumped c-mass, PCG on level 1). c = 1/sqrt(eta_w):
+    // cb_cpow > 0: power mean (avg c_fine^p)^(1/p) of the FINEST viscosity restricted level by level; else the level's eta.
+    // Chebyshev bound of the pressure step: cb_factor x power estimate (cb_power its) of lambda_max(P S~), ratio cb_ratio.
+    int    cb_max_level   = 0;
+    int    cb_min_level   = 1;
+    double cb_cpow        = 128;
+    double cb_factor      = 1.5;
+    double cb_ratio       = 10;
+    int    cb_power       = 10;
+    int    cb_coarse_its  = 30;
+    double cb_coarse_rtol = 1e-2;
+    int    cb_kcycles     = 1; ///< stationary K V-cycles per K solve
+    int    cb_fit         = 0; ///< 1: pressure step dp = cb_damping x (r,Pr)/(Pr,S~Pr) x P r instead of Chebyshev
+    double cb_damping     = 0.7;
+    // (agent BF-C) pressure-step preconditioner from the exact diagonal of K_D = B D^-1 G (probing, once per viscosity)
+    // on levels kd_min_level <= vl <= kd_max_level: P = M^-1 x (r / gm)^kd_theta with r = diag(K_D)^-1 / M^-1 per node,
+    // gm = its global geometric mean (keeps the tuned lambda bound); kd_layers n > 0: only the n pressure layers at
+    // the CMB and at the surface (mass elsewhere). kd_lambda > 0 overrides the pressure lambda_max on these levels.
+    int                   kd_min_level = 1000;
+    int                   kd_max_level = 1000;
+    double                kd_theta     = 1.0;
+    std::vector< double > kd_theta_levels; ///< (agent HB) [vl - 1], < 0 or missing: kd_theta
+    int kd_fast = 0; ///< agent HB: 1 = interior-only probing, band nodes take the nearest interior ratio;
+    ///< agent BF-C: 2 = exact, band rounds per subdomain COLOUR (greedy colouring of the node-sharing graph);
+    ///< 3 = exact, diamond-global mod-3 colours, band rounds only for diamond seams (agent HW)
+    int    kd_layers         = 0;
+    double kd_lambda         = 0;
+    double kd_lambda_floor_s = 1.0; ///< (agent HB) floor = max(s, estimate ratio) x fixed
+    int    kd_lambda_floor =
+        0; ///< (GC) 1: with kd_lambda < 0 the bound is max(fixed, |kd_lambda| x estimate ratio x fixed)
+};
 
 template <
     typename ScalarType,
@@ -234,26 +234,29 @@ class MonolithicStokesMultigrid
     /// References into the StokesContext (all outlive this object).
     struct Hierarchy
     {
-        const std::vector< std::shared_ptr< grid::shell::DistributedDomain > >&     domains;
-        const std::vector< grid::Grid3DDataVec< ScalarType, 3 > >&                 coords_shell;
-        const std::vector< grid::Grid2DDataScalar< ScalarType > >&                 coords_radii;
-        const std::vector< grid::Grid4DDataScalar< grid::NodeOwnershipFlag > >&    ownership_mask;
+        const std::vector< std::shared_ptr< grid::shell::DistributedDomain > >&        domains;
+        const std::vector< grid::Grid3DDataVec< ScalarType, 3 > >&                     coords_shell;
+        const std::vector< grid::Grid2DDataScalar< ScalarType > >&                     coords_radii;
+        const std::vector< grid::Grid4DDataScalar< grid::NodeOwnershipFlag > >&        ownership_mask;
         const std::vector< grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag > >& boundary_mask;
-        grid::shell::BoundaryConditions&                                            bcs;
-        const std::vector< PVec >&                                                  eta;
-        std::vector< VVec >&                                                        inverse_diagonals;
-        std::vector< VVec >&                                                        tmp_mg;
-        std::vector< VVec >&                                                        tmp_mg_2;
-        std::vector< ViscousT >&                                                    A_c; ///< [l]: level l < finest
-        std::vector< ProlongationT >&                                               P;   ///< [l]: l -> l + 1, additive
-        std::vector< RestrictionT >&                                                R;   ///< [l]: l + 1 -> l
-        ViscousT&                                                                   A;   ///< finest level
-        GradientT&                                                                  G;
-        DivergenceT&                                                                B;
-        int                                                                         velocity_level;
+        grid::shell::BoundaryConditions&                                               bcs;
+        const std::vector< PVec >&                                                     eta;
+        std::vector< VVec >&                                                           inverse_diagonals;
+        std::vector< VVec >&                                                           tmp_mg;
+        std::vector< VVec >&                                                           tmp_mg_2;
+        std::vector< ViscousT >&                                                       A_c; ///< [l]: level l < finest
+        std::vector< ProlongationT >&                                                  P; ///< [l]: l -> l + 1, additive
+        std::vector< RestrictionT >&                                                   R; ///< [l]: l + 1 -> l
+        ViscousT&                                                                      A; ///< finest level
+        GradientT&                                                                     G;
+        DivergenceT&                                                                   B;
+        int                                                                            velocity_level;
     };
 
-    MonolithicStokesMultigrid( const Hierarchy& h, const Settings& s, std::unique_ptr< VelocityDeflation< ViscousT > > deflation )
+    MonolithicStokesMultigrid(
+        const Hierarchy&                                 h,
+        const Settings&                                  s,
+        std::unique_ptr< VelocityDeflation< ViscousT > > deflation )
     : h_( h )
     , s_( s )
     , deflation_( std::move( deflation ) )
@@ -292,21 +295,37 @@ class MonolithicStokesMultigrid
                 L.f = vs( "mono_f_" );
                 L.p = ps( "mono_p_" );
                 L.g = ps( "mono_g_" );
-                L.G.emplace( *h_.domains[vl], *h_.domains[pl], h_.coords_shell[vl], h_.coords_radii[vl], h_.boundary_mask[vl], h_.bcs );
-                L.B.emplace( *h_.domains[vl], *h_.domains[pl], h_.coords_shell[vl], h_.coords_radii[vl], h_.boundary_mask[vl], h_.bcs );
+                L.G.emplace(
+                    *h_.domains[vl],
+                    *h_.domains[pl],
+                    h_.coords_shell[vl],
+                    h_.coords_radii[vl],
+                    h_.boundary_mask[vl],
+                    h_.bcs );
+                L.B.emplace(
+                    *h_.domains[vl],
+                    *h_.domains[pl],
+                    h_.coords_shell[vl],
+                    h_.coords_radii[vl],
+                    h_.boundary_mask[vl],
+                    h_.bcs );
             }
             if ( vl > 1 )
                 L.Rp.emplace( *h_.domains[pl - 1] );
             std::vector< VVec > smoother_tmps{ h_.tmp_mg[vl], h_.tmp_mg_2[vl] };
-            int sm_order = s_.smoother_order, sm_steps = s_.smoother_steps;
+            int                 sm_order = s_.smoother_order, sm_steps = s_.smoother_steps;
             if ( vl < fine && s_.coarse_smoother_order > 0 )
                 sm_order = s_.coarse_smoother_order;
             if ( vl < fine && s_.coarse_smoother_steps > 0 )
                 sm_steps = s_.coarse_smoother_steps;
 
             const double s2_vpow = 0.0;
-            L.smoother.emplace( sm_order, h_.inverse_diagonals[vl], smoother_tmps, sm_steps,
-                                s2_vpow > 0 ? static_cast< int >( s2_vpow ) : s_.smoother_power_iterations );
+            L.smoother.emplace(
+                sm_order,
+                h_.inverse_diagonals[vl],
+                smoother_tmps,
+                sm_steps,
+                s2_vpow > 0 ? static_cast< int >( s2_vpow ) : s_.smoother_power_iterations );
             if ( vl == fine )
                 base_fine_steps_ = sm_steps;
             {
@@ -326,7 +345,8 @@ class MonolithicStokesMultigrid
                 line_vls_.push_back( vl );
                 line_mode_cfg_ = s_.line_mode;
             }
-            if ( vl > 1 && s_.kcycle_steps > 0 && ( vl == fine - 1 || ( hs_kmin_ > 0 && vl >= hs_kmin_ && vl < fine ) ) )
+            if ( vl > 1 && s_.kcycle_steps > 0 &&
+                 ( vl == fine - 1 || ( hs_kmin_ > 0 && vl >= hs_kmin_ && vl < fine ) ) )
             {
                 const int nk = vl == fine - 1 ? s_.kcycle_steps : hs_ksteps_;
                 for ( int i = 0; i < nk; ++i )
@@ -344,8 +364,7 @@ class MonolithicStokesMultigrid
             // search2 CLEAN-H h13: S2_CKRY=m: GCR(m) on the coarsest level 1, preconditioned by the coarse sweeps
             if ( vl == 1 && L.k_zu.empty() )
             {
-                const char* ek = nullptr;
-                const int   nk = 0;
+                const int nk = 0;
                 for ( int i = 0; i < nk; ++i )
                 {
                     L.k_zu.push_back( vs( "mono_kzu_" ) );
@@ -354,26 +373,23 @@ class MonolithicStokesMultigrid
                     L.k_qp.push_back( ps( "mono_kqp_" ) );
                 }
 
-                const char* et = nullptr;
-                ck_tol_        = 0.0;
-                const char* eg = nullptr;
-                ck_gate_       = 0.0;
-                const char* el = nullptr;
-                ck_log_        = 10;
-                util::logroot << "[h13] coarsest GCR: steps " << nk << ", rel tol " << ck_tol_ << ", gate (4-sweep reduction >) "
-                              << ck_gate_ << std::endl;
+                ck_tol_  = 0.0;
+                ck_gate_ = 0.0;
+                ck_log_  = 10;
+                util::logroot << "[h13] coarsest GCR: steps " << nk << ", rel tol " << ck_tol_
+                              << ", gate (4-sweep reduction >) " << ck_gate_ << std::endl;
             }
         }
-        r_def_    = VVec( "mono_defl_r", *h_.domains[fine], h_.ownership_mask[fine] );
-        t_def_    = VVec( "mono_defl_t", *h_.domains[fine], h_.ownership_mask[fine] );
-        ones_p_   = PVec( "mono_ones_p", *h_.domains[fine - 1], h_.ownership_mask[fine - 1] );
-        g_mean0_  = PVec( "mono_g0", *h_.domains[fine - 1], h_.ownership_mask[fine - 1] );
+        r_def_   = VVec( "mono_defl_r", *h_.domains[fine], h_.ownership_mask[fine] );
+        t_def_   = VVec( "mono_defl_t", *h_.domains[fine], h_.ownership_mask[fine] );
+        ones_p_  = PVec( "mono_ones_p", *h_.domains[fine - 1], h_.ownership_mask[fine - 1] );
+        g_mean0_ = PVec( "mono_g0", *h_.domains[fine - 1], h_.ownership_mask[fine - 1] );
         linalg::assign( ones_p_, ScalarType( 1 ) );
         refresh_viscosity();
         util::logroot << "Monolithic Stokes multigrid: velocity levels 1 .. " << fine << ", Uzawa sweeps 1+1, "
-                      << s_.pressure_chebyshev_steps << " pressure Chebyshev step(s) (lambda_max " << s_.pressure_lambda_max
-                      << "), K-cycle " << s_.kcycle_steps << " steps on level " << fine - 1 << ", " << s_.coarse_sweeps
-                      << " coarsest-level sweeps" << std::endl;
+                      << s_.pressure_chebyshev_steps << " pressure Chebyshev step(s) (lambda_max "
+                      << s_.pressure_lambda_max << "), K-cycle " << s_.kcycle_steps << " steps on level " << fine - 1
+                      << ", " << s_.coarse_sweeps << " coarsest-level sweeps" << std::endl;
     }
 
     /// Viscosity-dependent parts: inverse lumped 1/eta pressure mass of every level (integrated with the
@@ -437,12 +453,14 @@ class MonolithicStokesMultigrid
                 "cx_kw",
                 Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
                     { 0, 0, 0, 0 },
-                    { static_cast< long >( wd.extent( 0 ) ), static_cast< long >( wd.extent( 1 ) ),
-                      static_cast< long >( wd.extent( 2 ) ), static_cast< long >( wd.extent( 3 ) ) } ),
+                    { static_cast< long >( wd.extent( 0 ) ),
+                      static_cast< long >( wd.extent( 1 ) ),
+                      static_cast< long >( wd.extent( 2 ) ),
+                      static_cast< long >( wd.extent( 3 ) ) } ),
                 KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
                     for ( int k = 0; k < 3; ++k )
                     {
-                        const double d       = Kokkos::abs( double( dd( s, x, y, r, k ) ) );
+                        const double d      = Kokkos::abs( double( dd( s, x, y, r, k ) ) );
                         wd( s, x, y, r, k ) = ScalarType( d > 0 ? Kokkos::pow( d, a ) : 1.0 );
                     }
                 } );
@@ -451,10 +469,7 @@ class MonolithicStokesMultigrid
         kw_on_ = a > 0;
     }
 
-    ScalarType kwdot_( const int c, const VVec& x, const VVec& y )
-    {
-        return linalg::dot( x, y );
-}
+    ScalarType kwdot_( const int c, const VVec& x, const VVec& y ) { return linalg::dot( x, y ); }
 
     void set_cx_local( const int vl, const VVec& chi, const int sweeps, const double omega, const int l1 )
     {
@@ -466,17 +481,19 @@ class MonolithicStokesMultigrid
         linalg::apply( A_of( vl ), chi, g );
         if ( !cx_m_[vl] )
             cx_m_[vl].emplace( "cx_m", *h_.domains[vl], h_.ownership_mask[vl] );
-        auto       md = cx_m_[vl]->grid_data();
-        const auto gd = g.grid_data();
-        const auto cd = chi.grid_data();
-        const auto dd = h_.inverse_diagonals[vl].grid_data();
+        auto       md  = cx_m_[vl]->grid_data();
+        const auto gd  = g.grid_data();
+        const auto cd  = chi.grid_data();
+        const auto dd  = h_.inverse_diagonals[vl].grid_data();
         double     cnt = 0;
         Kokkos::parallel_reduce(
             "cx_mask",
             Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
                 { 0, 0, 0, 0 },
-                { static_cast< long >( md.extent( 0 ) ), static_cast< long >( md.extent( 1 ) ),
-                  static_cast< long >( md.extent( 2 ) ), static_cast< long >( md.extent( 3 ) ) } ),
+                { static_cast< long >( md.extent( 0 ) ),
+                  static_cast< long >( md.extent( 1 ) ),
+                  static_cast< long >( md.extent( 2 ) ),
+                  static_cast< long >( md.extent( 3 ) ) } ),
             KOKKOS_LAMBDA( const long s, const long x, const long y, const long r, double& c ) {
                 bool on = false;
                 for ( int k = 0; k < 3; ++k )
@@ -499,8 +516,8 @@ class MonolithicStokesMultigrid
             },
             cnt );
         util::logroot << "CX local: level " << vl << " masked nodes (local, incl. halo) " << cnt << " of "
-                      << double( md.extent( 0 ) * md.extent( 1 ) * md.extent( 2 ) * md.extent( 3 ) ) << ", sweeps " << sweeps
-                      << ", omega " << omega << ", l1 " << l1 << std::endl;
+                      << double( md.extent( 0 ) * md.extent( 1 ) * md.extent( 2 ) * md.extent( 3 ) ) << ", sweeps "
+                      << sweeps << ", omega " << omega << ", l1 " << l1 << std::endl;
     }
     bool robust_active() const { return s_.auto_contrast <= 0 || robust_; }
     void refresh_viscosity()
@@ -524,9 +541,9 @@ class MonolithicStokesMultigrid
             linalg::apply( restriction, lm, L.inv_mass );
             linalg::invert_entries( L.inv_mass );
             L.smoother->refresh_max_eigenvalue_estimate_in_next_solve();
-            L.bs_lmax = -1;
-            L.k_lmax  = -1;
-            L.k_lmax_c = -1;
+            L.bs_lmax   = -1;
+            L.k_lmax    = -1;
+            L.k_lmax_c  = -1;
             L.kinv_c_ok = false;
             L.cb_klmax  = -1;
             L.kd_ok     = false;
@@ -558,15 +575,13 @@ class MonolithicStokesMultigrid
         const bool want = s2_line_gate == 1;
         // (r6) S2_GATE_B_FPRE / S2_GATE_B_FPOST: fine pre/post sweeps while the gate-B line smoother is on
         {
-            static const char* e_pre  = "1";
-            static const char* e_post = nullptr;
+            static const char* e_pre = "1";
             if ( gb_pre0_ < 0 )
             {
                 gb_pre0_  = s_.fine_pre_sweeps;
                 gb_post0_ = s_.fine_post_sweeps;
             }
             s_.fine_pre_sweeps = want ? std::atoi( e_pre ) : gb_pre0_;
-
         }
         if ( want == line_on_ )
             return;
@@ -591,43 +606,42 @@ class MonolithicStokesMultigrid
         linalg::assign( x.block_2(), ScalarType( 0 ) );
 
         cycle( fine, x.block_1(), x.block_2(), b.block_1(), g_mean0_, true );
-
     }
 
   private:
-    const std::vector< grid::Grid4DDataScalar< ScalarType > >* pm_q0_ = nullptr;
+    const std::vector< grid::Grid4DDataScalar< ScalarType > >* pm_q0_     = nullptr;
     const std::vector< PVec >*                                 pm_eta_    = nullptr;
     const std::vector< int >*                                  pm_eta_on_ = nullptr;
     struct Level
     {
-        std::optional< GradientT >                                                     G;
-        std::optional< DivergenceT >                                                   B;
-        std::optional< SmootherT >                                                     smoother;
+        std::optional< GradientT >                                                      G;
+        std::optional< DivergenceT >                                                    B;
+        std::optional< SmootherT >                                                      smoother;
         std::optional< fe::wedge::operators::shell::RestrictionConstant< ScalarType > > Rp; ///< pressure: pl -> pl - 1
-        PVec                                                                           inv_mass, p, g, rp, c_r, c_d, c_x, c_t, c_z, c_q, ones;
-        int                                                                            n_calls = 0;
-        double                                                                         bs_lmax = -1; ///< lambda_max(D^-1 A), < 0: estimate
-        double                                                                         k_lmax  = -1; ///< lambda_max(M^-1 K), < 0: estimate
-        double                                                                         k_lmax_c = -1; ///< same for the coarse-weight K
-        VVec                                                                           kinv_c; ///< coarse-use K weight (with the eta correction)
-        bool                                                                           kinv_c_ok = false;
-        double                                                                         p_est     = -1; ///< (T10I) lambda_max(M^-1 S~) estimate
-        Kokkos::View< ScalarType***** >                                                line_f;   ///< (sd, r, 27, x, y): Minv, C', L (coalesced over x, y)
-        Kokkos::View< int* >                                                           line_sd;  ///< bit 1: r=0 physical, bit 2: r=nr-1 physical
-        bool                                                                           line_ok = false;
-        VVec                                                                           line_zero, line_mones;
-        double                                                                         pl_lmax = -1;
-        PVec                                                                           kv_x, kv_b, kv_r, kv_t, kv_d;
-        VVec                                                                           kv_v;
+        PVec                            inv_mass, p, g, rp, c_r, c_d, c_x, c_t, c_z, c_q, ones;
+        int                             n_calls  = 0;
+        double                          bs_lmax  = -1; ///< lambda_max(D^-1 A), < 0: estimate
+        double                          k_lmax   = -1; ///< lambda_max(M^-1 K), < 0: estimate
+        double                          k_lmax_c = -1; ///< same for the coarse-weight K
+        VVec                            kinv_c;        ///< coarse-use K weight (with the eta correction)
+        bool                            kinv_c_ok = false;
+        double                          p_est     = -1; ///< (T10I) lambda_max(M^-1 S~) estimate
+        Kokkos::View< ScalarType***** > line_f;         ///< (sd, r, 27, x, y): Minv, C', L (coalesced over x, y)
+        Kokkos::View< int* >            line_sd;        ///< bit 1: r=0 physical, bit 2: r=nr-1 physical
+        bool                            line_ok = false;
+        VVec                            line_zero, line_mones;
+        double                          pl_lmax = -1;
+        PVec                            kv_x, kv_b, kv_r, kv_t, kv_d;
+        VVec                            kv_v;
         // (agent BF-C) coarse w-BFBT: W^-1 (velocity), inverse lumped c-mass (pressure), work vectors, estimates
         VVec   cb_wi, cb_v, cb_v2;
         PVec   cb_minv, cb_x, cb_b, cb_r, cb_t, cb_d, cb_y, cb_q, cb_e1, cb_e2, cb_e3, cb_x2;
         double cb_klmax = -1, cb_est = -1;
         PVec   kd_inv;
-        bool   kd_ok = false;
-        double kd_lscale = 1;
+        bool   kd_ok        = false;
+        double kd_lscale    = 1;
         bool   kd_estimated = false; ///< search2 CLEAN-R r4: the kd ratio was estimated on this level
-        VVec                                                                           u, f, r, c_y, c_w, c_g;
+        VVec   u, f, r, c_y, c_w, c_g;
         // K-cycle work vectors (this level as the coarse level of a Krylov-accelerated correction)
         std::vector< VVec > k_zu, k_qu;
         std::vector< PVec > k_zp, k_qp;
@@ -647,10 +661,10 @@ class MonolithicStokesMultigrid
     {
         auto& L = levels_[vl];
 
-            linalg::DiagonallyScaledOperator< ViscousT > op( A_of( vl ), h_.inverse_diagonals[vl] );
-            L.bs_lmax = linalg::solvers::power_iteration( op, h_.tmp_mg[vl], h_.tmp_mg_2[vl], s_.bs_power );
-            util::logroot << "mono Braess-Sarazin vl " << vl << ": lambda_max(D^-1 A) estimate " << L.bs_lmax
-                          << ", A_hat = " << s_.bs_c * L.bs_lmax << " D" << std::endl;
+        linalg::DiagonallyScaledOperator< ViscousT > op( A_of( vl ), h_.inverse_diagonals[vl] );
+        L.bs_lmax = linalg::solvers::power_iteration( op, h_.tmp_mg[vl], h_.tmp_mg_2[vl], s_.bs_power );
+        util::logroot << "mono Braess-Sarazin vl " << vl << ": lambda_max(D^-1 A) estimate " << L.bs_lmax
+                      << ", A_hat = " << s_.bs_c * L.bs_lmax << " D" << std::endl;
 
         return 1.0 / ( s_.bs_c * L.bs_lmax );
     }
@@ -661,7 +675,6 @@ class MonolithicStokesMultigrid
 
         if ( s_.pstep_ahat > 0 && vl > h_.velocity_level - s_.pstep_ahat_levels )
         {
-
             linalg::assign( y, v );
             linalg::scale_in_place( y, h_.inverse_diagonals[vl] );
             lincomb_( y, { s_.pstep_ahat_scale / lmax_D( vl ) }, { y } );
@@ -690,11 +703,11 @@ class MonolithicStokesMultigrid
         auto& L = levels_[vl];
         if ( L.kd_ok )
             return;
-        util::Timer  timer( "mono_kd_setup" );
+        util::Timer timer( "mono_kd_setup" );
         Kokkos::fence();
         const double t_kd0 = MPI_Wtime();
-        const int    pl  = vl - 1;
-        const auto&  dom = *h_.domains[pl];
+        const int    pl    = vl - 1;
+        const auto&  dom   = *h_.domains[pl];
         PVec         e( "mono_kd_e", dom, h_.ownership_mask[pl] );
         PVec         out( "mono_kd_o", dom, h_.ownership_mask[pl] );
         PVec         dg( "mono_kd_d", dom, h_.ownership_mask[pl] );
@@ -708,13 +721,13 @@ class MonolithicStokesMultigrid
         const int   nrad  = info.num_subdomains_in_radial_direction();
         const bool  rband = nrad > 1;
         linalg::assign( dg, ScalarType( 0 ) );
-        const auto ed = e.grid_data();
-        const auto od = out.grid_data();
-        const auto dd = dg.grid_data();
-        const int  N  = static_cast< int >( ed.extent( 1 ) ) - 1;
-        const int  Nr = static_cast< int >( ed.extent( 3 ) ) - 1;
-        const auto policy =
-            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { ed.extent( 0 ), ed.extent( 1 ), ed.extent( 2 ), ed.extent( 3 ) } );
+        const auto ed     = e.grid_data();
+        const auto od     = out.grid_data();
+        const auto dd     = dg.grid_data();
+        const int  N      = static_cast< int >( ed.extent( 1 ) ) - 1;
+        const int  Nr     = static_cast< int >( ed.extent( 3 ) ) - 1;
+        const auto policy = Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+            { 0, 0, 0, 0 }, { ed.extent( 0 ), ed.extent( 1 ), ed.extent( 2 ), ed.extent( 3 ) } );
         Kokkos::View< int* > sr_of( "mono_kd_sr", ed.extent( 0 ) );
         {
             auto h = Kokkos::create_mirror_view( sr_of );
@@ -726,7 +739,8 @@ class MonolithicStokesMultigrid
         // rounds: active = -2 interior, else the local index of the band subdomain (-1: not on this rank)
         std::vector< int > rounds{ -2 };
         // agent HB (kd_fast): interior probes only when the subdomain has an interior (N >= 4, and Nr >= 4 if banded)
-        const bool fast = ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) == 1 && N >= 4 && ( !rband || Nr >= 4 );
+        const bool fast =
+            ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) == 1 && N >= 4 && ( !rband || Nr >= 4 );
         // agent BF-C (kd_fast 2): exact; the band rounds probe all subdomains of one colour at once. Subdomains of one
         // colour share no node, so their band probes (stencil reach 2 < subdomain width) cannot interfere.
         const bool coloured = ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) == 2;
@@ -735,8 +749,8 @@ class MonolithicStokesMultigrid
         // interior round covers everything except the nodes within 1 cell of a diamond seam; those are probed in one
         // round per DIAMOND colour (diamonds of one colour share no node). Copies are made consistent by an additive
         // exchange followed by e = (e > 0). No radial band at all.
-        const bool dglob = ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) == 3;
-        const int  NG    = nlat * N;
+        const bool           dglob = ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) == 3;
+        const int            NG    = nlat * N;
         Kokkos::View< int* > col_of( "mono_kd_col", ed.extent( 0 ) );
         Kokkos::View< int* > sx_of( "mono_kd_sx", ed.extent( 0 ) ), sy_of( "mono_kd_sy", ed.extent( 0 ) );
         {
@@ -764,10 +778,10 @@ class MonolithicStokesMultigrid
                 Kokkos::deep_copy( dia, h );
             }
             Kokkos::parallel_for(
-                "mono_kd_dadj_fill", policy,
-                KOKKOS_LAMBDA( int a, int x, int y, int r ) {
+                "mono_kd_dadj_fill", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) {
                     // one canonical copy per diamond (the additive exchange must not sum copies of one diamond)
-                    const bool canon = ( x > 0 || sx_of( a ) == 0 ) && ( y > 0 || sy_of( a ) == 0 ) && ( r > 0 || sr_of( a ) == 0 );
+                    const bool canon =
+                        ( x > 0 || sx_of( a ) == 0 ) && ( y > 0 || sy_of( a ) == 0 ) && ( r > 0 || sr_of( a ) == 0 );
                     ed( a, x, y, r ) = canon ? ScalarType( double( 1 << dia( a ) ) ) : ScalarType( 0 );
                 } );
             Kokkos::fence();
@@ -779,7 +793,8 @@ class MonolithicStokesMultigrid
                 const int     aa   = static_cast< int >( a );
                 Kokkos::parallel_reduce(
                     "mono_kd_dadj_or",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 3 > >( { 0, 0, 0 }, { ed.extent( 1 ), ed.extent( 2 ), ed.extent( 3 ) } ),
+                    Kokkos::MDRangePolicy< Kokkos::Rank< 3 > >(
+                        { 0, 0, 0 }, { ed.extent( 1 ), ed.extent( 2 ), ed.extent( 3 ) } ),
                     KOKKOS_LAMBDA( int x, int y, int r, std::uint64_t& b ) {
                         b |= static_cast< std::uint64_t >( double( ed( aa, x, y, r ) ) + 0.5 );
                     },
@@ -814,9 +829,9 @@ class MonolithicStokesMultigrid
         // (search2 CLEAN-S s1) S2_KD_SEAM=1: with kd_fast 3, skip the diamond-seam colour rounds (27 probes each) and give
         // the nodes within 1 cell of a diamond seam the ratio of the nearest diamond-interior node (averaged over copies).
         // Only on levels with NG >= S2_KD_SEAM_NG (default 6); coarser levels keep the exact seam rounds.
-        static const char* e_seam    = nullptr;
-        static const char* e_seam_ng = nullptr;
-        const bool seamx = dglob && ( ( e_seam && std::atoi( e_seam ) > 0 ) || s2_kd_seam_gate == 1 ) && NG >= ( 6) && N >= 2;
+        static const char* e_seam = nullptr;
+        const bool         seamx =
+            dglob && ( ( e_seam && std::atoi( e_seam ) > 0 ) || s2_kd_seam_gate == 1 ) && NG >= ( 6 ) && N >= 2;
         for ( int c = 0; c < ( seamx ? 0 : ncol ); ++c )
             rounds.push_back( -100 - c ); // colour round c
         for ( int d = 0; d < ( ( fast || coloured || dglob ) ? 0 : 10 ); ++d )
@@ -840,17 +855,16 @@ class MonolithicStokesMultigrid
         //  2 = 1 + lateral colouring (gx + 3 gy) mod 7 (perfect distance-3 code of the triangular lattice, wedge
         //      diagonal (1,-1)): 21 instead of 27 probes per round.   3 = old readout (G, D^-1, B) + 7-colouring.
         // S2_KDX_CHECK=1: also run the old probing (27 colours, G D^-1 B) and print the max relative difference.
-        static const char* e_kdx  = "2";
-        static const char* e_kdxc = nullptr;
-        const int  kdx_mode = ( e_kdx && dglob ) ? std::atoi( e_kdx ) : 0;
-        const bool kdx_chk  = e_kdxc && std::atoi( e_kdxc ) > 0 && kdx_mode > 0;
-        double     kdx_t[5] = { 0, 0, 0, 0, 0 }; // fill+count, e exchange+norm, G, readout (D^-1 B acc | ball), round exchange
-        int        kdx_np   = 0;
-        PVec       mcp, tsum;
+        static const char* e_kdx    = "2";
+        const int          kdx_mode = ( e_kdx && dglob ) ? std::atoi( e_kdx ) : 0;
+        double             kdx_t[5] = {
+            0, 0, 0, 0, 0 }; // fill+count, e exchange+norm, G, readout (D^-1 B acc | ball), round exchange
+        int  kdx_np = 0;
+        PVec mcp, tsum;
         if ( kdx_mode == 1 || kdx_mode == 2 )
         {
-            mcp        = PVec( "mono_kdx_m", dom, h_.ownership_mask[pl] );
-            tsum       = PVec( "mono_kdx_t", dom, h_.ownership_mask[pl] );
+            mcp  = PVec( "mono_kdx_m", dom, h_.ownership_mask[pl] );
+            tsum = PVec( "mono_kdx_t", dom, h_.ownership_mask[pl] );
             linalg::assign( mcp, ScalarType( 1 ) );
             Kokkos::fence();
             terra::communication::shell::send_recv_with_plan( plan, mcp.grid_data(), buf );
@@ -874,16 +888,19 @@ class MonolithicStokesMultigrid
                     double t0 = MPI_Wtime();
                     Kokkos::parallel_for(
                         "mono_kd_fill", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) {
-                            const int  gx     = dglob ? sx_of( a ) * N + x : x;
-                            const int  gy     = dglob ? sy_of( a ) * N + y : y;
-                            const int  gr     = dglob ? sr_of( a ) * Nr + r : r;
-                            const bool isband = dglob ? ( gx <= 1 || gx >= NG - 1 || gy <= 1 || gy >= NG - 1 )
-                                                      : ( x <= 1 || x >= N - 1 || y <= 1 || y >= N - 1 ||
-                                                          ( rband && ( ( r <= 1 && ( !fast || sr_of( a ) > 0 ) ) ||
-                                                                       ( r >= Nr - 1 && ( !fast || sr_of( a ) < nrad - 1 ) ) ) ) );
-                            const int  cc     = seven ? ( gx + 3 * gy ) % 7 + 7 * ( gr % 3 ) : gx % 3 + 3 * ( gy % 3 ) + 9 * ( gr % 3 );
-                            const bool act    = active <= -100 ? ( col_of( a ) == -100 - active ) : ( a == active );
-                            ed( a, x, y, r )  = ( cc == c && ( band ? ( act && isband ) : !isband ) ) ? ScalarType( 1 ) : ScalarType( 0 );
+                            const int  gx = dglob ? sx_of( a ) * N + x : x;
+                            const int  gy = dglob ? sy_of( a ) * N + y : y;
+                            const int  gr = dglob ? sr_of( a ) * Nr + r : r;
+                            const bool isband =
+                                dglob ? ( gx <= 1 || gx >= NG - 1 || gy <= 1 || gy >= NG - 1 ) :
+                                        ( x <= 1 || x >= N - 1 || y <= 1 || y >= N - 1 ||
+                                          ( rband && ( ( r <= 1 && ( !fast || sr_of( a ) > 0 ) ) ||
+                                                       ( r >= Nr - 1 && ( !fast || sr_of( a ) < nrad - 1 ) ) ) ) );
+                            const int cc =
+                                seven ? ( gx + 3 * gy ) % 7 + 7 * ( gr % 3 ) : gx % 3 + 3 * ( gy % 3 ) + 9 * ( gr % 3 );
+                            const bool act   = active <= -100 ? ( col_of( a ) == -100 - active ) : ( a == active );
+                            ed( a, x, y, r ) = ( cc == c && ( band ? ( act && isband ) : !isband ) ) ? ScalarType( 1 ) :
+                                                                                                       ScalarType( 0 );
                         } );
                     Kokkos::fence();
                     {
@@ -891,10 +908,11 @@ class MonolithicStokesMultigrid
                         // that do not occur in the 2-node seam bands); the result is unchanged
                         double nact = 0;
                         Kokkos::parallel_reduce(
-                            "mono_kd_cnt_act", policy,
-                            KOKKOS_LAMBDA( int a, int x, int y, int r, double& s ) { s += double( ed( a, x, y, r ) ); }, nact );
+                            "mono_kd_cnt_act",
+                            policy,
+                            KOKKOS_LAMBDA( int a, int x, int y, int r, double& s ) { s += double( ed( a, x, y, r ) ); },
+                            nact );
                         MPI_Allreduce( MPI_IN_PLACE, &nact, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-
                     }
                     ++kdx_np;
                     double t1 = MPI_Wtime();
@@ -921,21 +939,24 @@ class MonolithicStokesMultigrid
                             "mono_kdx_ball", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) {
                                 if ( double( ed( a, x, y, r ) ) < 0.5 )
                                     return;
-                                const bool   rface = ( r == 0 && sr_of( a ) > 0 ) || ( r == Nr && sr_of( a ) < nrad - 1 );
-                                const double mlat  = double( mc( a, x, y, r ) ) / ( rface ? 2.0 : 1.0 );
+                                const bool rface = ( r == 0 && sr_of( a ) > 0 ) || ( r == Nr && sr_of( a ) < nrad - 1 );
+                                const double mlat = double( mc( a, x, y, r ) ) / ( rface ? 2.0 : 1.0 );
                                 const bool   xf = x == 0 || x == N, yf = y == 0 || y == N;
-                                double       s  = 0;
+                                double       s = 0;
                                 for ( int dx = -2; dx <= 2; ++dx )
                                     for ( int dy = -2; dy <= 2; ++dy )
                                     {
-                                        const int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy, as = dx + dy < 0 ? -dx - dy : dx + dy;
+                                        const int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy,
+                                                  as = dx + dy < 0 ? -dx - dy : dx + dy;
                                         if ( adx + ady + as > 4 )
                                             continue;
                                         const int X = 2 * x + dx, Y = 2 * y + dy;
                                         if ( X < 0 || X > Nv || Y < 0 || Y > Nv )
                                             continue;
-                                        const double Lm = ( dx == 0 && dy == 0 ) ? mlat
-                                                                                 : ( ( dx == 0 && xf ) ? 2.0 : 1.0 ) * ( ( dy == 0 && yf ) ? 2.0 : 1.0 );
+                                        const double Lm =
+                                            ( dx == 0 && dy == 0 ) ?
+                                                mlat :
+                                                ( ( dx == 0 && xf ) ? 2.0 : 1.0 ) * ( ( dy == 0 && yf ) ? 2.0 : 1.0 );
                                         for ( int dr = -2; dr <= 2; ++dr )
                                         {
                                             const int R = 2 * r + dr;
@@ -959,15 +980,17 @@ class MonolithicStokesMultigrid
                         linalg::apply( B_of( vl ), v, out );
                         Kokkos::parallel_for(
                             "mono_kd_acc", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) {
-                                const int  gx     = dglob ? sx_of( a ) * N + x : x;
-                                const int  gy     = dglob ? sy_of( a ) * N + y : y;
-                                const int  gr     = dglob ? sr_of( a ) * Nr + r : r;
-                                const bool isband = dglob ? ( gx <= 1 || gx >= NG - 1 || gy <= 1 || gy >= NG - 1 )
-                                                          : ( x <= 1 || x >= N - 1 || y <= 1 || y >= N - 1 ||
-                                                              ( rband && ( ( r <= 1 && ( !fast || sr_of( a ) > 0 ) ) ||
-                                                                           ( r >= Nr - 1 && ( !fast || sr_of( a ) < nrad - 1 ) ) ) ) );
-                                const int  cc     = seven ? ( gx + 3 * gy ) % 7 + 7 * ( gr % 3 ) : gx % 3 + 3 * ( gy % 3 ) + 9 * ( gr % 3 );
-                                const bool act    = active <= -100 ? ( col_of( a ) == -100 - active ) : ( a == active );
+                                const int  gx = dglob ? sx_of( a ) * N + x : x;
+                                const int  gy = dglob ? sy_of( a ) * N + y : y;
+                                const int  gr = dglob ? sr_of( a ) * Nr + r : r;
+                                const bool isband =
+                                    dglob ? ( gx <= 1 || gx >= NG - 1 || gy <= 1 || gy >= NG - 1 ) :
+                                            ( x <= 1 || x >= N - 1 || y <= 1 || y >= N - 1 ||
+                                              ( rband && ( ( r <= 1 && ( !fast || sr_of( a ) > 0 ) ) ||
+                                                           ( r >= Nr - 1 && ( !fast || sr_of( a ) < nrad - 1 ) ) ) ) );
+                                const int  cc  = seven ? ( gx + 3 * gy ) % 7 + 7 * ( gr % 3 ) :
+                                                         gx % 3 + 3 * ( gy % 3 ) + 9 * ( gr % 3 );
+                                const bool act = active <= -100 ? ( col_of( a ) == -100 - active ) : ( a == active );
                                 if ( cc == c && ( band ? ( act && isband ) : !isband ) )
                                     dd( a, x, y, r ) = od( a, x, y, r );
                             } );
@@ -1004,8 +1027,9 @@ class MonolithicStokesMultigrid
             if constexpr ( requires( GradientT& g ) { g.set_skip_zero_tiles( false ); } )
                 G_of( vl ).set_skip_zero_tiles( false );
         }
-        util::logroot << "S2_KDX vl " << vl << ": mode " << kdx_mode << ", " << kdx_np << " probes; fill+count " << kdx_t[0] << " s, e exchange "
-                      << kdx_t[1] << " s, G " << kdx_t[2] << " s, readout " << kdx_t[3] << " s, round exchange " << kdx_t[4] << " s" << std::endl;
+        util::logroot << "S2_KDX vl " << vl << ": mode " << kdx_mode << ", " << kdx_np << " probes; fill+count "
+                      << kdx_t[0] << " s, e exchange " << kdx_t[1] << " s, G " << kdx_t[2] << " s, readout " << kdx_t[3]
+                      << " s, round exchange " << kdx_t[4] << " s" << std::endl;
         // ratio rho = diag^-1 / M^-1, its global geometric mean gm, and the final preconditioner
         const auto md = L.inv_mass.grid_data();
 
@@ -1013,7 +1037,7 @@ class MonolithicStokesMultigrid
         {
             // band nodes: rho of the nearest interior node (x, y in [2, N-2], r in [2, Nr-2] if banded), i.e.
             // d = d(c) m(c) / m; then the copies of shared nodes are averaged (sum over copies / number of copies).
-            PVec cnt( "mono_kd_cnt", dom, h_.ownership_mask[pl] );
+            PVec       cnt( "mono_kd_cnt", dom, h_.ownership_mask[pl] );
             const auto cd = cnt.grid_data();
             Kokkos::parallel_for(
                 "mono_kd_band", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) {
@@ -1021,25 +1045,28 @@ class MonolithicStokesMultigrid
                     const bool rlo    = rband && r <= 1 && sr_of( a ) > 0;
                     const bool rhi    = rband && r >= Nr - 1 && sr_of( a ) < nrad - 1;
                     const bool isband = x <= 1 || x >= N - 1 || y <= 1 || y >= N - 1 || rlo || rhi;
-                    cd( a, x, y, r ) = 1;
+                    cd( a, x, y, r )  = 1;
                     if ( !isband )
                         return;
-                    const int xc = x < 2 ? 2 : ( x > N - 2 ? N - 2 : x );
-                    const int yc = y < 2 ? 2 : ( y > N - 2 ? N - 2 : y );
-                    const int rc = rlo ? 2 : ( rhi ? Nr - 2 : r );
-                    const double m = md( a, x, y, r );
+                    const int    xc  = x < 2 ? 2 : ( x > N - 2 ? N - 2 : x );
+                    const int    yc  = y < 2 ? 2 : ( y > N - 2 ? N - 2 : y );
+                    const int    rc  = rlo ? 2 : ( rhi ? Nr - 2 : r );
+                    const double m   = md( a, x, y, r );
                     dd( a, x, y, r ) = m > 0 ? dd( a, xc, yc, rc ) * md( a, xc, yc, rc ) / m : 0;
                 } );
             Kokkos::fence();
             terra::communication::shell::send_recv_with_plan( plan, dd, buf );
             terra::communication::shell::send_recv_with_plan( plan, cd, buf );
             Kokkos::parallel_for(
-                "mono_kd_avg", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) { dd( a, x, y, r ) /= cd( a, x, y, r ); } );
+                "mono_kd_avg", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) {
+                    dd( a, x, y, r ) /= cd( a, x, y, r );
+                } );
             Kokkos::fence();
         }
-        double     slog = 0, cnt = 0, nbad = 0;
+        double slog = 0, cnt = 0, nbad = 0;
         Kokkos::parallel_reduce(
-            "mono_kd_gm1", policy,
+            "mono_kd_gm1",
+            policy,
             KOKKOS_LAMBDA( int a, int x, int y, int r, double& sl ) {
                 const double d = dd( a, x, y, r ), m = md( a, x, y, r );
                 if ( d > 0 && m > 0 )
@@ -1047,7 +1074,8 @@ class MonolithicStokesMultigrid
             },
             slog );
         Kokkos::parallel_reduce(
-            "mono_kd_gm2", policy,
+            "mono_kd_gm2",
+            policy,
             KOKKOS_LAMBDA( int a, int x, int y, int r, double& cn ) {
                 if ( dd( a, x, y, r ) > 0 && md( a, x, y, r ) > 0 )
                     cn += 1;
@@ -1057,16 +1085,17 @@ class MonolithicStokesMultigrid
         double red[3] = { slog, cnt, nbad };
         MPI_Allreduce( MPI_IN_PLACE, red, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
         const double gm = std::exp( red[0] / std::max( red[1], 1.0 ) );
-        const double th = ( theta_lv_on_ && vl - 1 < static_cast< int >( s_.kd_theta_levels.size() ) && s_.kd_theta_levels[vl - 1] >= 0 )
-                              ? s_.kd_theta_levels[vl - 1]
-                              : s_.kd_theta;
+        const double th = ( theta_lv_on_ && vl - 1 < static_cast< int >( s_.kd_theta_levels.size() ) &&
+                            s_.kd_theta_levels[vl - 1] >= 0 ) ?
+                              s_.kd_theta_levels[vl - 1] :
+                              s_.kd_theta;
         const int    nl = s_.kd_layers;
         const auto   kd = L.kd_inv.grid_data();
         Kokkos::parallel_for(
             "mono_kd_inv", policy, KOKKOS_LAMBDA( int a, int x, int y, int r ) {
                 const double d = dd( a, x, y, r ), m = md( a, x, y, r );
                 double       rho = ( d > 0 && m > 0 ) ? 1.0 / ( d * m ) / gm : 1.0;
-                const int rg = sr_of( a ) * Nr + r;
+                const int    rg  = sr_of( a ) * Nr + r;
                 if ( nl > 0 && rg >= nl && rg <= NrG - nl )
                     rho = 1.0;
                 kd( a, x, y, r ) = static_cast< ScalarType >( m * Kokkos::pow( rho, th ) );
@@ -1076,13 +1105,14 @@ class MonolithicStokesMultigrid
         double st[15];
         for ( int cls = 0; cls < 5; ++cls )
         {
-            double mn = 1e300, mx = 0, sm = 0, nn = 0;
+            double     mn = 1e300, mx = 0, sm = 0, nn = 0;
             const auto cls_of = [=] KOKKOS_FUNCTION( int a, int r ) {
                 const int rg = sr_of( a ) * Nr + r;
                 return rg == 0 ? 0 : ( rg == 1 ? 1 : ( rg == NrG ? 4 : ( rg == NrG - 1 ? 3 : 2 ) ) );
             };
             Kokkos::parallel_reduce(
-                "mono_kd_st1", policy,
+                "mono_kd_st1",
+                policy,
                 KOKKOS_LAMBDA( int a, int x, int y, int r, double& v ) {
                     const double d = dd( a, x, y, r ), m = md( a, x, y, r );
                     if ( cls_of( a, r ) == cls && d > 0 && m > 0 && 1.0 / ( d * m ) / gm < v )
@@ -1090,7 +1120,8 @@ class MonolithicStokesMultigrid
                 },
                 Kokkos::Min< double >( mn ) );
             Kokkos::parallel_reduce(
-                "mono_kd_st2", policy,
+                "mono_kd_st2",
+                policy,
                 KOKKOS_LAMBDA( int a, int x, int y, int r, double& v ) {
                     const double d = dd( a, x, y, r ), m = md( a, x, y, r );
                     if ( cls_of( a, r ) == cls && d > 0 && m > 0 && 1.0 / ( d * m ) / gm > v )
@@ -1098,7 +1129,8 @@ class MonolithicStokesMultigrid
                 },
                 Kokkos::Max< double >( mx ) );
             Kokkos::parallel_reduce(
-                "mono_kd_st3", policy,
+                "mono_kd_st3",
+                policy,
                 KOKKOS_LAMBDA( int a, int x, int y, int r, double& v ) {
                     const double d = dd( a, x, y, r ), m = md( a, x, y, r );
                     if ( cls_of( a, r ) == cls && d > 0 && m > 0 )
@@ -1106,7 +1138,8 @@ class MonolithicStokesMultigrid
                 },
                 sm );
             Kokkos::parallel_reduce(
-                "mono_kd_st4", policy,
+                "mono_kd_st4",
+                policy,
                 KOKKOS_LAMBDA( int a, int x, int y, int r, double& v ) {
                     if ( cls_of( a, r ) == cls && dd( a, x, y, r ) > 0 && md( a, x, y, r ) > 0 )
                         v += 1;
@@ -1116,37 +1149,43 @@ class MonolithicStokesMultigrid
             MPI_Allreduce( MPI_IN_PLACE, &mx, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
             double sn[2] = { sm, nn };
             MPI_Allreduce( MPI_IN_PLACE, sn, 2, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-            st[3 * cls] = mn; st[3 * cls + 1] = std::exp( sn[0] / std::max( sn[1], 1.0 ) ); st[3 * cls + 2] = mx;
+            st[3 * cls]     = mn;
+            st[3 * cls + 1] = std::exp( sn[0] / std::max( sn[1], 1.0 ) );
+            st[3 * cls + 2] = mx;
         }
         // search2 CLEAN-S s16 (diagnostic, default off): S2_KD_DEPTH=1 prints the geometric mean of the normalised ratio
         // diag(K_D)^-1 / M^-1 per radial bin (8 bins, CMB first)
-        static const bool s2_kd_depth = nullptr && std::atoi( nullptr ) > 0;
 
         timer.stop();
-        util::logroot << "mono kd vl " << vl << ": diag(B D^-1 G) by " << kdx_np << " probes (" << kd_skipped << " empty skipped)"
-                      << ( coloured ? " (" + std::to_string( ncol ) + " subdomain colours)"
-                                     : ( dglob ? " (" + std::to_string( ncol ) + " diamond colours, diamond-global)" : std::string() ) ) << ", setup "
-                      << MPI_Wtime() - t_kd0 << " s, " << red[2]
+        util::logroot << "mono kd vl " << vl << ": diag(B D^-1 G) by " << kdx_np << " probes (" << kd_skipped
+                      << " empty skipped)"
+                      << ( coloured ? " (" + std::to_string( ncol ) + " subdomain colours)" :
+                                      ( dglob ? " (" + std::to_string( ncol ) + " diamond colours, diamond-global)" :
+                                                std::string() ) )
+                      << ", setup " << MPI_Wtime() - t_kd0 << " s, " << red[2]
                       << " non-positive entries; ratio diag^-1 / M^-1 geometric mean " << gm
-                      << "; normalised min/gmean/max: CMB " << st[0] << "/" << st[1] << "/" << st[2] << ", CMB+1 " << st[3] << "/"
-                      << st[4] << "/" << st[5] << ", interior " << st[6] << "/" << st[7] << "/" << st[8] << ", surface-1 "
-                      << st[9] << "/" << st[10] << "/" << st[11] << ", surface " << st[12] << "/" << st[13] << "/" << st[14]
-                      << "; theta " << th << ", layers " << nl << std::endl;
+                      << "; normalised min/gmean/max: CMB " << st[0] << "/" << st[1] << "/" << st[2] << ", CMB+1 "
+                      << st[3] << "/" << st[4] << "/" << st[5] << ", interior " << st[6] << "/" << st[7] << "/" << st[8]
+                      << ", surface-1 " << st[9] << "/" << st[10] << "/" << st[11] << ", surface " << st[12] << "/"
+                      << st[13] << "/" << st[14] << "; theta " << th << ", layers " << nl << std::endl;
         // lambda_max(P S~) for P = kd_inv and P = M^-1 (15 power its from the same consistent random start);
         // agent HB: only needed for kd_lambda < 0 (skipped with kd_fast otherwise)
         // search2 CLEAN-R (cr2): S2_KD_EST_LEVELS n: estimate only on the n finest velocity levels (ratio 1 below);
         // S2_KD_POWER_ITS k: power iterations per estimate (default 15)
-        const char* e_kel = "1";
-        const char* e_kpi = "5";
+        const char* e_kel         = "1";
+        const char* e_kpi         = "5";
         const bool  kd_est_level0 = !e_kel || vl > h_.velocity_level - std::atoi( e_kel );
         // search2 CLEAN-S s16 (diagnostic, default off): S2_KD_DIAG=k estimates on every level with k power its and prints
         // lk, lm, the per-depth-bin share of the top eigenvector; the bound only changes on levels estimated without it
-        static const int s2_kd_diag = nullptr ? std::atoi( nullptr ) : 0;
-        const bool  kd_est_level = kd_est_level0 || s2_kd_diag > 0;
-        const int   kd_pits      = ( s2_kd_diag > 0 && !kd_est_level0 ) || ( s2_kd_diag > 0 ) ? s2_kd_diag : ( e_kpi ? std::atoi( e_kpi ) : 15 );
-        if ( kd_est_level && !( ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) > 0 && s_.kd_lambda >= 0 ) )
+        static const int s2_kd_diag   = nullptr ? std::atoi( nullptr ) : 0;
+        const bool       kd_est_level = kd_est_level0 || s2_kd_diag > 0;
+        const int        kd_pits      = ( s2_kd_diag > 0 && !kd_est_level0 ) || ( s2_kd_diag > 0 ) ?
+                                            s2_kd_diag :
+                                            ( e_kpi ? std::atoi( e_kpi ) : 15 );
+        if ( kd_est_level &&
+             !( ( hs_kd_fast_override >= 0 ? hs_kd_fast_override : s_.kd_fast ) > 0 && s_.kd_lambda >= 0 ) )
         {
-            PVec e1( "mono_kd_e1", dom, h_.ownership_mask[pl] ), e2( "mono_kd_e2", dom, h_.ownership_mask[pl] );
+            PVec       e1( "mono_kd_e1", dom, h_.ownership_mask[pl] ), e2( "mono_kd_e2", dom, h_.ownership_mask[pl] );
             const auto est = [&]( const PVec& pre ) {
                 linalg::randomize( v );
                 linalg::apply( B_of( vl ), v, e1 );
@@ -1158,8 +1197,8 @@ class MonolithicStokesMultigrid
                     smooth_from_zero( vl, L.c_y, L.c_g );
                     linalg::apply( B_of( vl ), L.c_y, e2 ); // S~ v
                     const double sv = linalg::dot( e2, e1 );
-                    linalg::assign( e1, e2 );                 // s = S~ v
-                    linalg::scale_in_place( e2, pre );        // w = P S~ v
+                    linalg::assign( e1, e2 );          // s = S~ v
+                    linalg::scale_in_place( e2, pre ); // w = P S~ v
                     lam = sv != 0 ? linalg::dot( e1, e2 ) / sv : 0;
                     linalg::assign( e1, e2 );
                     nv = std::sqrt( linalg::dot( e1, e1 ) );
@@ -1170,11 +1209,11 @@ class MonolithicStokesMultigrid
 
             const double lm = est( L.inv_mass );
 
-                L.kd_lscale    = lm > 0 ? lk / lm : 1.0;
-                L.kd_estimated = true;
+            L.kd_lscale    = lm > 0 ? lk / lm : 1.0;
+            L.kd_estimated = true;
 
-            util::logroot << "mono kd vl " << vl << ": lambda_max(P S~) estimate kd " << lk << ", mass " << lm << ", ratio "
-                          << L.kd_lscale << std::endl;
+            util::logroot << "mono kd vl " << vl << ": lambda_max(P S~) estimate kd " << lk << ", mass " << lm
+                          << ", ratio " << L.kd_lscale << std::endl;
         }
         L.kd_ok = true;
     }
@@ -1182,19 +1221,19 @@ class MonolithicStokesMultigrid
     /// Pressure step: dp ~ S~^-1 ( B u - g ) by Chebyshev steps (preconditioner M^-1), p += dp, u -= A_hat^-1 G dp.
     void pressure_step( const int vl, VVec& u, PVec& p, const PVec& g )
     {
-        auto&        L     = levels_[vl];
+        auto&  L    = levels_[vl];
         double lmax = s_.pressure_lambda_max;
         {
             // search2 CLEAN-H ch4: S2_PLAM_C=f multiplies the pressure bound on all levels below the finest (f = 2 halves
             // the pressure step there); default off
             static const double plc = "0.8" ? std::atof( "0.8" ) : 0.0;
-            const double plcl = vl < h_.velocity_level ? 0.0 : 0.0;
             if ( plc > 0 && vl < h_.velocity_level )
                 lmax *= plc;
         }
 
-        const bool use_fp = vl == h_.velocity_level && fine_prec_ &&
-                            ( fine_sweeps_ == 0 || ( fine_sweeps_ == 1 && in_pre_ ) || ( fine_sweeps_ == 2 && !in_pre_ ) );
+        const bool use_fp =
+            vl == h_.velocity_level && fine_prec_ &&
+            ( fine_sweeps_ == 0 || ( fine_sweeps_ == 1 && in_pre_ ) || ( fine_sweeps_ == 2 && !in_pre_ ) );
         const bool use_cb = !use_fp && s_.cb_max_level > 0 && vl <= s_.cb_max_level && vl >= s_.cb_min_level;
         const bool use_kd = !use_fp && !use_cb && vl >= s_.kd_min_level && vl <= s_.kd_max_level && robust_active();
         if ( use_kd )
@@ -1204,21 +1243,18 @@ class MonolithicStokesMultigrid
                 // search2 CLEAN-R r4 (default off): S2_KD_FLOOR_EST / S2_KD_FLOOR_UNEST = floor scale on levels with /
                 // without an estimated ratio (default floor_s); S2_KD_FLOOR_MARGIN m > 0: on estimated levels the floor
                 // is taken only if ratio < floor - m (an estimate close to the floor is trusted as it is)
-                static const char* e_fe = nullptr;
-                static const char* e_fu = "1.05";
                 static const char* e_fm = nullptr;
-                const double fl = s2_floor_override > 0 ? s2_floor_override : L.kd_estimated ? ( s_.kd_lambda_floor_s)
-                                                 : ( 1.05);
-                const double rr = -s_.kd_lambda * L.kd_lscale;
-                const double fm = e_fm ? std::atof( e_fm ) : 0.0;
-                const bool   take = s2_floor_override > 0 || !( L.kd_estimated && fm > 0 && rr >= fl - fm );
+                const double       fl   = s2_floor_override > 0 ? s2_floor_override :
+                                          L.kd_estimated        ? ( s_.kd_lambda_floor_s ) :
+                                                                  ( 1.05 );
+                const double       rr   = -s_.kd_lambda * L.kd_lscale;
+                const double       fm   = e_fm ? std::atof( e_fm ) : 0.0;
+                const bool         take = s2_floor_override > 0 || !( L.kd_estimated && fm > 0 && rr >= fl - fm );
                 lmax *= s_.kd_lambda_floor ? ( take ? std::max( fl, rr ) : rr ) : rr;
             }
         }
         {
-            static const bool s2pb = nullptr != nullptr;
             static std::vector< int > s2pb_done( 64, 0 );
-
         }
         const auto precond = [&]( PVec& out, const PVec& in ) {
             if ( use_kd )
@@ -1226,21 +1262,20 @@ class MonolithicStokesMultigrid
                 linalg::assign( out, in );
                 linalg::scale_in_place( out, L.kd_inv );
             }
-            else {
+            else
+            {
                 linalg::assign( out, in );
                 linalg::scale_in_place( out, L.inv_mass );
             }
         };
         linalg::apply( B_of( vl ), u, L.c_r );
         lincomb_( L.c_r, { 1.0, -1.0 }, { L.c_r, g } ); // r = B u - g
-        const bool do_log = L.n_calls < s_.log_calls;
         ++L.n_calls;
 
         double ratio = s_.pressure_chebyshev_ratio;
 
         const double b = lmax, a = b / ratio;
         const double theta = 0.5 * ( a + b ), delta = 0.5 * ( b - a ), sigma = theta / delta;
-        double       rho   = 1.0 / sigma;
         precond( L.c_d, L.c_r );
         lincomb_( L.c_d, { 1.0 / theta }, { L.c_d } );
         linalg::assign( L.c_x, L.c_d );
@@ -1252,7 +1287,7 @@ class MonolithicStokesMultigrid
             smooth_from_zero( vl, L.c_y, L.c_g );
             lincomb_( L.c_w, { 1.0, 1.0 }, { L.c_w, L.c_y } );
             break;
-}
+        }
         lincomb_( p, { 1.0, 1.0 }, { p, L.c_x } );
         lincomb_( u, { 1.0, -1.0 }, { u, L.c_w } );
     }
@@ -1260,14 +1295,19 @@ class MonolithicStokesMultigrid
     /// One inexact-Uzawa sweep (forward: velocity then pressure; backward: the reverse).
     /// zero: u == 0 and p == 0 on entry (forward sweeps only).
     int hs_fuse_vg_ = []() {
-        const char* e = nullptr;
         return 1; // v4r2: default on (HS 575052: identical its, -2 %)
     }();
-    void uzawa( const int vl, VVec& u, PVec& p, const VVec& f, const PVec& g, const bool forward, const bool zero = false )
+    void uzawa(
+        const int   vl,
+        VVec&       u,
+        PVec&       p,
+        const VVec& f,
+        const PVec& g,
+        const bool  forward,
+        const bool  zero = false )
     {
         auto&      L        = levels_[vl];
         const auto velocity = [&]() {
-
             if ( hs_fuse_vg_ > 0 && !( zero && forward ) && s_.fused_residual > 0 )
             {
                 // (HS) TERRA_HS_FUSE_VG=1: r = f - A u - G p with ONE halo exchange (apply_AG), then the smoother on the
@@ -1281,15 +1321,13 @@ class MonolithicStokesMultigrid
                 return;
             }
 
-                linalg::assign( L.r, f );
-                L.smoother->set_zero_initial_guess_once();
+            linalg::assign( L.r, f );
+            L.smoother->set_zero_initial_guess_once();
 
             L.smoother->solve_impl( A_of( vl ), u, L.r );
         };
-        const auto cx_local = [&]() {
-            return;
-};
-        in_pre_ = forward;
+        const auto cx_local = [&]() { return; };
+        in_pre_             = forward;
         if ( forward )
         {
             velocity();
@@ -1341,19 +1379,17 @@ class MonolithicStokesMultigrid
                 uzawa( vl, u, p, f, g, true, zero && i == 0 );
             return;
         }
-        auto& L = levels_[vl];
-        auto& C = levels_[vl - 1];
+        auto&      L        = levels_[vl];
+        auto&      C        = levels_[vl - 1];
         const bool fine_lvl = vl == h_.velocity_level;
         gd_init_();
-        const bool gd_diag  = gd_diag_ > 0 && vl < static_cast< int >( gd_cnt_.size() ) && gd_cnt_[vl] < gd_diag_;
-        const bool gd_guard = gd_mode_ > 0 && vl >= gd_minl_ && vl <= h_.velocity_level - gd_skipfine_;
+        const bool gd_diag = gd_diag_ > 0 && vl < static_cast< int >( gd_cnt_.size() ) && gd_cnt_[vl] < gd_diag_;
         double     gd_n0u = 0, gd_n0p = 0;
 
-        const bool gd_sg = gd_smooth_ > 0 && vl >= gd_minl_ && vl <= h_.velocity_level - gd_skipfine_;
-        double     gd_x[6];
+        double gd_x[6];
 
-        int        npre     = ( fine_lvl && s_.fine_pre_sweeps >= 0 ) ? s_.fine_pre_sweeps : s_.sweeps;
-        int        npost    = ( fine_lvl && s_.fine_post_sweeps >= 0 ) ? s_.fine_post_sweeps : s_.sweeps;
+        int npre  = ( fine_lvl && s_.fine_pre_sweeps >= 0 ) ? s_.fine_pre_sweeps : s_.sweeps;
+        int npost = ( fine_lvl && s_.fine_post_sweeps >= 0 ) ? s_.fine_post_sweeps : s_.sweeps;
 
         if ( fine_lvl && s2_fine_pre_override >= 0 )
             npre = s2_fine_pre_override;
@@ -1367,11 +1403,9 @@ class MonolithicStokesMultigrid
         {
             {
                 uzawa( vl, u, p, f, g, true, zero && s == 0 );
-
             }
         }
 
-        const bool cm_on = cm_mask_ > 0 && vl >= gd_minl_;
         {
             // r_u = f - A u - G p, r_p = g - B u, restricted
             util::Timer timer( "mono_residual_restrict" );
@@ -1395,7 +1429,6 @@ class MonolithicStokesMultigrid
         // calls on the corrected u with rhs f - G p_new = smoothing the correction e_u against the pre-correction residual;
         // S2_SPROL=2: homogeneous smoothing e_u <- S(A, e_u, 0) (aggregation-style smoothed prolongator); levels
         // S2_SPROL_MINL..fine - S2_SPROL_SKIPFINE). Applied before the guard, so the guard sees the smoothed correction.
-        const bool sp_on = sp_mode_ > 0 && vl >= sp_minl_ && vl <= h_.velocity_level - sp_skipfine_;
 
         {
             util::Timer timer( "mono_prolongate" );
@@ -1407,7 +1440,8 @@ class MonolithicStokesMultigrid
                 {
                     if ( !s2_cgc_logged_ )
                     {
-                        util::logroot << "S2 cgc rel scale " << sc << " on vl " << vl << " (fine " << fl << ")" << std::endl;
+                        util::logroot << "S2 cgc rel scale " << sc << " on vl " << vl << " (fine " << fl << ")"
+                                      << std::endl;
                         s2_cgc_logged_ = true;
                     }
                     lincomb_( C.u, { sc }, { C.u } );
@@ -1425,11 +1459,9 @@ class MonolithicStokesMultigrid
         for ( int s = 0; s < npost; ++s )
         {
             {
-
                 uzawa( vl, u, p, f, g, false );
             }
         }
-
     }
 
     // ---- search2 CLEAN-H ch2: residual-ratio diagnostic (S2_RDIAG=n cycles per level) and guarded coarse correction
@@ -1439,23 +1471,21 @@ class MonolithicStokesMultigrid
     {
         if ( gd_inited_ )
             return;
-        gd_inited_     = true;
-        gd_diag_       = 0;
-        gd_mode_       = 0;
-        gd_skipfine_   = 0;
-        gd_minl_       = 2;
-        gd_smooth_     = 0;
-        gd_w_          = 0;
-        const char* ea = nullptr;
-        gd_amax_       = 0.0;
-        sp_mode_       = 0;
-        sp_minl_       = 2;
-        sp_skipfine_   = 0;
-        sp_n_          = 1;
-        cm_mask_       = 0;
+        gd_inited_   = true;
+        gd_diag_     = 0;
+        gd_mode_     = 0;
+        gd_skipfine_ = 0;
+        gd_minl_     = 2;
+        gd_smooth_   = 0;
+        gd_w_        = 0;
+        gd_amax_     = 0.0;
+        sp_mode_     = 0;
+        sp_minl_     = 2;
+        sp_skipfine_ = 0;
+        sp_n_        = 1;
+        cm_mask_     = 0;
 
         gd_cnt_.assign( h_.velocity_level + 1, 0 );
-
     }
 
     static double gd_dot_( const VVec& a, const VVec& b ) { return static_cast< double >( linalg::dot( a, b ) ); }
@@ -1464,15 +1494,15 @@ class MonolithicStokesMultigrid
     // ===================== agent GC: two-grid, smoother and coarse-Schur diagnostics (--stokes-mono-diag 3) ==========
     struct GcWork
     {
-        VVec e, t, f0, r, z, d, q, x, rot[3];
-        PVec p, g0, pt, pr, px, dm, dinv;
-        bool rot_ok = false;
+        VVec                e, t, f0, r, z, d, q, x, rot[3];
+        PVec                p, g0, pt, pr, px, dm, dinv;
+        bool                rot_ok = false;
         std::vector< VVec > zu, qu;
         std::vector< PVec > zp, qp;
     };
     std::map< int, GcWork > gc_w_;
 
-    bool diag_done_ = false;
+    bool diag_done_     = false;
     bool s2_cgc_logged_ = false;
 
     // (agent HS) env knobs (opt-in, inert when unset):
@@ -1481,22 +1511,23 @@ class MonolithicStokesMultigrid
     //   HS_PLAM_LZ=f[,its[,min[,max]]]  pressure bound = f x Lanczos lambda_max(M^-1 S~) on levels min..max (per viscosity)
     //   HS_KMIN=n[,steps]    K-cycle (GCR, steps) also on the coarse levels n .. fine-2
     std::vector< double > hs_sweeps_, hs_damp_;
-    double                hs_plam_lz_ = 0;
+    double                hs_plam_lz_     = 0;
     int                   hs_plam_lz_its_ = 30, hs_plam_lz_min_ = 1, hs_plam_lz_max_ = 1000;
     int                   hs_kmin_ = 0, hs_ksteps_ = 2;
-    void hs_parse_env_()
+    void                  hs_parse_env_()
     {
-        hs_sweeps_ = std::vector< double >{};
-        hs_damp_   = std::vector< double >{};
+        hs_sweeps_    = std::vector< double >{};
+        hs_damp_      = std::vector< double >{};
         const auto pl = std::vector< double >{};
 
         const auto km = std::vector< double >{ 4 };
-        hs_kmin_ = static_cast< int >( km[0] );
+        hs_kmin_      = static_cast< int >( km[0] );
 
         ks_parse_env_();
         util::logroot << "HS knobs: sweeps " << hs_sweeps_.size() << " entries, cgc damp " << hs_damp_.size()
-                      << " entries, plam_lz " << hs_plam_lz_ << " (its " << hs_plam_lz_its_ << ", levels " << hs_plam_lz_min_
-                      << ".." << hs_plam_lz_max_ << "), kmin " << hs_kmin_ << " (steps " << hs_ksteps_ << ")" << std::endl;
+                      << " entries, plam_lz " << hs_plam_lz_ << " (its " << hs_plam_lz_its_ << ", levels "
+                      << hs_plam_lz_min_ << ".." << hs_plam_lz_max_ << "), kmin " << hs_kmin_ << " (steps "
+                      << hs_ksteps_ << ")" << std::endl;
     }
 
     /// Coarse correction on level c: GCR on its Stokes system ( C.u, C.p ) = K_c^-1 ( C.f, C.g ) from zero,
@@ -1521,16 +1552,21 @@ class MonolithicStokesMultigrid
             return;
         }
 
-        const double ks_r0 = deep ? std::sqrt( std::max( 0.0, static_cast< double >( kwdot_( c, C.k_ru, C.k_ru ) + linalg::dot( C.k_rp, C.k_rp ) ) ) ) : 0.0;
+        const double ks_r0 =
+            deep ?
+                std::sqrt(
+                    std::max(
+                        0.0, static_cast< double >( kwdot_( c, C.k_ru, C.k_ru ) + linalg::dot( C.k_rp, C.k_rp ) ) ) ) :
+                0.0;
         if ( deep )
             ++ks_calls_;
-        const bool   ck  = c == 1;
-        const double ck0 = ck ? std::sqrt( static_cast< double >( kwdot_( c, C.k_ru, C.k_ru ) + linalg::dot( C.k_rp, C.k_rp ) ) ) : 0.0;
-        double       ckn = ck0;
-        int          cki = 0;
+        const bool   ck = c == 1;
+        const double ck0 =
+            ck ? std::sqrt( static_cast< double >( kwdot_( c, C.k_ru, C.k_ru ) + linalg::dot( C.k_rp, C.k_rp ) ) ) :
+                 0.0;
+        int cki = 0;
         for ( int i = 0; i < k; ++i )
         {
-
             cki = i + 1;
             linalg::assign( C.k_zu[i], ScalarType( 0 ) );
             linalg::assign( C.k_zp[i], ScalarType( 0 ) );
@@ -1549,11 +1585,14 @@ class MonolithicStokesMultigrid
             const ScalarType nq = std::sqrt( kwdot_( c, C.k_qu[i], C.k_qu[i] ) + linalg::dot( C.k_qp[i], C.k_qp[i] ) );
 
             const ScalarType a = ( kwdot_( c, C.k_ru, C.k_qu[i] ) + linalg::dot( C.k_rp, C.k_qp[i] ) ) / ( nq * nq );
-            if ( deep && i == 0 && ( !( a > 0 ) || ( ks_amax_ > 0 && a > ks_amax_ ) || ( ks_mode_ == 3 && a < ks_t_ ) || !std::isfinite( double( a ) ) ) )
+            if ( deep && i == 0 &&
+                 ( !( a > 0 ) || ( ks_amax_ > 0 && a > ks_amax_ ) || ( ks_mode_ == 3 && a < ks_t_ ) ||
+                   !std::isfinite( double( a ) ) ) )
             {
                 ++ks_rej_;
                 if ( ks_log_-- > 0 )
-                    util::logroot << "[h18-ks] level " << c << " call " << ks_calls_ << " reject alpha " << a << std::endl;
+                    util::logroot << "[h18-ks] level " << c << " call " << ks_calls_ << " reject alpha " << a
+                                  << std::endl;
                 linalg::assign( C.u, C.k_zu[0] );
                 linalg::assign( C.p, C.k_zp[0] );
                 ks_gate_check_();
@@ -1572,13 +1611,13 @@ class MonolithicStokesMultigrid
         }
         if ( deep && ks_rho_ > 0 && ks_r0 > 0 )
         {
-            const double rr = std::sqrt( std::max( 0.0, static_cast< double >( kwdot_( c, C.k_ru, C.k_ru ) + linalg::dot( C.k_rp, C.k_rp ) ) ) );
+            const double rr = std::sqrt(
+                std::max( 0.0, static_cast< double >( kwdot_( c, C.k_ru, C.k_ru ) + linalg::dot( C.k_rp, C.k_rp ) ) ) );
             if ( !( rr <= ks_rho_ * ks_r0 ) )
                 ++ks_rej_;
         }
         if ( deep )
             ks_gate_check_();
-
     }
 
     // ===== search2 CLEAN-H h18: deep K-level safeguard state (S2_KSAFE, S2_KGATE) =====
@@ -1588,30 +1627,32 @@ class MonolithicStokesMultigrid
     void   ks_parse_env_()
     {
         const auto v = std::vector< double >{ 1, 0, 1 };
-        ks_mode_ = static_cast< int >( v[0] );
-        ks_t_ = v[1];
-        ks_amax_ = v[2];
+        ks_mode_     = static_cast< int >( v[0] );
+        ks_t_        = v[1];
+        ks_amax_     = v[2];
         const auto d = std::vector< double >{};
 
         const auto rh = std::vector< double >{ 0.2 };
-        ks_rho_ = rh[0];
-        const auto g = std::vector< double >{ 20, 4 };
-        ks_gate_n_ = static_cast< int >( g[0] );
-        ks_gate_x_ = static_cast< int >( g[1] );
+        ks_rho_       = rh[0];
+        const auto g  = std::vector< double >{ 20, 4 };
+        ks_gate_n_    = static_cast< int >( g[0] );
+        ks_gate_x_    = static_cast< int >( g[1] );
         util::logroot << "[h18-ks] mode " << ks_mode_ << " t " << ks_t_ << " amax " << ks_amax_ << " damp " << ks_damp_
-                          << " gate " << ks_gate_n_ << "," << ks_gate_x_ << std::endl;
+                      << " gate " << ks_gate_n_ << "," << ks_gate_x_ << std::endl;
     }
     void ks_gate_check_()
     {
         if ( ks_gate_n_ > 0 && !ks_off_ && ks_calls_ <= ks_gate_n_ && ks_rej_ > ks_gate_x_ )
         {
             ks_off_ = true;
-            util::logroot << "[h18-ks] gate: " << ks_rej_ << " rejects in " << ks_calls_ << " deep calls -> deep K levels off" << std::endl;
+            util::logroot << "[h18-ks] gate: " << ks_rej_ << " rejects in " << ks_calls_
+                          << " deep calls -> deep K levels off" << std::endl;
         }
         if ( !ks_reported_ && ( ks_calls_ == ks_gate_n_ || ks_calls_ == 200 ) )
         {
             ks_reported_ = true;
-            util::logroot << "[h18-ks] after " << ks_calls_ << " deep calls: rejects " << ks_rej_ << " one-step stops " << ks_skip_ << std::endl;
+            util::logroot << "[h18-ks] after " << ks_calls_ << " deep calls: rejects " << ks_rej_ << " one-step stops "
+                          << ks_skip_ << std::endl;
         }
     }
 
@@ -1622,7 +1663,7 @@ class MonolithicStokesMultigrid
     int                   cd_n_ = -1, cd_calls_ = 0, cd_sweeps_ = 40;
     std::optional< VVec > cd_u_, cd_ru_;
     std::optional< PVec > cd_p_, cd_rp_;
-    void s2_cd_alloc_( const int vl )
+    void                  s2_cd_alloc_( const int vl )
     {
         if ( cd_u_ )
             return;
@@ -1645,13 +1686,10 @@ class MonolithicStokesMultigrid
     {
         if ( cd_n_ < 0 )
         {
-            const char* e = nullptr;
-            cd_n_         = 0;
-            const char* e2 = nullptr;
-
+            cd_n_ = 0;
         }
         return;
-}
+    }
     /// gate: on the first coarsest call, the stationary reduction after coarse_sweeps sweeps; GCR if worse than the gate
     bool s2_ckry_use_( const int c )
     {
@@ -1676,35 +1714,35 @@ class MonolithicStokesMultigrid
         return ck_gate_state_ == 1;
     }
 
-    Hierarchy                                                         h_;
-    Settings                                                          s_;
-    bool                                                              robust_ = true;
-    int                                                               base_pstep_ahat_ = -1;
-    bool                                                              theta_lv_on_ = true;
-    std::vector< int > line_vls_;
-    int                line_mode_cfg_ = 0;
-    int                gb_pre0_ = -1, gb_post0_ = -1;
-    bool               line_on_       = true;
-    std::vector< std::optional< VVec > >                              cx_m_; ///< cx2 masked weights per level
+    Hierarchy                            h_;
+    Settings                             s_;
+    bool                                 robust_          = true;
+    int                                  base_pstep_ahat_ = -1;
+    bool                                 theta_lv_on_     = true;
+    std::vector< int >                   line_vls_;
+    int                                  line_mode_cfg_ = 0;
+    int                                  gb_pre0_ = -1, gb_post0_ = -1;
+    bool                                 line_on_ = true;
+    std::vector< std::optional< VVec > > cx_m_;     ///< cx2 masked weights per level
     std::vector< std::optional< VVec > > kw_, kwt_; ///< cx3 K-cycle weights per level
-    bool kw_on_ = false;
-    int                                                               cx_sweeps_ = 0;
-    double                                                            cx_omega_  = 1.0;
-    int base_fine_pre_ = -1, base_fine_post_ = -1, base_fine_steps_ = 1, base_low_pre_ = -1, base_low_post_ = -1;
+    bool                                 kw_on_     = false;
+    int                                  cx_sweeps_ = 0;
+    double                               cx_omega_  = 1.0;
+    int  base_fine_pre_ = -1, base_fine_post_ = -1, base_fine_steps_ = 1, base_low_pre_ = -1, base_low_post_ = -1;
     bool base_fine_set_ = false;
-    std::unique_ptr< VelocityDeflation< ViscousT > >                  deflation_;
-    std::vector< Level >                                              levels_; ///< [vl], vl = 1 .. finest
-    fe::wedge::operators::shell::ProlongationConstant< ScalarType >   Pp_{ linalg::OperatorApplyMode::Add };
-    VVec                                                              r_def_, t_def_;
-    PVec                                                              ones_p_, g_mean0_;
-    std::function< void( PVec&, const PVec& ) >                       fine_prec_;
-    PVec                                                              fine_ev_, fine_es_, fine_ew_;
-    double fine_lambda_ = 0, fine_factor_ = 1.2, fine_est_ = 1;
-    int    fine_power_ = 10, fine_sweeps_ = 0;
-    bool   fine_est_needed_ = true, in_pre_ = true;
-    bool   cb_ok_ = false;
-    std::vector< PVec > etam_;
-    bool                etam_ok_ = false;
+    std::unique_ptr< VelocityDeflation< ViscousT > >                deflation_;
+    std::vector< Level >                                            levels_; ///< [vl], vl = 1 .. finest
+    fe::wedge::operators::shell::ProlongationConstant< ScalarType > Pp_{ linalg::OperatorApplyMode::Add };
+    VVec                                                            r_def_, t_def_;
+    PVec                                                            ones_p_, g_mean0_;
+    std::function< void( PVec&, const PVec& ) >                     fine_prec_;
+    PVec                                                            fine_ev_, fine_es_, fine_ew_;
+    double                                                          fine_lambda_ = 0, fine_factor_ = 1.2, fine_est_ = 1;
+    int                                                             fine_power_ = 10, fine_sweeps_ = 0;
+    bool                                                            fine_est_needed_ = true, in_pre_ = true;
+    bool                                                            cb_ok_ = false;
+    std::vector< PVec >                                             etam_;
+    bool                                                            etam_ok_ = false;
     // (T10I) hourglass coarse correction
     std::vector< VVec > hgx_, hgb_, hgr_; ///< [vl] envelope V-cycle vectors
     VVec                hg_t_, hg_d_[2], hg_ad_[2];
@@ -1761,19 +1799,22 @@ class MonolithicStokesMultigrid
                                     return;
                                 for ( int o = -1; o <= 1; ++o )
                                 {
-                                    const int kk = k + o;
+                                    const int  kk = k + o;
                                     const bool in = kk >= 0 && kk < n3;
-                                    col( a, i, j, k, ( o + 1 ) * 9 + 0 * 3 + c ) = in ? double( z0( a, i, j, kk ) ) : 0.0;
-                                    col( a, i, j, k, ( o + 1 ) * 9 + 1 * 3 + c ) = in ? double( z1( a, i, j, kk ) ) : 0.0;
-                                    col( a, i, j, k, ( o + 1 ) * 9 + 2 * 3 + c ) = in ? double( z2( a, i, j, kk ) ) : 0.0;
+                                    col( a, i, j, k, ( o + 1 ) * 9 + 0 * 3 + c ) =
+                                        in ? double( z0( a, i, j, kk ) ) : 0.0;
+                                    col( a, i, j, k, ( o + 1 ) * 9 + 1 * 3 + c ) =
+                                        in ? double( z1( a, i, j, kk ) ) : 0.0;
+                                    col( a, i, j, k, ( o + 1 ) * 9 + 2 * 3 + c ) =
+                                        in ? double( z2( a, i, j, kk ) ) : 0.0;
                                 }
                             } );
                         Kokkos::fence();
                     }
         // physical radial ends per subdomain (r = 0 at r_min, r = nr-1 at r_max); others are shared interfaces
         {
-            const auto rr   = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), h_.coords_radii[vl] );
-            const int  nr   = rr.extent( 1 );
+            const auto rr    = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), h_.coords_radii[vl] );
+            const int  nr    = rr.extent( 1 );
             double     mm[2] = { 1e300, 1e300 };
             for ( size_t a = 0; a < rr.extent( 0 ); ++a )
             {
@@ -1788,9 +1829,9 @@ class MonolithicStokesMultigrid
             L.line_sd = Kokkos::View< int* >( "line_sd", rr.extent( 0 ) );
             Kokkos::deep_copy( L.line_sd, hs );
         }
-        L.line_f       = Kokkos::View< ScalarType***** >( "mono_line_f", n0, n3, 27, n1, n2 );
-        const auto F   = L.line_f;
-        const auto sdf = L.line_sd;
+        L.line_f        = Kokkos::View< ScalarType***** >( "mono_line_f", n0, n3, 27, n1, n2 );
+        const auto F    = L.line_f;
+        const auto sdf  = L.line_sd;
         const int  mode = s_.line_mode > 0 ? s_.line_mode : ( s_.ls_mode == 3 ? 1 : 2 );
         const int  seg  = s_.line_seg;
         Kokkos::parallel_for(
@@ -1809,8 +1850,10 @@ class MonolithicStokesMultigrid
                     double M[9], Lb[9];
                     for ( int e = 0; e < 9; ++e )
                     {
-                        M[e]  = col( a, i, j, k, 9 + e );                                       // A[k, k]
-                        Lb[e] = ( mode == 1 && k > r0 && ( seg <= 0 || ( k - r0 ) % seg != 0 ) ) ? col( a, i, j, k - 1, 18 + e ) : 0.0; // A[k, k-1]
+                        M[e]  = col( a, i, j, k, 9 + e ); // A[k, k]
+                        Lb[e] = ( mode == 1 && k > r0 && ( seg <= 0 || ( k - r0 ) % seg != 0 ) ) ?
+                                    col( a, i, j, k - 1, 18 + e ) :
+                                    0.0; // A[k, k-1]
                     }
                     // M -= L C'_{k-1}
                     for ( int r = 0; r < 3; ++r )
@@ -1874,17 +1917,18 @@ class MonolithicStokesMultigrid
         if ( !L.line_ok )
             line_build( vl );
         util::Timer t( "mono_line_apply" );
-        const auto F   = L.line_f;
-        const auto sdf = L.line_sd;
-        const auto z0 = zv.grid_data().comp_[0], z1 = zv.grid_data().comp_[1], z2 = zv.grid_data().comp_[2];
-        const auto d0 = h_.inverse_diagonals[vl].grid_data().comp_[0], d1 = h_.inverse_diagonals[vl].grid_data().comp_[1],
-                   d2 = h_.inverse_diagonals[vl].grid_data().comp_[2];
-        const int n0 = z0.extent( 0 ), n1 = z0.extent( 1 ), n2 = z0.extent( 2 ), n3 = z0.extent( 3 );
-        const bool has_b = bv != nullptr;
-        const auto b0 = has_b ? bv->grid_data().comp_[0] : z0, b1 = has_b ? bv->grid_data().comp_[1] : z1,
-                   b2 = has_b ? bv->grid_data().comp_[2] : z2;
-        const int seg  = s_.line_seg > 0 ? s_.line_seg : n3;
-        const int nseg = ( n3 + seg - 1 ) / seg;
+        const auto  F   = L.line_f;
+        const auto  sdf = L.line_sd;
+        const auto  z0 = zv.grid_data().comp_[0], z1 = zv.grid_data().comp_[1], z2 = zv.grid_data().comp_[2];
+        const auto  d0 = h_.inverse_diagonals[vl].grid_data().comp_[0],
+                    d1 = h_.inverse_diagonals[vl].grid_data().comp_[1],
+                    d2 = h_.inverse_diagonals[vl].grid_data().comp_[2];
+        const int   n0 = z0.extent( 0 ), n1 = z0.extent( 1 ), n2 = z0.extent( 2 ), n3 = z0.extent( 3 );
+        const bool  has_b = bv != nullptr;
+        const auto  b0 = has_b ? bv->grid_data().comp_[0] : z0, b1 = has_b ? bv->grid_data().comp_[1] : z1,
+                    b2   = has_b ? bv->grid_data().comp_[2] : z2;
+        const int   seg  = s_.line_seg > 0 ? s_.line_seg : n3;
+        const int   nseg = ( n3 + seg - 1 ) / seg;
         Kokkos::parallel_for(
             "mono_line_fallback",
             Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { n0, n3, n1, n2 } ),
@@ -1921,7 +1965,8 @@ class MonolithicStokesMultigrid
                 double yp[3] = { 0, 0, 0 };
                 for ( int k = ka; k <= kb; ++k )
                 {
-                    double b[3] = { double( z0( a, i, j, k ) ), double( z1( a, i, j, k ) ), double( z2( a, i, j, k ) ) };
+                    double b[3] = {
+                        double( z0( a, i, j, k ) ), double( z1( a, i, j, k ) ), double( z2( a, i, j, k ) ) };
                     if ( has_b )
                     {
                         b[0] = double( b0( a, i, j, k ) ) - b[0];
@@ -1933,32 +1978,33 @@ class MonolithicStokesMultigrid
                             b[r] -= F( a, k, 18 + r * 3 + m, i, j ) * yp[m];
                     double y[3];
                     for ( int r = 0; r < 3; ++r )
-                        y[r] = F( a, k, r * 3, i, j ) * b[0] + F( a, k, r * 3 + 1, i, j ) * b[1] + F( a, k, r * 3 + 2, i, j ) * b[2];
+                        y[r] = F( a, k, r * 3, i, j ) * b[0] + F( a, k, r * 3 + 1, i, j ) * b[1] +
+                               F( a, k, r * 3 + 2, i, j ) * b[2];
                     z0( a, i, j, k ) = y[0];
                     z1( a, i, j, k ) = y[1];
                     z2( a, i, j, k ) = y[2];
-                    yp[0] = y[0];
-                    yp[1] = y[1];
-                    yp[2] = y[2];
+                    yp[0]            = y[0];
+                    yp[1]            = y[1];
+                    yp[2]            = y[2];
                 }
                 double xn[3] = { 0, 0, 0 };
                 for ( int k = kb; k >= ka; --k )
                 {
-                    double x[3] = { double( z0( a, i, j, k ) ), double( z1( a, i, j, k ) ), double( z2( a, i, j, k ) ) };
+                    double x[3] = {
+                        double( z0( a, i, j, k ) ), double( z1( a, i, j, k ) ), double( z2( a, i, j, k ) ) };
                     for ( int r = 0; r < 3; ++r )
                         for ( int m = 0; m < 3; ++m )
                             x[r] -= F( a, k, 9 + r * 3 + m, i, j ) * xn[m];
                     z0( a, i, j, k ) = x[0];
                     z1( a, i, j, k ) = x[1];
                     z2( a, i, j, k ) = x[2];
-                    xn[0] = x[0];
-                    xn[1] = x[1];
-                    xn[2] = x[2];
+                    xn[0]            = x[0];
+                    xn[1]            = x[1];
+                    xn[2]            = x[2];
                 }
             } );
         Kokkos::fence();
     }
-
 };
 
 } // namespace terra::mantlecirculation

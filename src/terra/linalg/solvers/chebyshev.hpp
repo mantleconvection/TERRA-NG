@@ -1,15 +1,15 @@
 #pragma once
 
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <optional>
+
 #include "linalg/diagonally_scaled_operator.hpp"
 #include "linalg/operator.hpp"
 #include "power_iteration.hpp"
 #include "solver.hpp"
-
-#include <cmath>
-#include <cstdlib>
 #include "util/logging.hpp"
-#include <functional>
-#include <optional>
 
 namespace terra::linalg::solvers {
 
@@ -130,7 +130,7 @@ class Chebyshev
         const auto sigma = theta / delta;
         auto       rho   = 1.0 / sigma;
 
-        const bool zero_guess = zero_initial_guess_once_ || zero_initial_guess_always_;
+        const bool zero_guess    = zero_initial_guess_once_ || zero_initial_guess_always_;
         zero_initial_guess_once_ = false;
 
         for ( int iteration = 0; iteration < iterations_; ++iteration )
@@ -240,7 +240,6 @@ class Chebyshev
         }
         DiagonallyScaledOperator< OperatorType > inv_diag_A( A, inverse_diagonal_ );
         max_ev_estimate_ = solvers::power_iteration( inv_diag_A, tmps_[0], tmps_[1], max_ev_power_iterations_ );
-
     }
 
     int                               order_;            ///< Order of the Chebyshev smoother.
@@ -248,15 +247,15 @@ class Chebyshev
     int                               iterations_;       ///< Number of iterations.
     std::vector< SolutionVectorType > tmps_;             ///< Temporary workspace vectors.
     int        max_ev_power_iterations_;                 ///< Number of power iterations to estimate the max eigenvalue.
-    bool       zero_initial_guess_once_ = false;
+    bool       zero_initial_guess_once_   = false;
     bool       zero_initial_guess_always_ = false;
     double     lmin_factor_               = 0.1;
     double     lmax_factor_               = 1.5;
     bool       need_max_ev_estimation_;                  ///< If true, max eigenvalue is estimated in next solve call.
     ScalarType max_ev_estimate_;
-    std::function< void( SolutionVectorType& ) > precond_;
+    std::function< void( SolutionVectorType& ) >                            precond_;
     std::function< void( SolutionVectorType&, const SolutionVectorType& ) > precond_res_;
-    std::optional< SolutionVectorType > pc_zero_, pc_mones_;                         ///< Estimate of the max eigenvalue of ((D^-1)A).
+    std::optional< SolutionVectorType > pc_zero_, pc_mones_; ///< Estimate of the max eigenvalue of ((D^-1)A).
 };
 
 /// @brief Static assertion: Chebyshev satisfies SolverLike concept.
