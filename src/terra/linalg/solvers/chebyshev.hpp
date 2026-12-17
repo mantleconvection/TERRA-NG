@@ -185,8 +185,7 @@ class Chebyshev
 
     /// The caller guarantees x == 0 in the next solve call (saves one operator application).
     void set_zero_initial_guess_once() { zero_initial_guess_once_ = true; }
-    /// The caller guarantees x == 0 in every solve call (agent K: pre-smoothers of the BFBT K V-cycle).
-    void set_zero_initial_guess( const bool on ) { zero_initial_guess_always_ = on; }
+
     /// Chebyshev interval [lmin, lmax] x power estimate (default [0.1, 1.5]); order / sweeps (agent MF).
     void set_bounds_factors( const double lmin, const double lmax )
     {

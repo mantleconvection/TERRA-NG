@@ -131,9 +131,7 @@ inline void finish( Radial& c, const Params& p, bool smooth )
 inline bool valid( const Params& p )
 {
 
-    if ( p.forcing == Forcing::SMOOTH )
-        return ( p.k + 1 ) * ( p.k + 2 ) != p.l * ( p.l + 1 ) && ( p.k + 3 ) * ( p.k + 4 ) != p.l * ( p.l + 1 );
-    return p.rp > p.Rm && p.rp < p.Rp;
+    return ( p.k + 1 ) * ( p.k + 2 ) != p.l * ( p.l + 1 ) && ( p.k + 3 ) * ( p.k + 4 ) != p.l * ( p.l + 1 );
 }
 
 inline Coeffs make_coeffs( const Params& p )

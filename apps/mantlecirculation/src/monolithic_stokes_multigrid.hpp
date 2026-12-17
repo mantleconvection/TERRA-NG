@@ -36,22 +36,7 @@ inline int s2_kd_seam_gate = -1;
 inline double s2_depth_value( const char* name, const int depth )
 {
     const char* e = terra::s20_env( name );
-    if ( !e || depth < 0 )
-        return 0.0;
-    std::vector< double > v;
-    const char*           c = e;
-    while ( *c )
-    {
-        char* end = nullptr;
-        v.push_back( std::strtod( c, &end ) );
-        if ( end == c )
-            break;
-        c = end;
-        while ( *c == ',' || *c == ' ' )
-            ++c;
-    }
-
-    return v[std::min< std::size_t >( depth, v.size() - 1 )];
+    return 0.0;
 }
 
 namespace terra::mantlecirculation {
@@ -328,7 +313,6 @@ class MonolithicStokesMultigrid
             if ( vl < fine && s_.coarse_smoother_steps > 0 )
                 sm_steps = s_.coarse_smoother_steps;
 
-            
             const double s2_vpow = s2_depth_value( "S2_VPOW_D", fine - vl );
             L.smoother.emplace( sm_order, h_.inverse_diagonals[vl], smoother_tmps, sm_steps,
                                 s2_vpow > 0 ? static_cast< int >( s2_vpow ) : s_.smoother_power_iterations );
@@ -337,10 +321,8 @@ class MonolithicStokesMultigrid
             {
                 double lo = s_.smoother_lmin, hi = s_.smoother_lmax;
 
-                
                 const double s2_lo = s2_depth_value( "S2_VLMIN_D", fine - vl ), s2_hi = s2_depth_value( "S2_VLMAX_D", fine - vl );
 
-                
                 L.smoother->set_bounds_factors( lo, hi );
             }
             if ( s_.line_mode > 0 && vl > fine - s_.line_levels )
@@ -480,12 +462,8 @@ class MonolithicStokesMultigrid
 
     ScalarType kwdot_( const int c, const VVec& x, const VVec& y )
     {
-        if ( !kw_on_ || c >= static_cast< int >( kw_.size() ) || !kw_[c] )
-            return linalg::dot( x, y );
-        linalg::assign( *kwt_[c], x );
-        linalg::scale_in_place( *kwt_[c], *kw_[c] );
-        return linalg::dot( *kwt_[c], y );
-    }
+        return linalg::dot( x, y );
+}
 
     void set_cx_local( const int vl, const VVec& chi, const int sweeps, const double omega, const int l1 )
     {
@@ -536,7 +514,6 @@ class MonolithicStokesMultigrid
     bool robust_active() const { return s_.auto_contrast <= 0 || robust_; }
     void refresh_viscosity()
     {
-        mfg_refresh_();
         for ( int vl = 1; vl <= h_.velocity_level; ++vl )
         {
             const int pl = vl - 1;
@@ -625,7 +602,6 @@ class MonolithicStokesMultigrid
 
         cycle( fine, x.block_1(), x.block_2(), b.block_1(), g_mean0_, true );
 
-        
     }
 
   private:
@@ -675,9 +651,6 @@ class MonolithicStokesMultigrid
     ViscousT&    A_of( const int vl ) { return vl == h_.velocity_level ? h_.A : h_.A_c[vl]; }
     GradientT&   G_of( const int vl ) { return vl == h_.velocity_level ? h_.G : *levels_[vl].G; }
     DivergenceT& B_of( const int vl ) { return vl == h_.velocity_level ? h_.B : *levels_[vl].B; }
-
-    /// y = A_hat^-1 v (velocity smoother from zero).
-    bool is_bs( const int vl ) const { return vl >= s_.bs_min_level; }
 
     /// 1 / (c lambda_max(D^-1 A)) of the Braess-Sarazin Jacobi smoother on level vl.
     double bs_scale( const int vl )
@@ -1232,8 +1205,6 @@ class MonolithicStokesMultigrid
                 lmax *= plc;
         }
 
-        
-
         const bool use_fp = vl == h_.velocity_level && fine_prec_ &&
                             ( fine_sweeps_ == 0 || ( fine_sweeps_ == 1 && in_pre_ ) || ( fine_sweeps_ == 2 && !in_pre_ ) );
         const bool use_cb = !use_fp && s_.cb_max_level > 0 && vl <= s_.cb_max_level && vl >= s_.cb_min_level;
@@ -1278,10 +1249,6 @@ class MonolithicStokesMultigrid
         const bool do_log = L.n_calls < s_.log_calls;
         ++L.n_calls;
 
-        
-
-        
-
         double ratio = s_.pressure_chebyshev_ratio;
 
         const double b = lmax, a = b / ratio;
@@ -1297,16 +1264,8 @@ class MonolithicStokesMultigrid
             linalg::apply( G_of( vl ), L.c_d, L.c_g );
             smooth_from_zero( vl, L.c_y, L.c_g );
             lincomb_( L.c_w, { 1.0, 1.0 }, { L.c_w, L.c_y } );
-            if ( k == s_.pressure_chebyshev_steps )
-                break;
-            linalg::apply( B_of( vl ), L.c_y, L.c_t );
-            lincomb_( L.c_r, { 1.0, -1.0 }, { L.c_r, L.c_t } );
-            const double rho_new = 1.0 / ( 2.0 * sigma - rho );
-            precond( L.c_t, L.c_r );
-            lincomb_( L.c_d, { rho_new * rho, 2.0 * rho_new / delta }, { L.c_d, L.c_t } );
-            lincomb_( L.c_x, { 1.0, 1.0 }, { L.c_x, L.c_d } );
-            rho = rho_new;
-        }
+            break;
+}
         lincomb_( p, { 1.0, 1.0 }, { p, L.c_x } );
         lincomb_( u, { 1.0, -1.0 }, { u, L.c_w } );
     }
@@ -1343,19 +1302,8 @@ class MonolithicStokesMultigrid
             L.smoother->solve_impl( A_of( vl ), u, L.r );
         };
         const auto cx_local = [&]() {
-            if ( cx_sweeps_ <= 0 || vl >= static_cast< int >( cx_m_.size() ) || !cx_m_[vl] )
-                return;
-            const double w = cx_omega_ / lmax_D( vl );
-            for ( int k = 0; k < cx_sweeps_; ++k )
-            {
-                linalg::apply( G_of( vl ), p, L.r );
-                lincomb_( L.r, { 1.0, -1.0 }, { f, L.r } );
-                linalg::apply( A_of( vl ), u, L.c_w );
-                lincomb_( L.r, { 1.0, -1.0 }, { L.r, L.c_w } );
-                linalg::scale_in_place( L.r, *cx_m_[vl] );
-                lincomb_( u, { 1.0, w }, { u, L.r } );
-            }
-        };
+            return;
+};
         in_pre_ = forward;
         if ( forward )
         {
@@ -1425,7 +1373,6 @@ class MonolithicStokesMultigrid
         if ( fine_lvl && s2_fine_pre_override >= 0 )
             npre = s2_fine_pre_override;
 
-        
         // agent GC: sweeps on the levels below the K-cycle level (vl <= fine - 2), -1: sweeps
         if ( vl <= std::min( h_.velocity_level - 2, s_.low_max_level ) && s_.low_pre_sweeps >= 0 )
             npre = s_.low_pre_sweeps;
@@ -1492,7 +1439,6 @@ class MonolithicStokesMultigrid
 
         g_hg_ = &g;
 
-        
         for ( int s = 0; s < npost; ++s )
         {
             {
@@ -1500,8 +1446,6 @@ class MonolithicStokesMultigrid
                 uzawa( vl, u, p, f, g, false );
             }
         }
-
-        
 
     }
 
@@ -1528,7 +1472,6 @@ class MonolithicStokesMultigrid
         sp_n_          = gi( "S2_SPROL_N", 1 );
         cm_mask_       = gi( "S2_CGC_MASK", 0 );
 
-        
         gd_cnt_.assign( h_.velocity_level + 1, 0 );
 
     }
@@ -1578,288 +1521,6 @@ class MonolithicStokesMultigrid
         Kokkos::fence();
     }
 
-    /// search2 CLEAN-H ch5 (S2_MFG=n, default 0 = off): the n velocity levels below the finest apply the matrix-free
-    /// Galerkin operator A_c x = Pt R Pt A_f Pt P Pt x (+ the re-discretised normal rows at free-slip boundary nodes),
-    /// A_f = the next finer level's operator (true fine viscosity; recursive for n = 2). Diagonal: re-discretised.
-    /// gate (S2_MFG_GATE=g, default 0): only on fs/fs and when the roughness indicator (geometric mean over coarse nodes
-    /// of arithmetic / harmonic mean of the fine nodal viscosity in the 3x3x3 fine block) is > g. Indicator logged.
-    struct MfgCtx;
-    static void mfg_tramp_( void* c, const VVec& x, VVec& y, bool add )
-    {
-        auto* m = static_cast< MfgCtx* >( c );
-        m->self->mfg_apply_( *m, x, y, add );
-    }
-    void mfg_apply_( MfgCtx& W, const VVec& x, VVec& y, const bool add )
-    {
-        const int vl = W.vl;
-        static const int fuse = terra::s20_env( "S2_MFG_FUSE" ) ? std::atoi( terra::s20_env( "S2_MFG_FUSE" ) ) : 0;
-        if ( fuse > 0 )
-        {
-            mfg_apply_fused_( W, x, y, add );
-            if ( fuse == 1 || W.ncheck >= 3 )
-                return;
-            // S2_MFG_FUSE=2: compare against the reference path for the first 3 applies (result kept from the fused path)
-            ++W.ncheck;
-            linalg::assign( W.chk, y );
-            mfg_apply_ref_( W, x, W.chk2, false );
-            if ( add )
-                return;
-            lincomb_( W.chk, { 1.0, -1.0 }, { W.chk, W.chk2 } );
-            const double d = std::sqrt( linalg::dot( W.chk, W.chk ) ), r = std::sqrt( linalg::dot( W.chk2, W.chk2 ) );
-            util::logroot << "S2_MFG_FUSE check vl " << vl << " |fused-ref|/|ref| " << ( r > 0 ? d / r : d ) << std::endl;
-            return;
-        }
-        mfg_apply_ref_( W, x, y, add );
-    }
-    /// search2 CLEAN-H ch6 (S2_MFG_FUSE=1): same operator with ONE halo exchange: P is local (consistent coarse input),
-    /// A_f and the re-discretised normal rows are applied without communication (unassembled partials), R restricts the
-    /// unassembled fine partials over ALL copies (all-owned mask) into the coarse vector pre-filled with the unassembled
-    /// normal rows, and its additive exchange assembles both. All projections in between are pointwise and linear.
-    void mfg_apply_fused_( MfgCtx& W, const VVec& x, VVec& y, const bool add )
-    {
-        const int vl = W.vl;
-        auto&     Af = A_of( vl + 1 );
-        auto&     Ac = A_of( vl );
-        linalg::assign( W.ct, x );
-        gc_boundary_( vl, W.ct, 1 );
-        lincomb_( W.cn, { 1.0, -1.0 }, { x, W.ct } );
-        linalg::assign( W.fw, ScalarType( 0 ) );
-        linalg::apply( h_.P[vl], W.ct, W.fw );
-        gc_boundary_( vl + 1, W.fw, 1 );
-        const auto am = Af.s2_apply_mode();
-        const auto cm = Af.s2_comm_mode();
-        Af.set_operator_apply_and_communication_modes( linalg::OperatorApplyMode::Replace, linalg::OperatorCommunicationMode::SkipCommunication );
-        linalg::apply( Af, W.fw, W.fu );
-        Af.set_operator_apply_and_communication_modes( am, cm );
-        gc_boundary_( vl + 1, W.fu, 1 );
-        const auto am2 = Ac.s2_apply_mode();
-        const auto cm2 = Ac.s2_comm_mode();
-        Ac.set_operator_apply_and_communication_modes( linalg::OperatorApplyMode::Replace, linalg::OperatorCommunicationMode::SkipCommunication );
-        linalg::apply( Ac, W.cn, W.yn ); // in_hook_: re-discretised kernel, unassembled
-        Ac.set_operator_apply_and_communication_modes( am2, cm2 );
-        linalg::assign( W.ct, W.yn );
-        gc_boundary_( vl, W.ct, 1 );
-        lincomb_( W.yg, { 1.0, -1.0 }, { W.yn, W.ct } ); // unassembled normal rows
-        if ( mfg_unasm_ )
-            h_.R[vl].s2_set_skip_comm( true );
-        h_.R[vl].set_operator_apply_mode( linalg::OperatorApplyMode::Add );
-        linalg::apply( h_.R[vl], W.fu, W.yg ); // + R A_f P, one additive exchange
-        h_.R[vl].s2_set_skip_comm( false );
-        h_.R[vl].set_operator_apply_mode( linalg::OperatorApplyMode::Replace );
-        if ( add )
-            lincomb_( y, { 1.0, 1.0 }, { y, W.yg } );
-        else
-            linalg::assign( y, W.yg );
-    }
-    void mfg_apply_ref_( MfgCtx& W, const VVec& x, VVec& y, const bool add )
-    {
-        const int vl = W.vl;
-        linalg::assign( W.ct, x );
-        gc_boundary_( vl, W.ct, 1 );
-        lincomb_( W.cn, { 1.0, -1.0 }, { x, W.ct } );
-        linalg::assign( W.fw, ScalarType( 0 ) );
-        linalg::apply( h_.P[vl], W.ct, W.fw );
-        gc_boundary_( vl + 1, W.fw, 1 );
-        linalg::apply( A_of( vl + 1 ), W.fw, W.fy );
-        gc_boundary_( vl + 1, W.fy, 1 );
-        linalg::apply( h_.R[vl], W.fy, W.yg );
-        gc_boundary_( vl, W.yg, 1 );
-        static const int nd = terra::s20_env( "S2_MFG_N" ) ? std::atoi( terra::s20_env( "S2_MFG_N" ) ) : 0;
-        if ( nd > 0 )
-        { // normal rows from the re-discretised Jacobi diagonal (no extra apply / exchange)
-            auto yn = W.yn.grid_data(), cn = W.cn.grid_data(), id = h_.inverse_diagonals[vl].grid_data();
-            Kokkos::parallel_for(
-                "s2_mfg_ndiag",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 5 > >(
-                    { 0, 0, 0, 0, 0 },
-                    { static_cast< long >( yn.extent( 0 ) ), static_cast< long >( yn.extent( 1 ) ), static_cast< long >( yn.extent( 2 ) ),
-                      static_cast< long >( yn.extent( 3 ) ), 3L } ),
-                KOKKOS_LAMBDA( const long s, const long x, const long y, const long r, const long k ) {
-                    const auto d       = id( s, x, y, r, k );
-                    yn( s, x, y, r, k ) = d != 0 ? cn( s, x, y, r, k ) / d : 0;
-                } );
-        }
-        else
-            linalg::apply( A_of( vl ), W.cn, W.yn ); // in_hook_: re-discretised kernel
-        linalg::assign( W.ct, W.yn );
-        gc_boundary_( vl, W.ct, 1 );
-        lincomb_( W.yn, { 1.0, -1.0 }, { W.yn, W.ct } ); // normal rows only
-        if ( add )
-            lincomb_( y, { 1.0, 1.0, 1.0 }, { y, W.yg, W.yn } );
-        else
-            lincomb_( y, { 1.0, 1.0 }, { W.yg, W.yn } );
-    }
-    void mfg_refresh_()
-    {
-        const auto gi = []( const char* n, double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; };
-        const int    n    = static_cast< int >( gi( "S2_MFG", 0 ) );
-        const double gate = gi( "S2_MFG_GATE", 0 );
-        const int    fine = h_.velocity_level;
-        for ( auto& m : mfg_ )
-
-        for ( auto& g : gal_ )
-
-        if ( n <= 0 )
-            return;
-        const bool fsfs = grid::shell::get_boundary_condition_flag( h_.bcs, grid::shell::ShellBoundaryFlag::CMB ) ==
-                              grid::shell::BoundaryConditionFlag::FREESLIP &&
-                          grid::shell::get_boundary_condition_flag( h_.bcs, grid::shell::ShellBoundaryFlag::SURFACE ) ==
-                              grid::shell::BoundaryConditionFlag::FREESLIP;
-        // roughness indicator on the finest nodal viscosity
-        double sl = 0, cnt = 0, mx = 1, fr = 0;
-        // search2 CLEAN-H ch6: S2_MFG_IND = 0 geo-mean (default), 1 max, 2 fraction of blocks with q > S2_MFG_QT (default 2)
-        const int    ind = static_cast< int >( gi( "S2_MFG_IND", 0 ) );
-        const double qt  = gi( "S2_MFG_QT", 2.0 );
-
-        MPI_Allreduce( MPI_IN_PLACE, &fr, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        MPI_Allreduce( MPI_IN_PLACE, &sl, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        MPI_Allreduce( MPI_IN_PLACE, &cnt, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        MPI_Allreduce( MPI_IN_PLACE, &mx, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
-        mfg_rough_     = cnt > 0 ? std::exp( sl / cnt ) : 1.0;
-        mfg_rough_max_ = mx;
-        const double rfrac = cnt > 0 ? fr / cnt : 0.0;
-        const double indv  = ind == 1 ? mfg_rough_max_ : ind == 2 ? rfrac : mfg_rough_;
-        const bool   on    = fsfs && indv > gate;
-        util::logroot << "S2_MFG indicator " << ind << " value " << indv << " rough fraction (q > " << qt << ") " << rfrac << std::endl;
-        util::logroot << "S2_MFG roughness (arith/harm, 3x3x3 fine block) geo-mean " << mfg_rough_ << " max " << mfg_rough_max_
-                      << " fsfs " << fsfs << " gate " << gate << " -> " << ( on ? "ON" : "off" ) << " levels " << n << std::endl;
-
-        
-        for ( int vl = fine - 1; vl >= std::max( 1, fine - n ); --vl )
-        {
-            if ( !mfg_[vl] )
-            {
-                auto m  = std::make_unique< MfgCtx >();
-                m->self = this;
-                m->vl   = vl;
-                const auto vc = [&]( const std::string& nm, int l ) {
-                    return VVec( nm + std::to_string( vl ), *h_.domains[l], h_.ownership_mask[l] );
-                };
-                m->ct = vc( "mfg_ct", vl );
-                m->cn = vc( "mfg_cn", vl );
-                m->yg = vc( "mfg_yg", vl );
-                m->yn = vc( "mfg_yn", vl );
-                m->fw = vc( "mfg_fw", vl + 1 );
-                m->fy = vc( "mfg_fy", vl + 1 );
-                {   // all-owned mask: R sums the unassembled partials of every copy (S2_MFG_FUSE)
-                    const auto& om = h_.ownership_mask[vl + 1];
-                    grid::Grid4DDataScalar< grid::NodeOwnershipFlag > all(
-                        "mfg_allown", om.extent( 0 ), om.extent( 1 ), om.extent( 2 ), om.extent( 3 ) );
-                    Kokkos::deep_copy( all, grid::NodeOwnershipFlag::OWNED );
-                    m->fu = VVec( "mfg_fu" + std::to_string( vl ), *h_.domains[vl + 1], all );
-                }
-                m->chk  = vc( "mfg_chk", vl );
-                m->chk2 = vc( "mfg_chk2", vl );
-                m->dacc = vc( "mfg_dacc", vl );
-                mfg_[vl] = std::move( m );
-            }
-            h_.A_c[vl].set_apply_hook( &MonolithicStokesMultigrid::mfg_tramp_, mfg_[vl].get() );
-            if ( gi( "S2_MFG_DIAG", 0 ) > 0 )
-                mfg_probe_diag_( *mfg_[vl], static_cast< int >( gi( "S2_MFG_DIAG", 0 ) ) );
-        }
-
-    }
-    /// search2 CLEAN-H ch8 (S2_GAL=1, needs S2_MFG=1 and S2_MFG_FUSE=1; default off): consistent Galerkin chain below
-    /// the matrix-free hooked level fine-1. Levels fine-2 .. max(1, S2_GAL_MIN) get a STORED nodal 3x3-block 27-point
-    /// stencil of A_l = Pt R Pt A_{l+1} Pt P Pt + (I-Pt) A_l^rd (I-Pt) (A_{l+1} = the hook on fine-1, the stored stencil
-    /// below), probed per subdomain copy (unassembled chain, no exchange) with 27 colours x 3 components = 81 applies.
-    /// Applied as per-copy stencil + one additive exchange; inverse diagonal = stencil diagonal.
-    /// S2_GAL_CHECK=1: |A_st x - chain x| / |chain x| per level on a random vector (logged).
-    /// S2_GAL_KEEP7=0: drop the matrix-free hook on fine-1 after the setup (hook used only to build the chain).
-    struct GalCtx
-    {
-        MonolithicStokesMultigrid*  self = nullptr;
-        int                         vl   = 0;
-        Kokkos::View< double***** > st;
-        VVec                        t, u, v, w, p, q, c, fw, fa;
-    };
-    std::vector< std::unique_ptr< GalCtx > > gal_;
-
-    /// search2 CLEAN-H ch7 (S2_MFG_DIAG=1, needs S2_MFG_FUSE=1): exact diagonal of the hooked Galerkin operator by
-    /// coloured probing (27 colours (x,y,r mod 3 in local subdomain indices) x 3 components = 81 hook applies, the
-    /// Galerkin stencil spans +-1 coarse index): per-copy unassembled results (R without exchange) are read only at the
-    /// copy's own probe colour, then summed over copies by one additive exchange. Replaces the smoother's (and every
-    /// diag(A) user's) inverse diagonal on the hooked level; the Chebyshev bound is re-estimated in the next solve.
-    /// =2: log the ratio only (diagonal unchanged).
-    void mfg_probe_diag_( MfgCtx& W, const int mode )
-    {
-        static const int fuse = terra::s20_env( "S2_MFG_FUSE" ) ? std::atoi( terra::s20_env( "S2_MFG_FUSE" ) ) : 0;
-        if ( fuse <= 0 )
-        {
-            util::logroot << "S2_MFG_DIAG needs S2_MFG_FUSE=1: skipped" << std::endl;
-            return;
-        }
-        util::Timer timer( "s2_mfg_probe_diag" );
-        const int vl  = W.vl;
-        auto&     Ac  = A_of( vl );
-        auto      acc = W.dacc.grid_data();
-        auto      pv  = W.chk.grid_data();
-        auto      out = W.chk2.grid_data();
-        const long e0 = acc.extent( 0 ), e1 = acc.extent( 1 ), e2 = acc.extent( 2 ), e3 = acc.extent( 3 );
-        linalg::assign( W.dacc, ScalarType( 0 ) );
-        mfg_unasm_ = true;
-        for ( int col = 0; col < 27; ++col )
-            for ( int k = 0; k < 3; ++k )
-            {
-                const int ca = col % 3, cb = ( col / 3 ) % 3, cc = col / 9;
-                Kokkos::parallel_for(
-                    "s2_mfg_probe_set",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 5 > >( { 0, 0, 0, 0, 0 }, { e0, e1, e2, e3, 3L } ),
-                    KOKKOS_LAMBDA( const long s, const long x, const long y, const long r, const long c ) {
-                        pv( s, x, y, r, c ) =
-                            ( c == k && x % 3 == ca && y % 3 == cb && r % 3 == cc ) ? ScalarType( 1 ) : ScalarType( 0 );
-                    } );
-                Kokkos::fence();
-                linalg::apply( Ac, W.chk, W.chk2 );
-                Kokkos::parallel_for(
-                    "s2_mfg_probe_get",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { e0, e1, e2, e3 } ),
-                    KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
-                        if ( x % 3 == ca && y % 3 == cb && r % 3 == cc )
-                            acc( s, x, y, r, k ) += out( s, x, y, r, k );
-                    } );
-                Kokkos::fence();
-            }
-        mfg_unasm_ = false;
-        // one additive exchange: R (Add) of a zero fine vector into the per-copy partials
-        linalg::assign( W.fu, ScalarType( 0 ) );
-        h_.R[vl].set_operator_apply_mode( linalg::OperatorApplyMode::Add );
-        linalg::apply( h_.R[vl], W.fu, W.dacc );
-        h_.R[vl].set_operator_apply_mode( linalg::OperatorApplyMode::Replace );
-        auto       id  = h_.inverse_diagonals[vl].grid_data();
-        double     lmn = 1e300, lmx = -1e300, lsum = 0, cnt = 0, nneg = 0;
-        const bool rep = mode == 1;
-        Kokkos::parallel_reduce(
-            "s2_mfg_probe_ratio",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 5 > >( { 0, 0, 0, 0, 0 }, { e0, e1, e2, e3, 3L } ),
-            KOKKOS_LAMBDA( const long s, const long x, const long y, const long r, const long c, double& mn, double& mx,
-                           double& sm, double& n, double& ng ) {
-                const double d = acc( s, x, y, r, c ), o = id( s, x, y, r, c );
-                if ( o > 0 && d > 0 )
-                {
-                    const double q = Kokkos::log( d * o ); // log( d_galerkin / d_rediscretised )
-                    mn = q < mn ? q : mn;
-                    mx = q > mx ? q : mx;
-                    sm += q;
-                    n += 1;
-                    if ( rep )
-                        id( s, x, y, r, c ) = ScalarType( 1.0 / d );
-                }
-                else if ( o > 0 )
-                    ng += 1;
-            },
-            Kokkos::Min< double >( lmn ), Kokkos::Max< double >( lmx ), lsum, cnt, nneg );
-        Kokkos::fence();
-        MPI_Allreduce( MPI_IN_PLACE, &lmn, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD );
-        MPI_Allreduce( MPI_IN_PLACE, &lmx, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
-        MPI_Allreduce( MPI_IN_PLACE, &lsum, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        MPI_Allreduce( MPI_IN_PLACE, &cnt, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        MPI_Allreduce( MPI_IN_PLACE, &nneg, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        util::logroot << "S2_MFG_DIAG vl " << vl << " mode " << mode << ": diag(R A_f P) / diag(rediscretised) min "
-                      << std::exp( lmn ) << " geo-mean " << std::exp( cnt > 0 ? lsum / cnt : 0.0 ) << " max "
-                      << std::exp( lmx ) << " | non-positive probed " << nneg << " of " << cnt + nneg
-                      << ( rep ? " -> inverse diagonal replaced" : " (log only)" ) << std::endl;
-    }
 
     // ===================== agent GC: two-grid, smoother and coarse-Schur diagnostics (--stokes-mono-diag 3) ==========
     struct GcWork
@@ -1902,9 +1563,6 @@ class MonolithicStokesMultigrid
         hs_damp_   = hs_list_( "HS_CGC_DAMP" );
         const auto pl = hs_list_( "HS_PLAM_LZ" );
 
-        
-
-        
         const auto km = hs_list_( "HS_KMIN" );
         if ( km.size() > 0 )
             hs_kmin_ = static_cast< int >( km[0] );
@@ -1980,7 +1638,6 @@ class MonolithicStokesMultigrid
             lincomb_( C.k_ru, { 1.0, -a }, { C.k_ru, C.k_qu[i] } );
             lincomb_( C.k_rp, { 1.0, -a }, { C.k_rp, C.k_qp[i] } );
 
-            
             // keep the basis normalised for the later projections
             lincomb_( C.k_qu[i], { 1.0 / nq }, { C.k_qu[i] } );
             lincomb_( C.k_qp[i], { 1.0 / nq }, { C.k_qp[i] } );
@@ -2074,27 +1731,8 @@ class MonolithicStokesMultigrid
             const char* e2 = terra::s20_env( "S2_CDIAG_SWEEPS" );
 
         }
-        if ( cd_calls_ >= cd_n_ )
-            return;
-        ++cd_calls_;
-        s2_cd_alloc_( vl );
-
-        linalg::assign( *cd_u_, ScalarType( 0 ) );
-        linalg::assign( *cd_p_, ScalarType( 0 ) );
-        const double       fu = std::sqrt( gd_dot_( f, f ) ), fp = std::sqrt( gd_dotp_( g, g ) );
-        const double       n0 = std::sqrt( fu * fu + fp * fp );
-        std::ostringstream os;
-        os << std::scientific << std::setprecision( 2 );
-        os << "[h13-cd] call " << cd_calls_ << " vl " << vl << " |f| " << fu << " |g| " << fp << " ; sweep: r_u/r0 r_p/r0 :";
-        for ( int i = 0; i < cd_sweeps_; ++i )
-        {
-            uzawa( vl, *cd_u_, *cd_p_, f, g, true, i == 0 );
-            double nu, np;
-            s2_cd_res_( vl, *cd_u_, *cd_p_, f, g, nu, np );
-            os << " " << i + 1 << ":" << nu / n0 << "," << np / n0;
-        }
-        util::logroot << os.str() << std::endl;
-    }
+        return;
+}
     /// gate: on the first coarsest call, the stationary reduction after coarse_sweeps sweeps; GCR if worse than the gate
     bool s2_ckry_use_( const int c )
     {
@@ -2160,17 +1798,6 @@ class MonolithicStokesMultigrid
     int                 sp_mode_ = 0, sp_minl_ = 2, sp_skipfine_ = 0, sp_n_ = 1;
     double              gd_amax_ = 0, gd_g2_ = 0, gd_g2u_ = 0, gd_g2p_ = 0, gd_ae_ = 0, gd_ae0_ = 0;
     int                 cm_mask_ = 0;
-    // search2 CLEAN-H ch5: matrix-free Galerkin coarse operator (S2_MFG)
-    struct MfgCtx
-    {
-        MonolithicStokesMultigrid* self = nullptr;
-        int                        vl   = 0;
-        VVec                       ct, cn, yg, yn, fw, fy, fu, chk, chk2, dacc;
-        int                        ncheck = 0;
-    };
-    std::vector< std::unique_ptr< MfgCtx > > mfg_;
-    bool                                     mfg_unasm_ = false; ///< ch7: R without exchange inside the fused hook
-    double                                   mfg_rough_ = 0, mfg_rough_max_ = 0;
     std::vector< int >  gd_cnt_;
     std::vector< VVec > gd_tu_, gd_ru_, gd_su_, gd_qu_, gd_wu_;
     std::vector< PVec > gd_rp_, gd_sp_, gd_qp_, gd_wp_;

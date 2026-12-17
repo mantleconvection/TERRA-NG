@@ -167,14 +167,6 @@ class OptionalJacobi
     using RHSVectorType      = linalg::DstOf< OperatorType >;
     OptionalJacobi() = default;
 
-    void solve_impl( OperatorType& A, SolutionVectorType& x, const RHSVectorType& b )
-    {
-        (void) A;
-        linalg::assign( x, b );
-        if ( on_ )
-            linalg::scale_in_place( x, *inverse_diagonal_ );
-    }
-
   private:
     std::optional< SolutionVectorType > inverse_diagonal_;
     bool                                on_ = false;
@@ -594,7 +586,6 @@ class StokesContext
                 if ( level == num_levels_ - 1 )
                 {
 
-                    
                 }
             }
 
@@ -743,7 +734,6 @@ class StokesContext
                 std::move( tmp_mg_r_fine ),
                 std::move( tmp_mg_e_fine ) );
 
-            
         } // end if ( build_double_mg )
 
         // ---------------- Schur preconditioner ----------------
@@ -825,8 +815,6 @@ class StokesContext
         VelPrecHandle vel_prec( vel_impl );
         prec_stokes_ = std::make_unique< PrecStokes >(
             A_pc(), *pmass_, K_->block_12(), triangular_prec_tmp_, vel_prec, *inv_lumped_pmass_ );
-
-        
 
         if ( prm_.stokes_solver_parameters.mono_multigrid )
             setup_monolithic_multigrid();
@@ -1632,7 +1620,6 @@ class StokesContext
                          ( gcl == 0 ? a : b ) > 0 )
                         s2_cgc_fine = gcl == 0 ? a : b;
 
-                    
                     util::logroot << "S2 geo gate: class " << ( gcl == 0 ? "thin" : "thick" ) << " -> fine cgc " << s2_cgc_fine
                                   << ", fine pre " << s2_geo_fpre << ", fine post " << s2_geo_fpost << std::endl;
                 }
@@ -1759,7 +1746,6 @@ class StokesContext
         const char*  e_gcap  = terra::s20_env( "S2_CVM_GEO_CAP" );
         const double geo_cap = e_gcap ? std::atof( e_gcap ) : 0.0;
 
-        
         // search2 CLEAN-H (ch3): S2_CVM_LEVELS=k0,k1,..: mean kind per coarse viscosity level index (0 arithmetic,
         // 1 geometric, 2 harmonic; -1 or missing entries keep the rule above). Default off.
         std::vector< int > cvm_lv;
@@ -1909,7 +1895,6 @@ class StokesContext
         ++viscosity_epoch_;
         // 7. Monolithic multigrid: its 1/eta pressure masses and smoother bounds.
 
-        
         if ( mono_lp_refresh_ )
             mono_lp_refresh_( eta_ );
 
@@ -2245,11 +2230,8 @@ class StokesContext
                 if ( std::holds_alternative< double >( v ) )
                     return std::get< double >( v );
 
-                if ( std::holds_alternative< int >( v ) )
-                    return std::get< int >( v );
-
-                return 0.0;
-            };
+                return std::get< int >( v );
+};
             if ( row.count( "iteration" ) && row.count( "relative_residual" ) && row.count( "absolute_residual" ) )
                 last_residual_history_.push_back(
                     { static_cast< int >( num( row.at( "iteration" ) ) ),
@@ -2334,7 +2316,6 @@ class StokesContext
             return VectorW1Scalar< ScalarType >( name, *domains_[level], ownership_mask_[level] );
         };
 
-        
     }
 
     /// Rotation x radial-hat deflation space of the velocity (--stokes-velocity-deflation-nodes),
@@ -2568,9 +2549,7 @@ class StokesContext
                                           K_->block_12(),
                                           K_->block_21(),
                                           velocity_level_ };
-        if ( sp.mono_float > 0 )
-        {
-            // T10K: single-precision cycle, deflation and rotation projection in double around it.
+        // T10K: single-precision cycle, deflation and rotation projection in double around it.
             if ( sp.mono_fine_bfbt > 0 || sp.mono_hybrid > 0 || sp.hybrid_mono_period > 0 )
                 Kokkos::abort( "--stokes-mono-float supports the plain mono preconditioner only" );
             const bool any_freeslip =
@@ -2641,22 +2620,7 @@ class StokesContext
                         rotations_->project( x.block_1() );
                 } );
             return;
-        }
-        mono_ = std::make_unique< Mono >(
-            h, settings, sp.velocity_deflation_nodes.empty() ? nullptr : make_velocity_deflation() );
-
-        
-
-        
-        prec_stokes_->set_replacement(
-            [m = mono_.get(), rot = rotations_](
-                linalg::VectorW1IsoW2W1< ScalarType >& x, const linalg::VectorW1IsoW2W1< ScalarType >& b ) {
-                m->apply( x, b );
-                if ( rot )
-                    rot->project( x.block_1() );
-            } );
-
-    }
+}
 
     // ---------------------------------------------------------------------------------------------
     // Weighted BFBT Schur approximation (--stokes-schur-bfbt-*), ported from the w-BFBT study tree.
@@ -2688,123 +2652,6 @@ class StokesContext
         std::unique_ptr< MG >            mg;
     };
 
-    /// Which boundaries get the BFBT boundary amplification (factor a != 1): { CMB, surface }.
-    std::pair< bool, bool > bfbt_amplified_boundaries( const double a )
-    {
-        using grid::shell::BoundaryConditionFlag;
-        using grid::shell::ShellBoundaryFlag;
-        const bool fs  = prm_.stokes_solver_parameters.schur_bfbt_boundary_freeslip != 0;
-        const auto sel = [&]( const ShellBoundaryFlag sbf ) {
-            const auto bc = grid::shell::get_boundary_condition_flag( bcs_, sbf );
-            return a != 1.0 && ( bc == BoundaryConditionFlag::DIRICHLET || ( fs && bc == BoundaryConditionFlag::FREESLIP ) );
-        };
-        return { sel( ShellBoundaryFlag::CMB ), sel( ShellBoundaryFlag::SURFACE ) };
-    }
-
-    /// (agent W, ~/tng-bfbt-W d0ced34) inverse weight W^-1 on velocity level vl for scaling 5 (W_ii = m_i x mean of eta^beta
-    /// over the support of phi_i, schur_bfbt_wsmooth averaging passes, mean kind schur_bfbt_wmean 0 arithmetic / 1 geometric /
-    /// 2 harmonic; coarse levels from the fine viscosity with schur_bfbt_wcoarse 1) or 6 (diag(A) of that level).
-    void bfbt_weight_inverse( const int vl, const int mode, const double beta, linalg::VectorW1Vec< ScalarType >& inverse )
-    {
-        using Vec = linalg::VectorW1Scalar< ScalarType >;
-        if ( mode == 6 )
-        {
-            linalg::assign( inverse, inverse_diagonals_[vl] );
-            return;
-        }
-        const auto& sp = prm_.stokes_solver_parameters;
-        const int   wm = sp.schur_bfbt_wmean;
-        Vec         ones( "bfbtw_ones", *domains_[vl], ownership_mask_[vl] );
-        Vec         m( "bfbtw_m", *domains_[vl], ownership_mask_[vl] );
-        Vec         w( "bfbtw_w", *domains_[vl], ownership_mask_[vl] );
-        Vec         t( "bfbtw_t", *domains_[vl], ownership_mask_[vl] );
-        linalg::assign( ones, ScalarType( 1 ) );
-        PressureMass mass_l( *domains_[vl], coords_shell_[vl], coords_radii_[vl], ones.grid_data(), false );
-        mass_l.set_lumped_diagonal( true );
-        linalg::apply( mass_l, ones, m );
-        PressureMass mass_c( *domains_[vl], coords_shell_[vl], coords_radii_[vl], ones.grid_data(), false );
-        const auto   eta = eta_[vl].grid_data();
-        const auto   wd  = w.grid_data();
-        Kokkos::parallel_for(
-            "bfbtw_w0",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { wd.extent( 0 ), wd.extent( 1 ), wd.extent( 2 ), wd.extent( 3 ) } ),
-            KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                const double le  = beta * Kokkos::log( eta( s, i, j, k ) );
-                wd( s, i, j, k ) = wm == 1 ? le : ( wm == 2 ? Kokkos::exp( -le ) : Kokkos::exp( le ) );
-            } );
-        Kokkos::fence();
-        if ( vl < velocity_level_ && sp.schur_bfbt_wcoarse == 1 )
-        {
-            // coarse weight from the fine viscosity: arithmetic mean of c = eta_fine^-beta, restricted level by level
-            Vec f( "bfbtw_f", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-            {
-                const auto fd = f.grid_data();
-                const auto ef = eta_[velocity_level_].grid_data();
-                Kokkos::parallel_for(
-                    "bfbtw_f0",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                        { 0, 0, 0, 0 }, { fd.extent( 0 ), fd.extent( 1 ), fd.extent( 2 ), fd.extent( 3 ) } ),
-                    KOKKOS_LAMBDA( int s, int i, int j, int k ) { fd( s, i, j, k ) = Kokkos::exp( -beta * Kokkos::log( ef( s, i, j, k ) ) ); } );
-                Kokkos::fence();
-            }
-            for ( int l = velocity_level_ - 1; l >= vl; l-- )
-            {
-                Vec fc( "bfbtw_fc", *domains_[l], ownership_mask_[l] );
-                Vec den( "bfbtw_fd", *domains_[l], ownership_mask_[l] );
-                Vec of( "bfbtw_fo", *domains_[l + 1], ownership_mask_[l + 1] );
-                linalg::assign( of, ScalarType( 1 ) );
-                fe::wedge::operators::shell::RestrictionConstant< ScalarType > rv( *domains_[l] );
-                linalg::apply( rv, f, fc );
-                linalg::apply( rv, of, den );
-                const auto n = fc.grid_data();
-                const auto d = den.grid_data();
-                Kokkos::parallel_for(
-                    "bfbtw_fn",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                        { 0, 0, 0, 0 }, { n.extent( 0 ), n.extent( 1 ), n.extent( 2 ), n.extent( 3 ) } ),
-                    KOKKOS_LAMBDA( int s, int i, int j, int k ) { n( s, i, j, k ) = n( s, i, j, k ) / d( s, i, j, k ); } );
-                Kokkos::fence();
-                f = fc;
-            }
-            const auto fd = f.grid_data();
-            Kokkos::parallel_for(
-                "bfbtw_wc",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 }, { wd.extent( 0 ), wd.extent( 1 ), wd.extent( 2 ), wd.extent( 3 ) } ),
-                KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                    const double c   = fd( s, i, j, k ); // = 1/w
-                    wd( s, i, j, k ) = wm == 1 ? -Kokkos::log( c ) : ( wm == 2 ? c : 1.0 / c );
-                } );
-            Kokkos::fence();
-        }
-        const auto md = m.grid_data();
-        const auto td = t.grid_data();
-        for ( int pass = 0; pass < sp.schur_bfbt_wsmooth; pass++ )
-        {
-            linalg::apply( mass_c, w, t );
-            Kokkos::parallel_for(
-                "bfbtw_avg",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 }, { wd.extent( 0 ), wd.extent( 1 ), wd.extent( 2 ), wd.extent( 3 ) } ),
-                KOKKOS_LAMBDA( int s, int i, int j, int k ) { wd( s, i, j, k ) = td( s, i, j, k ) / md( s, i, j, k ); } );
-            Kokkos::fence();
-        }
-        for ( int d = 0; d < 3; d++ )
-        {
-            const auto y = inverse.grid_data().comp_[d];
-            Kokkos::parallel_for(
-                "bfbtw_inv",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 }, { y.extent( 0 ), y.extent( 1 ), y.extent( 2 ), y.extent( 3 ) } ),
-                KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                    const double v  = wd( s, i, j, k );
-                    const double ww = wm == 1 ? Kokkos::exp( v ) : ( wm == 2 ? 1.0 / v : v );
-                    y( s, i, j, k ) = 1.0 / ( md( s, i, j, k ) * ww );
-                } );
-        }
-        Kokkos::fence();
-    }
-
     /// (Re)build the BFBT weights C^-1 (left) and D^-1 (right), the diagonal K preconditioners and the K
     /// V-cycles from the current viscosity (no-op without BFBT and for the diag(A) scaling, which shares the
     /// smoother diagonal).
@@ -2816,107 +2663,8 @@ class StokesContext
     {
         const auto& sp   = prm_.stokes_solver_parameters;
         const int   mode = sp.schur_bfbt_scaling;
-        if ( !bfbt_ || mode == 0 )
-            return;
-        const int    mode_l = sp.schur_bfbt_scaling_left >= 0 ? sp.schur_bfbt_scaling_left : mode;
-        const double beta_r = sp.schur_bfbt_beta;
-        const double beta_l = sp.schur_bfbt_beta_left >= 0 ? sp.schur_bfbt_beta_left : beta_r;
-        bfbt_->own_left     = sp.schur_bfbt_boundary_left != sp.schur_bfbt_boundary_right || mode_l != mode ||
-                          ( mode >= 5 && beta_l != beta_r );
-        using Vec = linalg::VectorW1Scalar< ScalarType >;
-        linalg::VectorW1Vec< ScalarType > ones_u( "bfbt_ones_u", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        linalg::assign( ones_u, ScalarType( 1 ) );
-        const auto eta_u  = eta_[velocity_level_].grid_data();
-        const auto eta_p  = eta_[pressure_level_].grid_data();
-        const auto mask_u = boundary_mask_[velocity_level_];
-        const auto mask_p = boundary_mask_[pressure_level_];
-
-        Vec lumped_w; // scaling 4: lumped sqrt(eta)-weighted scalar mass on the velocity level
-
-        const auto build = [&]( linalg::VectorW1Vec< ScalarType >& inverse, Vec& l_prec, const double a, const int mode,
-                                const double beta ) {
-            const auto [amp_cmb_, amp_surface_] = bfbt_amplified_boundaries( a );
-            const bool   amp_cmb = amp_cmb_, amp_surface = amp_surface_;
-            const double fb      = 0.5 * ( a + 1.0 );
-            if ( mode >= 5 )
-            {
-                // scaling 5/6 (agent W): no boundary amplification.
-                bfbt_weight_inverse( velocity_level_, mode, beta, inverse );
-                const double bp = mode == 6 ? 1.0 : beta;
-                const auto   lp = l_prec.grid_data();
-                Kokkos::parallel_for(
-                    "bfbt_l_prec5",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                        { 0, 0, 0, 0 }, { lp.extent( 0 ), lp.extent( 1 ), lp.extent( 2 ), lp.extent( 3 ) } ),
-                    KOKKOS_LAMBDA( int s, int i, int j, int k ) { lp( s, i, j, k ) = Kokkos::pow( eta_p( s, i, j, k ), bp ); } );
-                Kokkos::fence();
-                return;
-            }
-            if ( mode != 4 )
-                linalg::apply( *M_, ones_u, inverse ); // lumped velocity mass
-            const auto lw = mode == 4 ? lumped_w.grid_data() : eta_u; // (eta_u: unused placeholder)
-            for ( int d = 0; d < 3; d++ )
-            {
-                const auto y  = inverse.grid_data().comp_[d];
-                const int  nk = static_cast< int >( y.extent( 3 ) );
-                Kokkos::parallel_for(
-                    "bfbt_scaling",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                        { 0, 0, 0, 0 }, { y.extent( 0 ), y.extent( 1 ), y.extent( 2 ), y.extent( 3 ) } ),
-                    KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                        double m;
-                        if ( mode == 4 )
-                            m = lw( s, i, j, k );
-                        else
-                        {
-                            const double e = eta_u( s, i, j, k );
-                            m = y( s, i, j, k ) * ( mode == 1 ? 1.0 : ( mode == 2 ? Kokkos::sqrt( e ) : e ) );
-                        }
-                        double f = 1.0;
-                        if ( amp_cmb )
-                        {
-                            const auto flag = grid::shell::ShellBoundaryFlag::CMB;
-                            if ( util::has_flag( mask_u( s, i, j, k ), flag ) )
-                                f = a;
-                            else if ( ( k > 0 && util::has_flag( mask_u( s, i, j, k - 1 ), flag ) ) ||
-                                      ( k + 1 < nk && util::has_flag( mask_u( s, i, j, k + 1 ), flag ) ) )
-                                f = fb;
-                        }
-                        if ( amp_surface )
-                        {
-                            const auto flag = grid::shell::ShellBoundaryFlag::SURFACE;
-                            if ( util::has_flag( mask_u( s, i, j, k ), flag ) )
-                                f = a;
-                            else if ( ( k > 0 && util::has_flag( mask_u( s, i, j, k - 1 ), flag ) ) ||
-                                      ( k + 1 < nk && util::has_flag( mask_u( s, i, j, k + 1 ), flag ) ) )
-                                f = fb;
-                        }
-                        y( s, i, j, k ) = 1.0 / ( m * f );
-                    } );
-            }
-            const auto lp = l_prec.grid_data();
-            Kokkos::parallel_for(
-                "bfbt_l_prec",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 }, { lp.extent( 0 ), lp.extent( 1 ), lp.extent( 2 ), lp.extent( 3 ) } ),
-                KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                    const double e = eta_p( s, i, j, k );
-                    double       w = mode == 1 ? 1.0 : ( mode == 3 ? e : Kokkos::sqrt( e ) );
-                    if ( ( amp_cmb && util::has_flag( mask_p( s, i, j, k ), grid::shell::ShellBoundaryFlag::CMB ) ) ||
-                         ( amp_surface && util::has_flag( mask_p( s, i, j, k ), grid::shell::ShellBoundaryFlag::SURFACE ) ) )
-                        w *= fb;
-                    lp( s, i, j, k ) = w;
-                } );
-            Kokkos::fence();
-        };
-        build( bfbt_->inverse_diagonal, bfbt_->l_prec, sp.schur_bfbt_boundary_right, mode, beta_r );
-
-        util::logroot << "BFBT weights rebuilt: scaling " << mode << " (left " << mode_l << "), beta " << beta_r << " (left "
-                      << beta_l << "), l2 norm of D^-1 " << linalg::norm_2( bfbt_->inverse_diagonal );
-
-        util::logroot << std::endl;
-
-    }
+        return;
+}
 
     /// --stokes-schur-bfbt-selftest N: apply the true Schur complement S = B A^-1 G (A solved with N V-cycles)
     /// to smooth pressure modes q, then the base Schur preconditioners (1/eta mass, and BFBT if on): an exact
@@ -2925,338 +2673,34 @@ class StokesContext
     void bfbt_selftest()
     {
         const int n_v = prm_.stokes_solver_parameters.schur_bfbt_selftest;
-        if ( n_v <= 0 || bfbt_selftest_done_ || !prec_11_ )
-            return;
-        bfbt_selftest_done_ = true;
-        using Vec           = linalg::VectorW1Scalar< ScalarType >;
-        using VVec          = linalg::VectorW1Vec< ScalarType >;
-        const auto pv       = [&]( const std::string& name ) {
-            return Vec( name, *domains_[pressure_level_], ownership_mask_[pressure_level_] );
-        };
-        const auto vv = [&]( const std::string& name ) {
-            return VVec( name, *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        };
-        Vec  q = pv( "st_q" ), sq = pv( "st_sq" ), y = pv( "st_y" ), ones = pv( "st_ones" );
-        VVec t = vv( "st_t" ), u = vv( "st_u" ), res = vv( "st_res" );
-        linalg::assign( ones, ScalarType( 1 ) );
-        const ScalarType n     = linalg::dot( ones, ones );
-        const auto       xs    = coords_shell_[pressure_level_];
-        const auto       rr    = coords_radii_[pressure_level_];
-        const double     r_min = prm_.mesh_parameters.radius_min, r_max = prm_.mesh_parameters.radius_max;
-        const char*      names[7] = { "z (degree 1, radially constant)", "radial linear", "x*y (degree 2)", "z*rho",
-                                      "degree 8 sectoral", "cos(pi rho)", "degree 8 * cos(pi rho)" };
-        auto       A = K_->block_11();
-        auto       G = K_->block_12();
-        auto       B = K_->block_21();
-        const auto remove_mean = [&]( Vec& v ) {
-            const ScalarType mean = linalg::dot( v, ones ) / n;
-            linalg::lincomb( v, { 1.0, -mean }, { v, ones } );
-        };
-        // The V-cycle may be set up for x = 0 calls only (GCR); the repeated A solves below start from x != 0.
-        prec_11_->set_zero_initial_guess( false );
-        auto base = inv_lumped_pmass_->base();
-        util::logroot << "BFBT selftest: S = B A^-1 G with " << n_v << " V-cycles per A solve" << std::endl;
-        for ( int mode = 0; mode < 7; mode++ )
-        {
-            const auto qd = q.grid_data();
-            Kokkos::parallel_for(
-                "bfbt_selftest_q",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 }, { qd.extent( 0 ), qd.extent( 1 ), qd.extent( 2 ), qd.extent( 3 ) } ),
-                KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                    const double x = xs( s, i, j, 0 ), yy = xs( s, i, j, 1 ), z = xs( s, i, j, 2 );
-                    const double rho = ( rr( s, k ) - r_min ) / ( r_max - r_min );
-                    const double pi  = 3.14159265358979323846;
-                    const double sec = Kokkos::cos( 8.0 * Kokkos::atan2( yy, x ) ) * Kokkos::pow( 1.0 - z * z, 4.0 );
-                    double       v   = 0;
-                    if ( mode == 0 )
-                        v = z;
-                    if ( mode == 1 )
-                        v = rho;
-                    if ( mode == 2 )
-                        v = x * yy;
-                    if ( mode == 3 )
-                        v = z * rho;
-                    if ( mode == 4 )
-                        v = sec;
-                    if ( mode == 5 )
-                        v = Kokkos::cos( pi * rho );
-                    if ( mode == 6 )
-                        v = sec * Kokkos::cos( pi * rho );
-                    qd( s, i, j, k ) = v;
-                } );
-            Kokkos::fence();
-            remove_mean( q );
-            linalg::apply( G, q, t );
-            linalg::assign( u, ScalarType( 0 ) );
-            for ( int it = 0; it < n_v; it++ )
-                linalg::solvers::solve( *prec_11_, A, u, t );
-            linalg::apply( A, u, res );
-            linalg::lincomb( res, { 1.0, -1.0 }, { t, res } );
-            const ScalarType a_res = linalg::norm_2( res ) / linalg::norm_2( t );
-            linalg::apply( B, u, sq );
-            const ScalarType qq     = linalg::dot( q, q );
-            const auto       report = [&]( const char* what ) {
-                remove_mean( y );
-                const ScalarType rq = linalg::dot( q, y ) / qq;
-                linalg::lincomb( y, { 1.0, -1.0 }, { y, q } );
-                util::logroot << "BFBT selftest mode " << mode << " [" << names[mode] << "] " << what
-                              << ": (q, P S q)/(q, q) = " << rq << ", |P S q - q|/|q| = " << std::sqrt( linalg::dot( y, y ) / qq )
-                              << " (A residual " << a_res << ")" << std::endl;
-            };
-            if ( base )
-                base->enabled = false;
-            inv_lumped_pmass_->apply_base( y, sq );
-            report( "lumped mass" );
-            if ( base )
-            {
-                base->enabled = true;
-                inv_lumped_pmass_->apply_base( y, sq );
-                report( "BFBT" );
-            }
-            if ( mode == 0 && bfbt_ )
-            {
-                // Discrete gradient of q = z against the analytic one (tangential part of e_z over r).
-                VVec       va = vv( "st_va" ), vh = vv( "st_vh" ), dd = vv( "st_dd" );
-                const auto xv  = coords_shell_[velocity_level_];
-                const auto rv2 = coords_radii_[velocity_level_];
-                for ( int d = 0; d < 3; d++ )
-                {
-                    const auto dst = va.grid_data().comp_[d];
-                    Kokkos::parallel_for(
-                        "bfbt_selftest_va",
-                        Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                            { 0, 0, 0, 0 }, { dst.extent( 0 ), dst.extent( 1 ), dst.extent( 2 ), dst.extent( 3 ) } ),
-                        KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                            const double z  = xv( s, i, j, 2 );
-                            const double xd = xv( s, i, j, d );
-                            dst( s, i, j, k ) = ( ( d == 2 ? 1.0 : 0.0 ) - z * xd ) / rv2( s, k );
-                        } );
-                }
-                Kokkos::fence();
-                // Plain q = z (not mean-free: the gradient of the constant part vanishes anyway).
-                Kokkos::parallel_for(
-                    "bfbt_selftest_qz",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                        { 0, 0, 0, 0 }, { qd.extent( 0 ), qd.extent( 1 ), qd.extent( 2 ), qd.extent( 3 ) } ),
-                    KOKKOS_LAMBDA( int s, int i, int j, int k ) { qd( s, i, j, k ) = xs( s, i, j, 2 ); } );
-                Kokkos::fence();
-                linalg::apply( G, q, vh );
-                // Lumped (unweighted) velocity mass: D^-1 G q ~ grad q in the interior.
-                VVec minv = vv( "st_minv" );
-                linalg::assign( res, ScalarType( 1 ) );
-                linalg::apply( *M_, res, minv );
-                linalg::invert_entries( minv );
-                linalg::scale_in_place( vh, minv );
-                linalg::lincomb( dd, { 1.0, -1.0 }, { vh, va } );
-                // Interior nodes only (away from the Dirichlet-zeroed boundary rows).
-                const auto   d0 = dd.grid_data().comp_[0], d1 = dd.grid_data().comp_[1], d2 = dd.grid_data().comp_[2];
-                const auto   a0v = va.grid_data().comp_[0], a1v = va.grid_data().comp_[1], a2v = va.grid_data().comp_[2];
-                const auto   own = ownership_mask_[velocity_level_];
-                double       sums[2] = { 0, 0 };
-                Kokkos::parallel_reduce(
-                    "bfbt_selftest_gradcheck",
-                    Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                        { 0, 0, 0, 0 }, { d0.extent( 0 ), d0.extent( 1 ), d0.extent( 2 ), d0.extent( 3 ) } ),
-                    KOKKOS_LAMBDA( int s, int i, int j, int k, double& e, double& g ) {
-                        if ( !util::has_flag( own( s, i, j, k ), grid::NodeOwnershipFlag::OWNED ) )
-                            return;
-                        const double rho = ( rv2( s, k ) - r_min ) / ( r_max - r_min );
-                        if ( rho < 0.25 || rho > 0.75 )
-                            return;
-                        e += d0( s, i, j, k ) * d0( s, i, j, k ) + d1( s, i, j, k ) * d1( s, i, j, k ) +
-                             d2( s, i, j, k ) * d2( s, i, j, k );
-                        g += a0v( s, i, j, k ) * a0v( s, i, j, k ) + a1v( s, i, j, k ) * a1v( s, i, j, k ) +
-                             a2v( s, i, j, k ) * a2v( s, i, j, k );
-                    },
-                    Kokkos::Sum< double >( sums[0] ),
-                    Kokkos::Sum< double >( sums[1] ) );
-                MPI_Allreduce( MPI_IN_PLACE, sums, 2, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-                util::logroot << "BFBT selftest gradient check (q = z, interior rho in [0.25, 0.75]): |M^-1 G q - grad q|^2 / "
-                                 "|grad q|^2 = "
-                              << sums[0] / sums[1] << " (geometric pairing: O(h^2); legacy centre pairing: O(1))" << std::endl;
-            }
-        }
-
-        prec_11_->set_zero_initial_guess(
-            ( prm_.stokes_solver_parameters.viscous_pc_gcr_steps > 0 || prm_.stokes_solver_parameters.viscous_pc_zero_guess ) &&
-            prm_.stokes_solver_parameters.mg_precision == MGPrecision::DOUBLE );
-    }
+        return;
+}
 
     /// agent HB: --stokes-schur-mass-fine 1: lumped diagonal = R ( lumped M_p(1/eta_fine) on the velocity level ).
     void schur_mass_from_fine( linalg::VectorW1Scalar< ScalarType >& lumped )
     {
-        if ( prm_.stokes_solver_parameters.schur_mass_fine <= 0 )
-            return;
-        using Vec = linalg::VectorW1Scalar< ScalarType >;
-        Vec k( "hb_kf", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        Vec ones( "hb_of", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        Vec lm( "hb_lmf", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        linalg::assign( k, eta_[velocity_level_] );
-        linalg::invert_entries( k );
-        PressureMass mass( *domains_[velocity_level_], coords_shell_[velocity_level_], coords_radii_[velocity_level_], k.grid_data(), false );
-        mass.set_lumped_diagonal( true );
-        linalg::assign( ones, ScalarType( 1 ) );
-        linalg::apply( mass, ones, lm );
-        fe::wedge::operators::shell::RestrictionConstant< ScalarType > restriction( *domains_[pressure_level_] );
-        linalg::apply( restriction, lm, lumped );
-        util::logroot << "HB: Schur pressure mass from the fine 1/eta (velocity level, restricted)" << std::endl;
-    }
+        return;
+}
 
     /// agent HB: --stokes-schur-ritz-diag N (see parameters.hpp).
     void schur_ritz_diag()
     {
         const auto& sp = prm_.stokes_solver_parameters;
         const int   N  = sp.schur_ritz_diag;
-        if ( N <= 0 || schur_ritz_done_ || !prec_11_ )
-            return;
-        schur_ritz_done_ = true;
-        using Vec        = linalg::VectorW1Scalar< ScalarType >;
-        const auto pv    = [&]( const std::string& name ) {
-            return Vec( name, *domains_[pressure_level_], ownership_mask_[pressure_level_] );
-        };
-        Vec  b = pv( "rz_b" ), r = pv( "rz_r" ), z = pv( "rz_z" ), p = pv( "rz_p" ), q = pv( "rz_q" ), ones = pv( "rz_ones" );
-        linalg::VectorW1Vec< ScalarType > tu( "rz_tu", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        linalg::VectorW1Vec< ScalarType > tv( "rz_tv", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        linalg::assign( ones, ScalarType( 1 ) );
-        const ScalarType n           = linalg::dot( ones, ones );
-        const auto       remove_mean = [&]( Vec& v ) {
-            const ScalarType m = linalg::dot( v, ones ) / n;
-            linalg::lincomb( v, { 1.0, -m }, { v, ones } );
-        };
-        prec_11_->set_zero_initial_guess( false );
-        auto vcycle = std::make_shared< linalg::solvers::ForwardingPrecImpl< Viscous, PrecVisc > >( *prec_11_ );
-        auto ainv   = make_exact_velocity_preconditioner( vcycle, sp.schur_ritz_diag_atol, "Ritz diag A^-1" );
-        auto A      = K_->block_11();
-        auto G      = K_->block_12();
-        auto B      = K_->block_21();
-        long n_s    = 0;
-        const auto apply_S = [&]( const Vec& in, Vec& out ) {
-            linalg::apply( G, in, tu );
-            ainv->solve_impl( A, tv, tu );
-            linalg::apply( B, tv, out );
-            ++n_s;
-        };
-        {
-            const auto xs = coords_shell_[pressure_level_];
-            const auto rr = coords_radii_[pressure_level_];
-            const auto bd = b.grid_data();
-            Kokkos::parallel_for(
-                "rz_rand",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { bd.extent( 0 ), bd.extent( 1 ), bd.extent( 2 ), bd.extent( 3 ) } ),
-                KOKKOS_LAMBDA( int s, int i, int j, int k ) {
-                    const double h = Kokkos::sin( 12.9898 * xs( s, i, j, 0 ) + 78.233 * xs( s, i, j, 1 ) + 37.719 * xs( s, i, j, 2 ) +
-                                                  311.7 * rr( s, k ) ) *
-                                     43758.5453;
-                    bd( s, i, j, k ) = h - Kokkos::floor( h ) - 0.5;
-                } );
-            Kokkos::fence();
-        }
-        remove_mean( b );
-        auto base = inv_lumped_pmass_->base();
-        for ( int which = 0; which < ( base ? 2 : 1 ); which++ )
-        {
-            if ( base )
-                base->enabled = ( which == 1 );
-            const char* name = which == 0 ? "lumped 1/eta mass" : "base (w-BFBT)";
-            const double t0  = MPI_Wtime();
-            linalg::assign( r, b );
-            const double r0 = std::sqrt( linalg::dot( r, r ) );
-            inv_lumped_pmass_->apply_base( z, r );
-            remove_mean( z );
-            linalg::assign( p, z );
-            double                rzv = linalg::dot( r, z );
-            std::vector< double > alpha, beta;
-            int                   nonpos = 0, it6 = -1, it3 = -1;
-            std::string           hist;
-            for ( int it = 0; it < N; ++it )
-            {
-                apply_S( p, q );
-                const double pq = linalg::dot( p, q );
-                if ( !( pq > 0 ) )
-                    nonpos++;
-                if ( !( std::abs( pq ) > 0 ) || !std::isfinite( pq ) )
-                    break;
-                const double a = rzv / pq;
-                alpha.push_back( a );
-                linalg::lincomb( r, { 1.0, -a }, { r, q } );
-                remove_mean( r );
-                const double rel = std::sqrt( linalg::dot( r, r ) ) / r0;
-                if ( it3 < 0 && rel < 1e-3 )
-                    it3 = it + 1;
-                if ( it6 < 0 && rel < 1e-6 )
-                    it6 = it + 1;
-                if ( it % 5 == 4 )
-                {
-                    char buf[48];
-                    std::snprintf( buf, sizeof( buf ), " %d:%.2e", it + 1, rel );
-                    hist += buf;
-                }
-                inv_lumped_pmass_->apply_base( z, r );
-                remove_mean( z );
-                const double rz_new = linalg::dot( r, z );
-                if ( !( rz_new > 0 ) )
-                    nonpos++;
-                const double bt = rz_new / rzv;
-                beta.push_back( bt );
-                rzv = rz_new;
-                linalg::lincomb( p, { 1.0, bt }, { z, p } );
-                if ( rel < 1e-10 )
-                    break;
-            }
-            const int             k = static_cast< int >( alpha.size() );
-            std::vector< double > d( k ), e( k > 0 ? k - 1 : 0 );
-            for ( int j = 0; j < k; j++ )
-            {
-                d[j] = 1.0 / alpha[j] + ( j > 0 ? beta[j - 1] / alpha[j - 1] : 0.0 );
-                if ( j + 1 < k )
-                    e[j] = std::sqrt( std::abs( beta[j] ) ) / alpha[j];
-            }
-            const auto ev = PrecSchur::tridiagonal_eigenvalues( d, e );
-            util::logroot << "HB Ritz diag [" << name << "] " << k << " PCG steps on S = B A^-1 G (A to " << sp.schur_ritz_diag_atol
-                          << "), non-positive " << nonpos << ", steps to 1e-3 / 1e-6: " << it3 << " / " << it6 << ", "
-                          << MPI_Wtime() - t0 << " s" << std::endl;
-            util::logroot << "HB Ritz diag [" << name << "] residual history:" << hist << std::endl;
-            util::logroot << "HB Ritz diag [" << name << "] Ritz values:";
-            for ( int j = 0; j < k; j++ )
-                if ( j < 10 || j >= k - 10 )
-                    util::logroot << " " << ev[j];
-                else if ( j == 10 )
-                    util::logroot << " ...";
-            if ( k > 0 )
-                util::logroot << " | lambda_min " << ev[0] << " lambda_max " << ev[k - 1] << " condition " << ev[k - 1] / ev[0];
-            util::logroot << std::endl;
-        }
-
-        prec_11_->set_zero_initial_guess(
-            ( prm_.stokes_solver_parameters.viscous_pc_gcr_steps > 0 || prm_.stokes_solver_parameters.viscous_pc_zero_guess ) &&
-            prm_.stokes_solver_parameters.mg_precision == MGPrecision::DOUBLE );
-    }
+        return;
+}
 
     /// --stokes-schur-mass-mode 1/2: constant weight mean(1/eta) instead of 1/eta in the pressure mass.
     void apply_schur_mass_mode_weight()
     {
-        if ( prm_.stokes_solver_parameters.schur_mass_mode < 1 )
-            return;
-        linalg::VectorW1Scalar< ScalarType > ones( "schur_mode_ones", *domains_[pressure_level_], ownership_mask_[pressure_level_] );
-        linalg::assign( ones, ScalarType( 1 ) );
-        const ScalarType mean = linalg::dot( k_pm_, ones ) / linalg::dot( ones, ones );
-        linalg::assign( k_pm_, mean );
-        util::logroot << "Schur mass mode " << prm_.stokes_solver_parameters.schur_mass_mode
-                      << ": constant weight mean(1/eta) = " << mean << std::endl;
-    }
+        return;
+}
 
     /// --stokes-schur-mass-mode 2: replace the lumped mass diagonal by its mean (scaled identity).
     void apply_schur_mass_mode_diagonal()
     {
-        if ( prm_.stokes_solver_parameters.schur_mass_mode < 2 )
-            return;
-        linalg::VectorW1Scalar< ScalarType > ones( "schur_mode_ones", *domains_[pressure_level_], ownership_mask_[pressure_level_] );
-        linalg::assign( ones, ScalarType( 1 ) );
-        const ScalarType mean = linalg::dot( lumped_diagonal_pmass_, ones ) / linalg::dot( ones, ones );
-        linalg::assign( lumped_diagonal_pmass_, mean );
-        util::logroot << "Schur mass mode 2: scaled identity, diagonal = " << mean << std::endl;
-    }
+        return;
+}
 
     // ---- search2 CLEAN-H mission 16 (S2_AONLY 1): velocity-only measurement. PCG on A u = r_u (momentum part of the
     // initial Stokes residual, rotations projected out under fs/fs) preconditioned by ONE velocity V-cycle (prec_11_
@@ -3287,257 +2731,11 @@ class StokesContext
     std::vector< std::shared_ptr< VLine > > vline_;
     std::vector< Smoother >                  smoothers_post_v_;
 
-    void vline_build_( VLine& L )
-    {
-        util::Timer t( "s2_vline_build" );
-        const int   vl   = L.lvl;
-        Viscous&    Aop  = ( vl == num_levels_ - 1 ) ? A_pc() : A_c_[vl];
-        linalg::VectorW1Vec< ScalarType > q( "vline_q", *domains_[vl], ownership_mask_[vl] );
-        linalg::VectorW1Vec< ScalarType > z( "vline_z", *domains_[vl], ownership_mask_[vl] );
-        const auto q0 = q.grid_data().comp_[0];
-        const int  n0 = q0.extent( 0 ), n1 = q0.extent( 1 ), n2 = q0.extent( 2 ), n3 = q0.extent( 3 );
-        Kokkos::View< double***** > col( "vline_col", n0, n1, n2, n3, 27 );
-        for ( int c = 0; c < 3; ++c )
-            for ( int cx = 0; cx < 2; ++cx )
-                for ( int cy = 0; cy < 2; ++cy )
-                    for ( int cr = 0; cr < 3; ++cr )
-                    {
-                        for ( int d = 0; d < 3; ++d )
-                        {
-                            const auto qd = q.grid_data().comp_[d];
-                            Kokkos::parallel_for(
-                                "vline_probe",
-                                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { n0, n1, n2, n3 } ),
-                                KOKKOS_LAMBDA( int a, int i, int j, int k ) {
-                                    qd( a, i, j, k ) = ( d == c && i % 2 == cx && j % 2 == cy && k % 3 == cr ) ? 1 : 0;
-                                } );
-                        }
-                        Kokkos::fence();
-                        linalg::apply( Aop, q, z );
-                        const auto z0 = z.grid_data().comp_[0];
-                        const auto z1 = z.grid_data().comp_[1];
-                        const auto z2 = z.grid_data().comp_[2];
-                        Kokkos::parallel_for(
-                            "vline_read",
-                            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { n0, n1, n2, n3 } ),
-                            KOKKOS_LAMBDA( int a, int i, int j, int k ) {
-                                if ( i % 2 != cx || j % 2 != cy || k % 3 != cr )
-                                    return;
-                                for ( int o = -1; o <= 1; ++o )
-                                {
-                                    const int  kk = k + o;
-                                    const bool in = kk >= 0 && kk < n3;
-                                    col( a, i, j, k, ( o + 1 ) * 9 + 0 * 3 + c ) = in ? double( z0( a, i, j, kk ) ) : 0.0;
-                                    col( a, i, j, k, ( o + 1 ) * 9 + 1 * 3 + c ) = in ? double( z1( a, i, j, kk ) ) : 0.0;
-                                    col( a, i, j, k, ( o + 1 ) * 9 + 2 * 3 + c ) = in ? double( z2( a, i, j, kk ) ) : 0.0;
-                                }
-                            } );
-                        Kokkos::fence();
-                    }
-        // physical radial ends per subdomain from the boundary flags (no communication: coarse levels may be agglomerated)
-        L.sd = Kokkos::View< int* >( "vline_sd", n0 );
-        {
-            const auto sd   = L.sd;
-            const auto mask = boundary_mask_[vl];
-            Kokkos::parallel_for(
-                "vline_sd", n0, KOKKOS_LAMBDA( int a ) {
-                    sd( a ) = ( util::has_flag( mask( a, 0, 0, 0 ), grid::shell::ShellBoundaryFlag::CMB ) ? 1 : 0 ) |
-                              ( util::has_flag( mask( a, 0, 0, n3 - 1 ), grid::shell::ShellBoundaryFlag::SURFACE ) ? 2 : 0 );
-                } );
-            Kokkos::fence();
-        }
-        L.F            = Kokkos::View< double***** >( "vline_f", n0, n3, 27, n1, n2 );
-        const auto F   = L.F;
-        const auto sdf = L.sd;
-        const int  mode = L.mode;
-        Kokkos::parallel_for(
-            "vline_factor",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 3 > >( { 0, 0, 0 }, { n0, n1, n2 } ),
-            KOKKOS_LAMBDA( int a, int i, int j ) {
-                const bool interior = i > 0 && j > 0 && i < n1 - 1 && j < n2 - 1;
-                const int  r0 = ( sdf( a ) & 1 ) ? 0 : 1, r1 = ( sdf( a ) & 2 ) ? n3 - 1 : n3 - 2;
-                for ( int k = 0; k < n3; ++k )
-                    F( a, k, 0, i, j ) = 0.0;
-                if ( !interior )
-                    return;
-                double Cp[9] = { 0 };
-                for ( int k = r0; k <= r1; ++k )
-                {
-                    double M[9], Lb[9];
-                    for ( int e = 0; e < 9; ++e )
-                    {
-                        M[e]  = col( a, i, j, k, 9 + e );
-                        Lb[e] = ( mode == 1 && k > r0 ) ? col( a, i, j, k - 1, 18 + e ) : 0.0;
-                    }
-                    for ( int r = 0; r < 3; ++r )
-                        for ( int c = 0; c < 3; ++c )
-                        {
-                            double sacc = 0;
-                            for ( int m = 0; m < 3; ++m )
-                                sacc += Lb[r * 3 + m] * Cp[m * 3 + c];
-                            M[r * 3 + c] -= sacc;
-                        }
-                    const double det = M[0] * ( M[4] * M[8] - M[5] * M[7] ) - M[1] * ( M[3] * M[8] - M[5] * M[6] ) +
-                                       M[2] * ( M[3] * M[7] - M[4] * M[6] );
-                    if ( !( det != 0 ) )
-                    {
-                        for ( int kk = 0; kk < n3; ++kk )
-                            F( a, kk, 0, i, j ) = 0.0;
-                        return;
-                    }
-                    double Mi[9];
-                    Mi[0] = ( M[4] * M[8] - M[5] * M[7] ) / det;
-                    Mi[1] = ( M[2] * M[7] - M[1] * M[8] ) / det;
-                    Mi[2] = ( M[1] * M[5] - M[2] * M[4] ) / det;
-                    Mi[3] = ( M[5] * M[6] - M[3] * M[8] ) / det;
-                    Mi[4] = ( M[0] * M[8] - M[2] * M[6] ) / det;
-                    Mi[5] = ( M[2] * M[3] - M[0] * M[5] ) / det;
-                    Mi[6] = ( M[3] * M[7] - M[4] * M[6] ) / det;
-                    Mi[7] = ( M[1] * M[6] - M[0] * M[7] ) / det;
-                    Mi[8] = ( M[0] * M[4] - M[1] * M[3] ) / det;
-                    double Cn[9] = { 0 };
-                    if ( mode == 1 && k < r1 )
-                        for ( int r = 0; r < 3; ++r )
-                            for ( int c = 0; c < 3; ++c )
-                            {
-                                double sacc = 0;
-                                for ( int m = 0; m < 3; ++m )
-                                    sacc += Mi[r * 3 + m] * col( a, i, j, k + 1, 0 + m * 3 + c );
-                                Cn[r * 3 + c] = sacc;
-                            }
-                    for ( int e = 0; e < 9; ++e )
-                    {
-                        F( a, k, e, i, j )      = Mi[e];
-                        F( a, k, 9 + e, i, j )  = Cn[e];
-                        F( a, k, 18 + e, i, j ) = Lb[e];
-                        Cp[e]                   = Cn[e];
-                    }
-                    if ( F( a, k, 0, i, j ) == 0.0 )
-                        F( a, k, 0, i, j ) = 1e-30;
-                }
-            } );
-        Kokkos::fence();
-        L.ok = true;
-        util::logroot << "S2_VLINE level " << vl << " built (mode " << mode << ")" << std::endl;
-    }
-
-    /// z <- P z (bv == nullptr) or z <- P (b - z)
-    void vline_apply_( VLine& L, linalg::VectorW1Vec< ScalarType >& zv, const linalg::VectorW1Vec< ScalarType >* bv )
-    {
-        if ( !L.ok )
-            vline_build_( L );
-        util::Timer t( "s2_vline_apply" );
-        const int  vl  = L.lvl;
-        const auto F   = L.F;
-        const auto sdf = L.sd;
-        const auto z0 = zv.grid_data().comp_[0], z1 = zv.grid_data().comp_[1], z2 = zv.grid_data().comp_[2];
-        const auto d0 = inverse_diagonals_[vl].grid_data().comp_[0], d1 = inverse_diagonals_[vl].grid_data().comp_[1],
-                   d2 = inverse_diagonals_[vl].grid_data().comp_[2];
-        const int  n0 = z0.extent( 0 ), n1 = z0.extent( 1 ), n2 = z0.extent( 2 ), n3 = z0.extent( 3 );
-        const bool has_b = bv != nullptr;
-        const auto b0 = has_b ? bv->grid_data().comp_[0] : z0, b1 = has_b ? bv->grid_data().comp_[1] : z1,
-                   b2 = has_b ? bv->grid_data().comp_[2] : z2;
-        Kokkos::parallel_for(
-            "vline_fallback",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { n0, n3, n1, n2 } ),
-            KOKKOS_LAMBDA( int a, int k, int i, int j ) {
-                const int  r0 = ( sdf( a ) & 1 ) ? 0 : 1, r1 = ( sdf( a ) & 2 ) ? n3 - 1 : n3 - 2;
-                const bool line = F( a, r0, 0, i, j ) != 0;
-                if ( !line || k < r0 || k > r1 )
-                {
-                    if ( has_b )
-                    {
-                        z0( a, i, j, k ) = d0( a, i, j, k ) * ( b0( a, i, j, k ) - z0( a, i, j, k ) );
-                        z1( a, i, j, k ) = d1( a, i, j, k ) * ( b1( a, i, j, k ) - z1( a, i, j, k ) );
-                        z2( a, i, j, k ) = d2( a, i, j, k ) * ( b2( a, i, j, k ) - z2( a, i, j, k ) );
-                    }
-                    else
-                    {
-                        z0( a, i, j, k ) *= d0( a, i, j, k );
-                        z1( a, i, j, k ) *= d1( a, i, j, k );
-                        z2( a, i, j, k ) *= d2( a, i, j, k );
-                    }
-                }
-            } );
-        Kokkos::parallel_for(
-            "vline_apply",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 3 > >( { 0, 0, 0 }, { n0, n1, n2 } ),
-            KOKKOS_LAMBDA( int a, int i, int j ) {
-                const int r0 = ( sdf( a ) & 1 ) ? 0 : 1, r1 = ( sdf( a ) & 2 ) ? n3 - 1 : n3 - 2;
-                if ( F( a, r0, 0, i, j ) == 0 )
-                    return;
-                double yp[3] = { 0, 0, 0 };
-                for ( int k = r0; k <= r1; ++k )
-                {
-                    double b[3] = { double( z0( a, i, j, k ) ), double( z1( a, i, j, k ) ), double( z2( a, i, j, k ) ) };
-                    if ( has_b )
-                    {
-                        b[0] = double( b0( a, i, j, k ) ) - b[0];
-                        b[1] = double( b1( a, i, j, k ) ) - b[1];
-                        b[2] = double( b2( a, i, j, k ) ) - b[2];
-                    }
-                    for ( int r = 0; r < 3; ++r )
-                        for ( int m = 0; m < 3; ++m )
-                            b[r] -= F( a, k, 18 + r * 3 + m, i, j ) * yp[m];
-                    double y[3];
-                    for ( int r = 0; r < 3; ++r )
-                        y[r] = F( a, k, r * 3, i, j ) * b[0] + F( a, k, r * 3 + 1, i, j ) * b[1] + F( a, k, r * 3 + 2, i, j ) * b[2];
-                    z0( a, i, j, k ) = y[0];
-                    z1( a, i, j, k ) = y[1];
-                    z2( a, i, j, k ) = y[2];
-                    yp[0] = y[0];
-                    yp[1] = y[1];
-                    yp[2] = y[2];
-                }
-                double xn[3] = { 0, 0, 0 };
-                for ( int k = r1; k >= r0; --k )
-                {
-                    double x[3] = { double( z0( a, i, j, k ) ), double( z1( a, i, j, k ) ), double( z2( a, i, j, k ) ) };
-                    for ( int r = 0; r < 3; ++r )
-                        for ( int m = 0; m < 3; ++m )
-                            x[r] -= F( a, k, 9 + r * 3 + m, i, j ) * xn[m];
-                    z0( a, i, j, k ) = x[0];
-                    z1( a, i, j, k ) = x[1];
-                    z2( a, i, j, k ) = x[2];
-                    xn[0] = x[0];
-                    xn[1] = x[1];
-                    xn[2] = x[2];
-                }
-            } );
-        Kokkos::fence();
-    }
-
     void vline_install_()
     {
         const int mode = int( aonly_env_( "S2_VLINE", 0 ) );
-        if ( mode <= 0 )
-            return;
-        const int nl   = int( aonly_env_( "S2_VLINE_LEVELS", 1 ) );
-        const int side = int( aonly_env_( "S2_VLINE_SIDE", 0 ) );
-        smoothers_post_v_ = smoothers_;
-        for ( int level = std::max( 1, num_levels_ - nl ); level < num_levels_; ++level )
-        {
-            if ( domains_[level]->comm() == MPI_COMM_NULL )
-                continue;
-            auto L  = std::make_shared< VLine >();
-            L->lvl  = level;
-            L->mode = mode;
-            L->zero.emplace( "vline_zero", *domains_[level], ownership_mask_[level] );
-            L->mones.emplace( "vline_mones", *domains_[level], ownership_mask_[level] );
-            linalg::assign( *L->zero, ScalarType( 0 ) );
-            linalg::assign( *L->mones, ScalarType( -1 ) );
-            vline_.push_back( L );
-            auto p  = [this, L]( linalg::VectorW1Vec< ScalarType >& z ) { vline_apply_( *L, z, nullptr ); };
-            auto pr = [this, L]( linalg::VectorW1Vec< ScalarType >& z, const linalg::VectorW1Vec< ScalarType >& b ) {
-                vline_apply_( *L, z, &b );
-            };
-            if ( side != 2 )
-                smoothers_[level].set_preconditioner( p, pr, *L->zero, *L->mones );
-            if ( side != 1 )
-                smoothers_post_v_[level].set_preconditioner( p, pr, *L->zero, *L->mones );
-        }
-        util::logroot << "S2_VLINE " << mode << " on the finest " << nl << " levels, side " << side << std::endl;
-    }
+        return;
+}
 
     // ---- deflation for the AONLY bed
     std::vector< linalg::VectorW1Vec< ScalarType > > dz_;
@@ -3545,22 +2743,6 @@ class StokesContext
     std::optional< linalg::VectorW1Vec< ScalarType > > dz_t1_, dz_t2_, dz_t3_;
 
     static double aonly_env_( const char* n, const double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; }
-
-    /// PCG + V-cycle to a relative tolerance as the velocity preconditioner (exact A^-1).
-    std::shared_ptr< typename VelPrecHandle::Impl > make_exact_velocity_preconditioner(
-        std::shared_ptr< typename VelPrecHandle::Impl > vcycle,
-        const ScalarType                                tolerance,
-        const std::string&                              tag )
-    {
-        const auto make = [this]( const std::string& name ) {
-            return linalg::VectorW1Vec< ScalarType >( name, *domains_[velocity_level_], ownership_mask_[velocity_level_] );
-        };
-        std::function< void( linalg::VectorW1Vec< ScalarType >& ) > project;
-        if ( rotations_ )
-            project = [r = rotations_]( linalg::VectorW1Vec< ScalarType >& v ) { r->project( v ); };
-        util::logroot << tag << ": PCG + V-cycle to relative tolerance " << tolerance << std::endl;
-        return std::make_shared< ExactVelocityPrec< Viscous > >( vcycle, tolerance, 500, make, project, tag );
-    }
 
     // Inputs stored BY VALUE so this context owns its dependencies and isn't
     // tied to the lifetime/identity of the mc.cpp locals.  Vectors-of-views
@@ -3983,7 +3165,6 @@ class StokesContext
 
         }
 
-        
         const bool surf_fs = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
                              grid::shell::BoundaryConditionFlag::FREESLIP;
         const bool cmb_fs = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
@@ -4194,30 +3375,14 @@ class StokesContext
 
     Eigen::VectorXd blk_dots_( const linalg::VectorW1Vec< ScalarType >& v )
     {
-        if ( blk_c_ )
-            return blk_cdots_( v );
-        const int n = int( blk_Z_.size() );
-        std::vector< const linalg::VectorW1Vec< ScalarType >* > xs;
-        for ( auto& z : blk_Z_ )
-            xs.push_back( &z );
-        Eigen::VectorXd out = Eigen::VectorXd::Zero( n );
-
-        MPI_Allreduce( MPI_IN_PLACE, out.data(), n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-        return out;
-    }
+        return blk_cdots_( v );
+}
 
     void blk_axpy_( linalg::VectorW1Vec< ScalarType >& v, const Eigen::VectorXd& c )
     {
-        if ( blk_c_ )
-        {
-            blk_caxpy_( v, c );
+        blk_caxpy_( v, c );
             return;
-        }
-        std::vector< const linalg::VectorW1Vec< ScalarType >* > xs;
-        for ( auto& z : blk_Z_ )
-            xs.push_back( &z );
-        v.multi_axpy( std::vector< double >( c.data(), c.data() + c.size() ), xs );
-    }
+}
 
     /// search2 CLEAN-X cx6 (S2_BLK 1, only under the stiff gate): block-local coarse space. Blocks = connected
     /// components (26-neighbourhood, per local subdomain, lateral subdomain edges excluded) of the stiff fine velocity
@@ -4229,226 +3394,9 @@ class StokesContext
     void blk_setup_()
     {
         const auto env_d = []( const char* n, const double d ) { const char* e = terra::s20_env( n ); return e ? std::atof( e ) : d; };
-        if ( env_d( "S2_BLK", 0 ) >= 2 )
-        {
-            blk2_setup_();
+        blk2_setup_();
             return;
-        }
-        util::Timer  timer( "cx6_blk_setup" );
-        const double t0 = MPI_Wtime();
-        blk_Z_.clear();
-        blk_on_         = false;
-        const int vl    = velocity_level_;
-        const int kext  = int( env_d( "S2_BLK_K", 5 ) );
-        const int minsz = int( env_d( "S2_BLK_MIN", 200 ) );
-        const int cap   = int( env_d( "S2_BLK_MAX", 32 ) );
-        blk_mode_       = int( env_d( "S2_BLK_MODE", 1 ) );
-        blk_vonly_      = int( env_d( "S2_BLK_VONLY", 0 ) );
-        const double lr  = std::log( prm_.stokes_solver_parameters.s2_stiff_ratio );
-        const double rmx = prm_.mesh_parameters.radius_max, rmn = prm_.mesh_parameters.radius_min;
-        auto vm  = []( const auto& g ) { auto h = grid::create_mirror( g ); grid::deep_copy( h, g ); return h; };
-        auto hev = vm( eta_[vl].grid_data() );
-        auto hrv = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_radii_[vl] );
-        auto hbm = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, boundary_mask_[vl] );
-        auto hl  = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, cx_lmd_ );
-        const int  NB      = int( hl.extent( 0 ) ) - 1;
-        const bool surf_fs = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
-                             grid::shell::BoundaryConditionFlag::FREESLIP;
-        const bool cmb_fs = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
-                            grid::shell::BoundaryConditionFlag::FREESLIP;
-        const int S = int( hev.extent( 0 ) ), NX = int( hev.extent( 1 ) ), NY = int( hev.extent( 2 ) ), NR = int( hev.extent( 3 ) );
-        auto id = [&]( int s, int x, int y, int r ) { return ( ( long( s ) * NX + x ) * NY + y ) * NR + r; };
-        std::vector< char > seed( size_t( S ) * NX * NY * NR, 0 );
-        for ( int s = 0; s < S; ++s )
-            for ( int x = 1; x + 1 < NX; ++x )
-                for ( int y = 1; y + 1 < NY; ++y )
-                    for ( int r = 0; r < NR; ++r )
-                    {
-                        const bool onS = util::has_flag( hbm( s, x, y, r ), grid::shell::ShellBoundaryFlag::SURFACE );
-                        const bool onC = util::has_flag( hbm( s, x, y, r ), grid::shell::ShellBoundaryFlag::CMB );
-                        if ( ( r == 0 || r == NR - 1 ) && !onS && !onC )
-                            continue; // radial subdomain interface
-                        if ( ( onS && !surf_fs ) || ( onC && !cmb_fs ) )
-                            continue; // Dirichlet boundary
-                        const double depth = ( rmx - hrv( s, r ) ) / ( rmx - rmn );
-                        int          b     = int( depth * NB + 0.5 );
-                        b                  = b < 0 ? 0 : ( b > NB ? NB : b );
-                        if ( std::log( double( hev( s, x, y, r ) ) ) - hl( b ) > lr )
-                            seed[id( s, x, y, r )] = 1;
-                    }
-        std::vector< std::vector< std::array< int, 4 > > > comps;
-        long nall = 0;
-        {
-            std::vector< char > seen( seed.size(), 0 );
-            std::vector< std::array< int, 4 > > stack;
-            for ( int s = 0; s < S; ++s )
-                for ( int x = 0; x < NX; ++x )
-                    for ( int y = 0; y < NY; ++y )
-                        for ( int r = 0; r < NR; ++r )
-                        {
-                            if ( !seed[id( s, x, y, r )] || seen[id( s, x, y, r )] )
-                                continue;
-                            std::vector< std::array< int, 4 > > c;
-                            stack.assign( 1, { s, x, y, r } );
-                            seen[id( s, x, y, r )] = 1;
-                            while ( !stack.empty() )
-                            {
-                                const auto q = stack.back();
-                                stack.pop_back();
-                                c.push_back( q );
-                                for ( int dx = -1; dx <= 1; ++dx )
-                                    for ( int dy = -1; dy <= 1; ++dy )
-                                        for ( int dr = -1; dr <= 1; ++dr )
-                                        {
-                                            const int a = q[1] + dx, bb = q[2] + dy, cc = q[3] + dr;
-                                            if ( a < 0 || a >= NX || bb < 0 || bb >= NY || cc < 0 || cc >= NR )
-                                                continue;
-                                            const long k = id( s, a, bb, cc );
-                                            if ( seed[k] && !seen[k] )
-                                            {
-                                                seen[k] = 1;
-                                                stack.push_back( { s, a, bb, cc } );
-                                            }
-                                        }
-                            }
-                            ++nall;
-                            if ( int( c.size() ) >= minsz )
-                                comps.push_back( std::move( c ) );
-                        }
-        }
-        // global selection: the cap largest components
-        int rank = 0, nranks = 1;
-        MPI_Comm_rank( MPI_COMM_WORLD, &rank );
-        MPI_Comm_size( MPI_COMM_WORLD, &nranks );
-        const int nloc = int( comps.size() );
-        std::vector< int > cnt( nranks );
-        MPI_Allgather( &nloc, 1, MPI_INT, cnt.data(), 1, MPI_INT, MPI_COMM_WORLD );
-        std::vector< int > displ( nranks, 0 );
-        for ( int i = 1; i < nranks; ++i )
-            displ[i] = displ[i - 1] + cnt[i - 1];
-        const int ntot = displ.back() + cnt.back();
-        std::vector< int > lsz( nloc ), gsz( std::max( ntot, 1 ) );
-        for ( int i = 0; i < nloc; ++i )
-            lsz[i] = int( comps[i].size() );
-        MPI_Allgatherv( lsz.data(), nloc, MPI_INT, gsz.data(), cnt.data(), displ.data(), MPI_INT, MPI_COMM_WORLD );
-        long nall_g = nall;
-        MPI_Allreduce( MPI_IN_PLACE, &nall_g, 1, MPI_LONG, MPI_SUM, MPI_COMM_WORLD );
-        std::vector< int > order( ntot );
-        for ( int i = 0; i < ntot; ++i )
-            order[i] = i;
-        std::stable_sort( order.begin(), order.end(), [&]( int a, int b ) { return gsz[a] > gsz[b]; } );
-        const int nsel = std::min( cap, ntot );
-        std::ostringstream sizes;
-        for ( int i = 0; i < nsel; ++i )
-            sizes << " " << gsz[order[i]];
-
-        const double t_bfs = MPI_Wtime() - t0;
-        auto&                              A    = K_->block_11();
-        const auto&                        Dinv = inverse_diagonals_[vl];
-        auto mkv = [&]( const char* n ) { return linalg::VectorW1Vec< ScalarType >( n, *domains_[vl], ownership_mask_[vl] ); };
-        linalg::VectorW1Vec< ScalarType > f = mkv( "blk_f" ), rr = mkv( "blk_r" ), ss = mkv( "blk_s" ), pp = mkv( "blk_p" ),
-                                          qq = mkv( "blk_q" );
-        double ext_red = 0;
-        for ( int i = 0; i < nsel; ++i )
-        {
-            const int  g     = order[i];
-            const bool mine  = g >= displ[rank] && g < displ[rank] + cnt[rank];
-            const int  nn    = mine ? int( comps[g - displ[rank]].size() ) : 0;
-            Kokkos::View< int* [4] > nodes( "blk_nodes", nn );
-            if ( mine )
-            {
-                auto hn = Kokkos::create_mirror_view( nodes );
-                const auto& c = comps[g - displ[rank]];
-                for ( int k = 0; k < nn; ++k )
-                    for ( int j = 0; j < 4; ++j )
-                        hn( k, j ) = c[k][j];
-                Kokkos::deep_copy( nodes, hn );
-            }
-            for ( int a = 0; a < 3; ++a )
-            {
-                linalg::VectorW1Vec< ScalarType > z = mkv( "blk_z" );
-                linalg::assign( z, ScalarType( 0 ) );
-                linalg::assign( f, ScalarType( 1 ) );
-                {
-                    auto       zd = z.grid_data();
-                    auto       fd = f.grid_data();
-                    const auto cs = coords_shell_[vl];
-                    const auto rd = coords_radii_[vl];
-                    Kokkos::parallel_for(
-                        "blk_seed", Kokkos::RangePolicy<>( 0, nn ), KOKKOS_LAMBDA( const int k ) {
-                            const int s = nodes( k, 0 ), x = nodes( k, 1 ), y = nodes( k, 2 ), r = nodes( k, 3 );
-                            double X[3];
-                            for ( int d = 0; d < 3; ++d )
-                                X[d] = double( cs( s, x, y, d ) ) * double( rd( s, r ) );
-                            // e_a x X
-                            const int a1 = ( a + 1 ) % 3, a2 = ( a + 2 ) % 3;
-                            double w[3] = { 0, 0, 0 };
-                            w[a2] = X[a1];
-                            w[a1] = -X[a2];
-                            for ( int d = 0; d < 3; ++d )
-                            {
-                                zd( s, x, y, r, d ) = ScalarType( w[d] );
-                                fd( s, x, y, r, d ) = ScalarType( 0 );
-                            }
-                        } );
-                    Kokkos::fence();
-                }
-                // masked Jacobi-PCG: A_ff e = -(A z0)_f
-                linalg::apply( A, z, qq );
-                linalg::lincomb( rr, { ScalarType( -1 ) }, { qq } );
-                linalg::scale_in_place( rr, f );
-                const double r0n = std::sqrt( double( linalg::dot( rr, rr ) ) );
-                linalg::assign( ss, rr );
-                linalg::scale_in_place( ss, Dinv );
-                linalg::assign( pp, ss );
-                double rs = double( linalg::dot( rr, ss ) );
-                for ( int it = 0; it < kext && rs > 0; ++it )
-                {
-                    linalg::apply( A, pp, qq );
-                    linalg::scale_in_place( qq, f );
-                    const double pq = double( linalg::dot( pp, qq ) );
-                    if ( !( pq > 0 ) )
-                        break;
-                    const double al = rs / pq;
-                    linalg::lincomb( z, { ScalarType( 1 ), ScalarType( al ) }, { z, pp } );
-                    linalg::lincomb( rr, { ScalarType( 1 ), ScalarType( -al ) }, { rr, qq } );
-                    linalg::assign( ss, rr );
-                    linalg::scale_in_place( ss, Dinv );
-                    const double rs2 = double( linalg::dot( rr, ss ) );
-                    linalg::lincomb( pp, { ScalarType( 1 ), ScalarType( rs2 / rs ) }, { ss, pp } );
-                    rs = rs2;
-                }
-                const double r1n = std::sqrt( double( linalg::dot( rr, rr ) ) );
-                ext_red = std::max( ext_red, r0n > 0 ? r1n / r0n : 0.0 );
-                const double zn = std::sqrt( double( linalg::dot( z, z ) ) );
-                if ( zn > 0 )
-                    linalg::lincomb( z, { ScalarType( 1.0 / zn ) }, { z } );
-                blk_Z_.push_back( std::move( z ) );
-            }
-        }
-        const double t_ext = MPI_Wtime() - t0;
-        const int n = int( blk_Z_.size() );
-        Eigen::MatrixXd E( n, n ), G( n, n );
-        for ( int i = 0; i < n; ++i )
-        {
-            linalg::apply( A, blk_Z_[i], qq );
-            E.col( i ) = blk_dots_( qq );
-            G.col( i ) = blk_dots_( blk_Z_[i] );
-        }
-        int rkE = 0, rkG = 0;
-        const double t_E = MPI_Wtime() - t0;
-        blk_Einv_ = blk_pinv_( E, env_d( "S2_BLK_RTOL", 1e-12 ), rkE );
-        blk_Ginv_ = blk_pinv_( G, 1e-12, rkG );
-
-        cx_set_wrapper_();
-        blk_on_ = blk_wrap_set_;
-        Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( 0.5 * ( E + E.transpose() ) );
-        util::logroot << "CX6 blocks: " << nall_g << " stiff components, " << ntot << " >= " << minsz << " nodes, kept " << nsel
-                      << " (sizes" << sizes.str() << "), basis " << n << ", ext k " << kext << " (worst residual reduction "
-                      << ext_red << "), E rank " << rkE << " eig " << es.eigenvalues().minCoeff() << " .. "
-                      << es.eigenvalues().maxCoeff() << ", G rank " << rkG << ", mode " << blk_mode_ << ", on " << blk_on_
-                      << ", setup " << MPI_Wtime() - t0 << " s (bfs " << t_bfs << ", ext " << t_ext << ", E " << t_E << "), vonly " << blk_vonly_ << std::endl;
-    }
+}
 
     /// cx6 block coarse space (blk_*) and cx8 patch solves (pat_*) share one preconditioner wrapper:
     /// x = [patch pre] -> [blk pre] -> inner -> [blk post] -> [patch post].
@@ -4476,19 +3424,10 @@ class StokesContext
                     linalg::lincomb( x, { ScalarType( 1 ), ScalarType( 1 ) }, { x, t1 } );
                 }
 
-                
               };
-              if ( !pat_on_ || pat_mode_ == 0 )
-              {
-                  core( x, b );
+              core( x, b );
                   return;
-              }
-              util::Timer timer( "cx8_pat_apply" );
-              auto&       t1 = *pat_t1_;
-              auto&       t2 = *pat_t2_;
-
-              
-            } );
+} );
             blk_wrap_set_ = true;
         }
     }
@@ -4520,26 +3459,6 @@ class StokesContext
     linalg::VectorW1IsoW2W1< ScalarType >                m5_r_;
     Eigen::MatrixXd                                      m5_einv_;
     int                                                  m5_state_ = 0, m5_res_ = 1;
-    linalg::VectorW1IsoW2W1< ScalarType > m5_mk_( const char* n )
-    {
-        return linalg::VectorW1IsoW2W1< ScalarType >(
-            n, *domains_[velocity_level_], *domains_[pressure_level_], ownership_mask_[velocity_level_], ownership_mask_[pressure_level_] );
-    }
-    /// s11: out_i = zs[i] . v with fused multi-dots (chunks of 16, one allreduce per chunk)
-    Eigen::VectorXd m5_dots_( const std::vector< linalg::VectorW1IsoW2W1< ScalarType > >& zs,
-                              const linalg::VectorW1IsoW2W1< ScalarType >&                v )
-    {
-        const int       n   = int( zs.size() );
-        Eigen::VectorXd out = Eigen::VectorXd::Zero( n );
-        for ( int o = 0; o < n; o += 16 )
-        {
-            std::vector< const linalg::VectorW1IsoW2W1< ScalarType >* > xs;
-            for ( int i = o; i < std::min( n, o + 16 ); ++i )
-                xs.push_back( &zs[i] );
-            v.multi_dot( xs, out.data() + o );
-        }
-        return out;
-    }
 
     void m5_setup_()
     {
@@ -4549,98 +3468,8 @@ class StokesContext
         const char* er = terra::s20_env( "S2_MDEFL_ROT" );
         const char* ev_ = terra::s20_env( "S2_MDEFL_VSH" );
         m5_state_     = -1;
-        if ( ( !e || !*e ) && ( !er || !*er ) && ( !ev_ || !*ev_ ) )
-            return;
-        {
-            // s11 S2_MDEFL_GATE=fs: only with free slip on both shells; =t,R: additionally radius ratio r_min/r_max >= R
-            const char* eg = terra::s20_env( "S2_MDEFL_GATE" );
-
-        }
-        std::vector< std::tuple< std::string, int, int > > grp;
-        std::string s( e ? e : "" ), dir = s;
-        int         n = s.empty() ? 0 : 1;
-
-        
-        int rank = 0;
-        MPI_Comm_rank( MPI_COMM_WORLD, &rank );
-        for ( int k = 0; k < n; ++k )
-        {
-            m5_z_.push_back( m5_mk_( "m5z" ) );
-            m5_kz_.push_back( m5_mk_( "m5kz" ) );
-            auto&             z  = m5_z_.back();
-            const std::string fn = dir + "/ritz" + std::to_string( k ) + "_r" + std::to_string( rank ) + ".bin";
-            auto              hu = grid::create_mirror( z.block_1().grid_data() );
-            auto              hp = grid::create_mirror( z.block_2().grid_data() );
-            FILE*             f  = std::fopen( fn.c_str(), "rb" );
-            long              nu = 0, np = 0;
-            if ( !f || std::fread( &nu, sizeof nu, 1, f ) != 1 || std::fread( &np, sizeof np, 1, f ) != 1 || nu != long( hu.comp_[0].size() ) * 3 ||
-                 np != long( hp.size() ) )
-                Kokkos::abort( "S2_MDEFL: missing or mismatched vector file" );
-            for ( int d = 0; d < 3; ++d )
-                if ( std::fread( hu.comp_[d].data(), sizeof( *hu.comp_[d].data() ), hu.comp_[d].size(), f ) != hu.comp_[d].size() )
-                    Kokkos::abort( "S2_MDEFL: short read" );
-            if ( std::fread( hp.data(), sizeof( *hp.data() ), hp.size(), f ) != hp.size() )
-                Kokkos::abort( "S2_MDEFL: short read" );
-            std::fclose( f );
-            {
-                auto gu = z.block_1().grid_data();
-                auto gp = z.block_2().grid_data();
-                grid::deep_copy( gu, hu );
-                grid::deep_copy( gp, hp );
-                Kokkos::fence();
-            }
-            linalg::apply( *K_, z, m5_kz_.back() );
-        }
-        const int nr0 = n;
-
-        // search2 CLEAN-S s11: S2_MDEFL_VSH=types (subset of "T1,T2,C1,C2"), S2_MDEFL_VNODES=t0,t1,.. (radial hat peaks,
-        // relative height), S2_MDEFL_TOP=1: last hat keeps the surface value. Tangential VSH fields x hats (vsh_deflation_field).
-        // s12 S2_MDEFL_THIN=h,TYPES: thin shells ((r_max - r_min) / r_max <= h) use TYPES and S2_MDEFL_THIN_VNODES instead
-        const char* en_thin = nullptr;
-
-        
-        Eigen::MatrixXd E( n, n );
-        if ( n > 0 && m5_z_[0].multi_gs_available() )
-            for ( int j = 0; j < n; ++j )
-                E.col( j ) = m5_dots_( m5_z_, m5_kz_[j] );
-        else
-            for ( int i = 0; i < n; ++i )
-                for ( int j = 0; j < n; ++j )
-                    E( i, j ) = double( linalg::dot( m5_z_[i], m5_kz_[j] ) );
-
-        s15_mode_ = terra::s20_env( "S2_MDEFL_SAFE" ) ? std::atoi( terra::s20_env( "S2_MDEFL_SAFE" ) ) : 0;
-        s15_log_  = terra::s20_env( "S2_MDEFL_SAFELOG" ) ? std::atoi( terra::s20_env( "S2_MDEFL_SAFELOG" ) ) : 0;
-        if ( const char* ea = terra::s20_env( "S2_MDEFL_AGATE" ) )
-        {
-            s15_ga_ = std::atof( ea );
-            s15_gn_ = std::strchr( ea, ',' ) ? std::atoi( std::strchr( ea, ',' ) + 1 ) : 2;
-        }
-
-        {
-            // pseudo-inverse (rotation-like combinations are near the free-slip null space)
-            const double rt = terra::s20_env( "S2_MDEFL_RTOL" ) ? std::atof( terra::s20_env( "S2_MDEFL_RTOL" ) ) : 1e-8;
-            Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( 0.5 * ( E + E.transpose() ) );
-            const Eigen::VectorXd ev = es.eigenvalues();
-            const double          mx = ev.cwiseAbs().maxCoeff();
-            Eigen::VectorXd       iv( n );
-            int                   rk = 0;
-            for ( int i = 0; i < n; ++i )
-            {
-                iv( i ) = std::abs( ev( i ) ) > rt * mx ? 1.0 / ev( i ) : 0.0;
-                rk += iv( i ) != 0.0;
-            }
-            m5_einv_ = terra::s20_env( "S2_MDEFL_LU" ) ? Eigen::MatrixXd( E.fullPivLu().inverse() )
-                                                    : Eigen::MatrixXd( es.eigenvectors() * iv.asDiagonal() * es.eigenvectors().transpose() );
-            util::logroot << "[m5] E rank " << rk << " of " << n << ", eig min/max " << ev.minCoeff() << " / " << ev.maxCoeff() << std::endl;
-        }
-        m5_r_    = m5_mk_( "m5r" );
-        m5_state_ = 1;
-        Kokkos::fence();
-        util::logroot << "[s12] MDEFL setup wall " << std::chrono::duration< double >( std::chrono::steady_clock::now() - t12_0 ).count()
-                      << " s" << std::endl;
-        util::logroot << "[m5] S2_MDEFL " << n << " vectors from " << dir << ", res " << m5_res_ << ", E(0,0) " << E( 0, 0 )
-                      << ", |E - E^T| " << ( E - E.transpose() ).norm() << std::endl;
-    }
+        return;
+}
     // s14 S2_MDEFL_OUTER=N: the MDEFL coarse vectors (S2_MDEFL_VSH etc., same gates) are moved out of the cycle into the
     // outer FGMRES as fixed augmentation columns. Setup once: Z' = Z C with C = U L^-1/2 from K Z^T K Z = U L U^T
     // (eigenvalues below S2_MDEFL_OUTER_RTOL * max dropped), so K Z' is orthonormal; at most N columns kept.
@@ -4651,39 +3480,8 @@ class StokesContext
     {
         if ( m5_state_ == 0 )
             m5_setup_();
-        if ( m5_state_ < 0 )
-            return;
-        util::Timer     t( "m5_mdefl" );
-        const int       n = int( m5_z_.size() );
-        Eigen::VectorXd c( n );
-        const bool fast = x.multi_gs_available();
-        for ( int i = 0; i < n; ++i )
-                c( i ) = double( linalg::dot( m5_z_[i], b ) ) - double( linalg::dot( m5_kz_[i], x ) );
-        Eigen::VectorXd y = m5_einv_ * c;
-
-        // s12 S2_MDEFL_SPLIT=N: for the first N corrections print |r_u|, |r_p| before and after (one extra K apply each)
-        static int nsplit = terra::s20_env( "S2_MDEFL_SPLIT" ) ? std::atoi( terra::s20_env( "S2_MDEFL_SPLIT" ) ) : 0;
-        static int csplit = 0;
-        const bool split  = m5_res_ && csplit < nsplit;
-        double     su0 = 0, sp0 = 0;
-
-        if ( fast )
-            for ( int o = 0; o < n; o += 16 )
-            {
-                std::vector< double >                                        cc;
-                std::vector< const linalg::VectorW1IsoW2W1< ScalarType >* > xs;
-                for ( int i = o; i < std::min( n, o + 16 ); ++i )
-                {
-                    cc.push_back( y( i ) );
-                    xs.push_back( &m5_z_[i] );
-                }
-                x.multi_axpy( cc, xs );
-            }
-        else
-            for ( int i = 0; i < n; ++i )
-                linalg::lincomb( x, { 1.0, y( i ) }, { x, m5_z_[i] } );
-
-    }
+        return;
+}
 
     void cx2_setup_( const bool gate )
     {

@@ -146,8 +146,6 @@ inline Result< SweepParameters > extract_sweep_parameters( std::vector< char* >&
             continue;
         }
 
-        
-
         if ( arg == "--sweep-assess" )
         {
             sweep.assess = true;

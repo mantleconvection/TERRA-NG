@@ -271,54 +271,8 @@ class FGMRES
         const int        ritz_store = std::min( ritz_aug, static_cast< int >( aug_.size() ) );
 
         auto ritz_report = [&]( const int m, const int its, const bool store ) {
-            if ( ( !ritz_cb_ && !store ) || m < 4 )
-                return;
-            using MatD          = Eigen::MatrixXd;
-            const MatD    Hm    = H0.topLeftCorner( m, m ).template cast< double >();
-            const double  hm    = double( H0( m, m - 1 ) );
-            Eigen::VectorXd em  = Eigen::VectorXd::Zero( m );
-            em( m - 1 )         = 1;
-            const Eigen::VectorXd fv = Hm.transpose().fullPivLu().solve( em );
-            MatD                  Gm = Hm;
-            Gm.col( m - 1 ) += hm * hm * fv;
-            Eigen::EigenSolver< MatD > es( Gm );
-            const auto                 ev = es.eigenvalues();
-            const auto                 EV = es.eigenvectors();
-            std::vector< int >         idx( m );
-            for ( int i = 0; i < m; ++i )
-                idx[i] = i;
-            std::sort( idx.begin(), idx.end(), [&]( int a, int c ) { return std::abs( ev( a ) ) < std::abs( ev( c ) ); } );
-
-            
-            {
-                std::ostringstream os;
-                os << "[ritz] it " << its << " m " << m << " smallest |theta|:";
-                for ( int i = 0; i < std::min( m, 10 ); ++i )
-                    { os << " " << ev( idx[i] ).real(); if ( ev( idx[i] ).imag() != 0 ) os << "%" << ev( idx[i] ).imag() << "i"; }
-                os << " | largest " << std::abs( ev( idx[m - 1] ) );
-                util::logroot << os.str() << std::endl;
-            }
-            int shown = 0;
-            for ( int q = 0; q < m && shown < ritz_n_; ++q )
-            {
-                const int k = idx[q];
-                if ( ev( k ).imag() < 0 )
-                    continue;
-                Eigen::VectorXd y = EV.col( k ).real();
-                if ( y.norm() == 0 )
-                    y = EV.col( k ).imag();
-                y /= y.norm();
-                auto& xk = tmp_[idxAcc];
-                assign( xk, 0 );
-                for ( int i = 0; i < m; ++i )
-                    lincomb( xk, { 1.0, y( i ) }, { xk, tmp_[offZ + i] } );
-                std::ostringstream os;
-                os << "it" << its << " ritz" << shown << " theta " << ev( k ).real() << ( ev( k ).imag() != 0 ? "+i" : "" )
-                   << ( ev( k ).imag() != 0 ? std::to_string( ev( k ).imag() ) : "" );
-                ritz_cb_( xk, os.str() );
-                ++shown;
-            }
-        };
+            return;
+};
 
         int total_iters = 0;
         int bd_consec   = 0; // consecutive restart cycles ended by a breakdown / stagnation (s10 guard)
@@ -395,13 +349,6 @@ class FGMRES
                 }
                 if ( row_scale_ )
                     scale_in_place( w, *row_scale_ );
-                if ( ndef > 0 )
-                {
-                    std::vector< double > ec( std::max( 1, qdef ) );
-                    def_project( w, ec.data() );
-                    for ( int i = 0; i < qdef; ++i )
-                        Edef( i, j ) = ec[i];
-                }
 
                 ScalarType h_jp1j;
                 {
@@ -609,7 +556,6 @@ class FGMRES
                 }
             }
 
-            
             // Update solution: x += sum_{i=0}^{inner_its-1} y_i * z_i.
             // Fused: accumulate two directions per kernel directly into x (3-input lincomb
             // x = 1*x + y_i z_i + y_{i+1} z_{i+1}), avoiding the separate accumulator and its

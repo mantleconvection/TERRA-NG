@@ -101,20 +101,8 @@ class Multigrid
     template < typename OpT >
     void s2_lvdiag_( OpT& Ac, int l )
     {
-        if ( !s2_lvdiag_on_() )
-            return;
-        const double q  = double( dot( tmp_r_[l], tmp_e_[l] ) );
-        apply( Ac, tmp_e_[l], tmp_[l] );
-        const double ea = double( dot( tmp_e_[l], tmp_[l] ) );
-        const double rho = ea / q;
-        auto& d = s2_diag_[l];
-        d.calls++;
-
-        
-
-        
-
-    }
+        return;
+}
     bool transfer_proj_both_ = false;
     ScalarType relative_residual_threshold_;  ///< Relative residual threshold for stopping.
 
@@ -145,10 +133,6 @@ class Multigrid
         for ( auto& s : smoothers_post_ )
             s.refresh_max_eigenvalue_estimate_in_next_solve();
     }
-
-    /// The caller guarantees x == 0 on entry of every solve: the first finest-level pre-smoothing step
-    /// skips its operator application.
-    void set_zero_initial_guess( const bool on ) { zero_initial_guess_ = on; }
 
     /// @brief Construct a multigrid solver.
     ///

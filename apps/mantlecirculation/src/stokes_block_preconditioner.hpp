@@ -79,11 +79,6 @@ class SchurChebyshevPreconditioner
         bool                                                                     enabled = true;
     };
 
-    const std::shared_ptr< Base >& base() const { return base_; }
-
-    /// x = P b (the base preconditioner without the Chebyshev / exact iteration), for diagnostics.
-    void apply_base( SolutionVectorType& x, const SolutionVectorType& b ) { solve_base( x, b ); }
-
     /// The viscosity changed: estimate the Chebyshev bound again in the next call (if requested).
     void reset_chebyshev_estimate()
     {
@@ -120,22 +115,8 @@ class SchurChebyshevPreconditioner
     /// g with no non-constant part leaves alpha to the first preconditioner input.
     void calibrate_laplacian_weight( const SolutionVectorType& g )
     {
-        if ( !laplacian_ || laplacian_->alpha != 0 || !chebyshev_ )
-            return;
-        auto&            l    = *laplacian_;
-        auto&            c    = *chebyshev_;
-        const ScalarType mean = linalg::dot( g, c.ones ) / linalg::dot( c.ones, c.ones );
-        linalg::lincomb( c.r, { 1.0, -mean }, { g, c.ones } );
-        linalg::assign( l.t, c.r );
-        linalg::scale_in_place( l.t, inverse_lumped_ );
-        l.solve( c.z, c.r );
-        const ScalarType bm = linalg::dot( c.r, l.t );
-        const ScalarType bl = linalg::dot( c.r, c.z );
-
-        l.alpha = l.weight * bm / bl;
-        util::logroot << "Schur preconditioner: b^T M^-1 b / b^T L^-1 b = " << bm / bl << " (continuity right-hand side), alpha = "
-                      << l.alpha << std::endl;
-    }
+        return;
+}
 
     void solve_impl( OperatorType& M, SolutionVectorType& x, const RHSVectorType& b )
     {
@@ -148,74 +129,12 @@ class SchurChebyshevPreconditioner
     void solve_base( SolutionVectorType& x, const RHSVectorType& b )
     {
 
-        if ( !laplacian_ )
-        {
-            linalg::assign( x, b );
+        linalg::assign( x, b );
             linalg::scale_in_place( x, inverse_lumped_ );
             return;
-        }
-        auto& l = *laplacian_;
-        linalg::assign( l.t, b );
-        linalg::scale_in_place( l.t, inverse_lumped_ );
-        l.solve( x, b );
-
-        linalg::lincomb( x, { ScalarType( 1 ), l.alpha }, { l.t, x } );
-    }
+}
 
   public:
-    /// agent S: eigenvalues of a symmetric tridiagonal matrix (diagonal d, off-diagonal e[0..n-2]), implicit QL.
-    static std::vector< double > tridiagonal_eigenvalues( std::vector< double > d, std::vector< double > e )
-    {
-        const int n = static_cast< int >( d.size() );
-        e.resize( n, 0.0 );
-        for ( int l = 0; l < n; l++ )
-        {
-            int iter = 0, m;
-            do
-            {
-                for ( m = l; m < n - 1; m++ )
-                {
-                    const double dd = std::abs( d[m] ) + std::abs( d[m + 1] );
-                    if ( std::abs( e[m] ) <= 1e-15 * dd )
-                        break;
-                }
-                if ( m != l )
-                {
-                    if ( iter++ == 60 )
-                        break;
-                    double g = ( d[l + 1] - d[l] ) / ( 2.0 * e[l] );
-                    double r = std::hypot( g, 1.0 );
-                    g        = d[m] - d[l] + e[l] / ( g + ( g >= 0 ? std::abs( r ) : -std::abs( r ) ) );
-                    double s = 1.0, c = 1.0, p = 0.0;
-                    int    i;
-                    for ( i = m - 1; i >= l; i-- )
-                    {
-                        double f = s * e[i], bb = c * e[i];
-                        e[i + 1] = ( r = std::hypot( f, g ) );
-                        if ( r == 0.0 )
-                        {
-                            d[i + 1] -= p;
-                            e[m] = 0.0;
-                            break;
-                        }
-                        s        = f / r;
-                        c        = g / r;
-                        g        = d[i + 1] - p;
-                        r        = ( d[i] - g ) * s + 2.0 * c * bb;
-                        d[i + 1] = g + ( p = s * r );
-                        g        = c * r - bb;
-                    }
-                    if ( r == 0.0 && i >= l )
-                        continue;
-                    d[l] -= p;
-                    e[l] = g;
-                    e[m] = 0.0;
-                }
-            } while ( m != l );
-        }
-        std::sort( d.begin(), d.end() );
-        return d;
-    }
 
     std::shared_ptr< Exact >     exact_;
     std::shared_ptr< Base >      base_;
@@ -408,9 +327,7 @@ class VelocityDeflation
         const auto rg = r.grid_data();
         auto       Zb = Zb_;
         auto       Wb = Wb_;
-        if ( float_z_ || skip_residual_ )
-        {
-            auto       Zf   = Zf_;
+        auto       Zf   = Zf_;
             const bool fz   = float_z_;
             const bool skip = skip_residual_;
             Kokkos::parallel_for(
@@ -434,26 +351,7 @@ class VelocityDeflation
                 } );
             Kokkos::fence();
             return;
-        }
-        Kokkos::parallel_for(
-            "deflation_update",
-            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                { 0, 0, 0, 0 }, { xg.extent( 0 ), xg.extent( 1 ), xg.extent( 2 ), xg.extent( 3 ) } ),
-            KOKKOS_LAMBDA( int sd, int xx, int y, int rr ) {
-                for ( int cc = 0; cc < 3; cc++ )
-                {
-                    double ax = 0, ar = 0;
-                    for ( int i = 0; i < m; i++ )
-                    {
-                        ax += cd( i ) * Zb( 3 * i + cc, sd, xx, y, rr );
-                        ar += cd( i ) * Wb( 3 * i + cc, sd, xx, y, rr );
-                    }
-                    xg( sd, xx, y, rr, cc ) += ax;
-                    rg( sd, xx, y, rr, cc ) -= ar;
-                }
-            } );
-        Kokkos::fence();
-    }
+}
 
   private:
     using Big   = Kokkos::View< ScalarType***** >;
@@ -581,8 +479,6 @@ class VelocityDeflation
         if ( float_z_ && Zf_.extent( 0 ) != static_cast< size_t >( 3 * m ) )
             Zf_ = BigF( "deflation_Zf", 3 * m, g.extent( 0 ), g.extent( 1 ), g.extent( 2 ), g.extent( 3 ) );
 
-        
-
         std::vector< double > G( m * m, 0.0 );
         for ( int j = 0; j < m; j++ )
         {
@@ -679,47 +575,6 @@ class GCRDeflatedVelocityPrec : public linalg::solvers::VelocityPrecHandle< Visc
     using ScalarType = typename VectorType::ScalarType;
     using MakeVector = std::function< VectorType( const std::string& ) >;
 
-    GCRDeflatedVelocityPrec( std::shared_ptr< Base > base, const int steps, const MakeVector& make )
-    : base_( std::move( base ) )
-    , steps_( steps )
-    , make_( make )
-    , r_( make( "vel_gcr_r" ) )
-    {
-        for ( int i = 0; i < steps; i++ )
-        {
-            Z_.push_back( make( "vel_gcr_Z" ) );
-            Q_.push_back( make( "vel_gcr_Q" ) );
-        }
-    }
-
-    void solve_impl( ViscousT& A, VectorType& x, const VectorType& b ) override
-    {
-        linalg::assign( r_, b );
-        linalg::assign( x, ScalarType( 0 ) );
-        for ( int i = 0; i < steps_; ++i )
-        {
-            linalg::assign( Z_[i], ScalarType( 0 ) );
-            base_->solve_impl( A, Z_[i], r_ );
-            linalg::apply( A, Z_[i], Q_[i] );
-            for ( int j = 0; j < i; ++j )
-            {
-                const ScalarType h = linalg::dot( Q_[i], Q_[j] );
-                linalg::lincomb( Q_[i], { 1.0, -h }, { Q_[i], Q_[j] } );
-                linalg::lincomb( Z_[i], { 1.0, -h }, { Z_[i], Z_[j] } );
-            }
-            const ScalarType nq = std::sqrt( linalg::dot( Q_[i], Q_[i] ) );
-            if ( !( nq > std::numeric_limits< ScalarType >::min() ) || !std::isfinite( nq ) )
-                break;
-            linalg::lincomb( Q_[i], { 1.0 / nq }, { Q_[i] } );
-            linalg::lincomb( Z_[i], { 1.0 / nq }, { Z_[i] } );
-            const ScalarType a = linalg::dot( r_, Q_[i] );
-            linalg::lincomb( x, { 1.0, a }, { x, Z_[i] } );
-            linalg::lincomb( r_, { 1.0, -a }, { r_, Q_[i] } );
-        }
-        if ( deflation_ )
-            deflation_->correct( A, x, r_ );
-    }
-
   private:
     std::shared_ptr< Base >                          base_;
     int                                              steps_;
@@ -739,62 +594,6 @@ class ExactVelocityPrec : public linalg::solvers::VelocityPrecHandle< ViscousT >
     using VectorType = linalg::SrcOf< ViscousT >;
     using ScalarType = typename VectorType::ScalarType;
     using MakeVector = std::function< VectorType( const std::string& ) >;
-
-    ExactVelocityPrec(
-        std::shared_ptr< Base >                   base,
-        const ScalarType                          tolerance,
-        const int                                 max_iterations,
-        const MakeVector&                         make,
-        std::function< void( VectorType& ) >      project,
-        const std::string&                        tag )
-    : base_( std::move( base ) )
-    , tol_( tolerance )
-    , max_its_( max_iterations )
-    , project_( std::move( project ) )
-    , tag_( tag )
-    , r_( make( "vel_exact_r" ) )
-    , z_( make( "vel_exact_z" ) )
-    , p_( make( "vel_exact_p" ) )
-    , q_( make( "vel_exact_q" ) )
-    {}
-
-    void solve_impl( ViscousT& A, VectorType& x, const VectorType& b ) override
-    {
-        linalg::assign( r_, b );
-        if ( project_ )
-            project_( r_ );
-        linalg::assign( x, ScalarType( 0 ) );
-        const ScalarType r0 = std::sqrt( linalg::dot( r_, r_ ) );
-        int              it = 0;
-        if ( r0 > 0 )
-        {
-            linalg::assign( z_, ScalarType( 0 ) );
-            base_->solve_impl( A, z_, r_ );
-            linalg::assign( p_, z_ );
-            ScalarType rz = linalg::dot( r_, z_ );
-            for ( it = 1; it <= max_its_; ++it )
-            {
-                linalg::apply( A, p_, q_ );
-                const ScalarType a = rz / linalg::dot( p_, q_ );
-                linalg::lincomb( x, { 1.0, a }, { x, p_ } );
-                linalg::lincomb( r_, { 1.0, -a }, { r_, q_ } );
-                if ( project_ )
-                    project_( r_ );
-                if ( std::sqrt( linalg::dot( r_, r_ ) ) <= tol_ * r0 )
-                    break;
-                linalg::assign( z_, ScalarType( 0 ) );
-                base_->solve_impl( A, z_, r_ );
-                const ScalarType rz_new = linalg::dot( r_, z_ );
-                linalg::lincomb( p_, { 1.0, rz_new / rz }, { z_, p_ } );
-                rz = rz_new;
-            }
-        }
-        total_ += std::min( it, max_its_ );
-        calls_++;
-        if ( !tag_.empty() )
-            util::logroot << tag_ << ": " << std::min( it, max_its_ ) << " PCG steps (mean " << double( total_ ) / calls_
-                          << ")" << std::endl;
-    }
 
   private:
     std::shared_ptr< Base >              base_;

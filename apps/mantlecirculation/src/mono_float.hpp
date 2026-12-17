@@ -230,9 +230,7 @@ class MonoLowPrec
             const char* e = terra::s20_env( "TERRA_MONOF_FUSED" );
             return !e || std::atoi( e ) != 0;
         }();
-        if ( fused )
-        {
-            for ( int d = 0; d < 3; ++d )
+        for ( int d = 0; d < 3; ++d )
                 convert_scale_( b.block_1().grid_data().comp_[d], bf_.block_1().grid_data().comp_[d], 1.0 / ( s_ * c ) );
             convert_scale_( b.block_2().grid_data(), bf_.block_2().grid_data(), 1.0 / c );
             mono_->apply( xf_, bf_ );
@@ -241,17 +239,7 @@ class MonoLowPrec
             convert_scale_( xf_.block_2().grid_data(), x.block_2().grid_data(), s_ * c );
             kernels::common::vec_fence();
             return;
-        }
-        kernels::common::copy_convert( b.block_1().grid_data(), bf_.block_1().grid_data() );
-        kernels::common::copy_convert( b.block_2().grid_data(), bf_.block_2().grid_data() );
-        lincomb_( bf_.block_1(), 1.0 / ( s_ * c ) );
-        lincomb_( bf_.block_2(), 1.0 / c );
-        mono_->apply( xf_, bf_ );
-        kernels::common::copy_convert( xf_.block_1().grid_data(), x.block_1().grid_data() );
-        kernels::common::copy_convert( xf_.block_2().grid_data(), x.block_2().grid_data() );
-        linalg::lincomb( x.block_1(), { c }, { x.block_1() } );
-        linalg::lincomb( x.block_2(), { s_ * c }, { x.block_2() } );
-    }
+}
 
     /// dst = DT( src * a ), elementwise on a 4D view (one kernel instead of convert + scale).
     template < typename SV, typename DV >
@@ -354,38 +342,8 @@ class MonoLowPrec
 
     void convert_q0_()
     {
-        if ( !q0_src_ )
-            return;
-        q0_f_.resize( num_levels_ );
-        for ( int l = 0; l < num_levels_ - 1 && l < static_cast< int >( q0_src_->size() ); ++l )
-        {
-            if ( l > q0_max_l_ )
-                continue;
-            const auto src = ( *q0_src_ )[l];
-            if ( src.extent( 0 ) == 0 )
-                continue;
-            if ( q0_f_[l].extent( 0 ) != src.extent( 0 ) || q0_f_[l].extent( 1 ) != src.extent( 1 ) ||
-                 q0_f_[l].extent( 3 ) != src.extent( 3 ) )
-                q0_f_[l] = grid::Grid4DDataScalar< F >(
-                    "mono_f_q0_" + std::to_string( l ), src.extent( 0 ), src.extent( 1 ), src.extent( 2 ), src.extent( 3 ) );
-            auto         dst = q0_f_[l];
-            const double is  = 1.0 / s_;
-            Kokkos::parallel_for(
-                "mono_f_q0_convert",
-                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
-                    { 0, 0, 0, 0 },
-                    { static_cast< long >( src.extent( 0 ) ),
-                      static_cast< long >( src.extent( 1 ) ),
-                      static_cast< long >( src.extent( 2 ) ),
-                      static_cast< long >( src.extent( 3 ) ) } ),
-                KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
-                    dst( s, x, y, r ) = static_cast< F >( src( s, x, y, r ) * is );
-                } );
-            A_c_f_[l].set_q0_coefficient_field( q0_f_[l] );
-        }
-        Kokkos::fence();
-        util::logroot << "Mono (" << sizeof( F ) << "-byte): Q0 coarse viscosity on levels <= " << q0_max_l_ << std::endl;
-    }
+        return;
+}
 
     void set_penalties_()
     {
