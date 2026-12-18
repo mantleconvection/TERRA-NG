@@ -6,6 +6,7 @@
 #include "fe/wedge/kernel_helpers.hpp"
 #include "grid/grid_types.hpp"
 #include "grid/shell/spherical_shell.hpp"
+#include "grid_hierarchy.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
 #include "mpi/mpi.hpp"
 #include "parameters.hpp"
@@ -119,14 +120,15 @@ inline ScalarType compute_boundary_heat_flux_integral(
 }
 
 /// @brief Compute heatflow integrals at the top (surface) and bottom (CMB) boundary and log with optional dimensionalisation.
-inline std::pair< ScalarType, ScalarType > compute_heatflow(
-    const grid::shell::DistributedDomain&                           domain,
-    const linalg::VectorW1Scalar< ScalarType >&                     T,
-    const grid::Grid3DDataVec< ScalarType, 3 >&                     coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >&                     coords_radii,
-    const grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag >& boundary_mask,
-    const grid::Grid4DDataScalar< grid::NodeOwnershipFlag >&        ownership_mask )
+inline std::pair< ScalarType, ScalarType >
+    compute_heatflow( const GridLevel< ScalarType >& grid_level, const linalg::VectorW1Scalar< ScalarType >& T )
 {
+    const auto& domain         = grid_level.get_domain();
+    const auto& coords_shell   = grid_level.coords_shell;
+    const auto& coords_radii   = grid_level.coords_radii;
+    const auto& boundary_mask  = grid_level.boundary_mask;
+    const auto& ownership_mask = grid_level.ownership_mask;
+
     const ScalarType heatflow_surface = compute_boundary_heat_flux_integral(
         domain, T.grid_data(), coords_shell, coords_radii, boundary_mask, ownership_mask, /*at_surface=*/true );
     const ScalarType heatflow_cmb = compute_boundary_heat_flux_integral(
@@ -170,17 +172,14 @@ inline ScalarType compute_nusselt(
 /// are not shared between ranks (only nodes are), so each rank's contribution
 /// is a partition of the global volume integral; the two partial sums are
 /// MPI_Allreduce'd before the final ratio.
-inline ScalarType compute_v_rms(
-    const grid::shell::DistributedDomain&       domain,
-    const linalg::VectorW1Vec< ScalarType, 3 >& velocity,
-    const grid::Grid3DDataVec< ScalarType, 3 >& coords_shell,
-    const grid::Grid2DDataScalar< ScalarType >& coords_radii )
+inline ScalarType
+    compute_v_rms( const GridLevel< ScalarType >& grid_level, const linalg::VectorW1Vec< ScalarType, 3 >& velocity )
 {
     using namespace fe::wedge;
 
     const auto u_data   = velocity.grid_data();
-    const auto grid_lat = coords_shell;
-    const auto radii_v  = coords_radii;
+    const auto grid_lat = grid_level.coords_shell;
+    const auto radii_v  = grid_level.coords_radii;
 
     constexpr int num_q = quadrature::quad_felippa_3x2_num_quad_points;
 
@@ -189,7 +188,7 @@ inline ScalarType compute_v_rms(
 
     Kokkos::parallel_reduce(
         "v_rms_volume_int",
-        grid::shell::local_domain_md_range_policy_cells( domain ),
+        grid::shell::local_domain_md_range_policy_cells( grid_level.get_domain() ),
         KOKKOS_LAMBDA( int id, int xc, int yc, int rc, ScalarType& acc_u2, ScalarType& acc_V ) {
             dense::Vec< ScalarType, 3 > wedge_phy_surf[num_wedges_per_hex_cell][num_nodes_per_wedge_surface] = {};
             wedge_surface_physical_coords( wedge_phy_surf, grid_lat, id, xc, yc );
