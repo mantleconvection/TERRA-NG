@@ -11,3 +11,5 @@ endfunction()
 
 add_terra_physics_benchmark(benchmark_convection_shell_isovisc_ns_ns)
 
+
+add_terra_physics_benchmark(sph_test_driver)
