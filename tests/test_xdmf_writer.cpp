@@ -5,9 +5,9 @@
 
 #include "terra/grid/shell/spherical_shell.hpp"
 #include "terra/io/xdmf.hpp"
+#include "terra/kernels/common/grid_operations.hpp"
 #include "util/filesystem.hpp"
 #include "util/init.hpp"
-#include "terra/kernels/common/grid_operations.hpp"
 
 using terra::kernels::common::lincomb;
 using terra::kernels::common::sum_of_absolutes;
@@ -140,8 +140,8 @@ int main( int argc, char** argv )
         terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
         RankInterpolator( subdomain_shell_coords, subdomain_radii, rank ) );
 
-    // for ( int i = 1; i < 2; ++i )
-    const int i = 1;
+    const int num_steps = 5;
+    for ( int i = 0; i < num_steps; ++i )
     {
         Kokkos::parallel_for(
             "some_interpolation",
@@ -153,7 +153,7 @@ int main( int argc, char** argv )
             terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
             SomeInterpolator( subdomain_shell_coords, subdomain_radii, data_scalar_extra.grid_data(), 0.25 * i ) );
 
-	Kokkos::parallel_for(
+        Kokkos::parallel_for(
             "some_interpolation",
             terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
             SomeVecInterpolator( subdomain_shell_coords, subdomain_radii, data_vec.grid_data(), 0.1 * i ) );
@@ -164,13 +164,18 @@ int main( int argc, char** argv )
     Kokkos::parallel_for(
         "some_interpolation_extra",
         terra::grid::shell::local_domain_md_range_policy_nodes( domain ),
-        SomeInterpolator( subdomain_shell_coords, subdomain_radii, data_scalar_extra.grid_data(), 0.1 * i ) );
-	
-    lincomb(data_scalar_extra.grid_data(), 0.0, 1.0, data_scalar.grid_data(), -1.0, data_scalar_extra.grid_data());
+        SomeInterpolator(
+            subdomain_shell_coords, subdomain_radii, data_scalar_extra.grid_data(), 0.1 * ( num_steps - 1 ) ) );
 
-    double sum_test = sum_of_absolutes(data_scalar_extra.grid_data());
+    lincomb( data_scalar_extra.grid_data(), 0.0, 1.0, data_scalar.grid_data(), -1.0, data_scalar_extra.grid_data() );
 
-    terra::util::logroot << "sum_test = " << sum_test << std::endl;
+    double sum_test = sum_of_absolutes( data_scalar_extra.grid_data() );
+
+    if ( sum_test > 0.0 )
+    {
+        terra::util::logroot << "sum_test = " << sum_test << std::endl;
+        Kokkos::abort( "sum_test not zero; this points to problems with buffer management in XDMFOutput!" );
+    }
 
     return 0;
 }
