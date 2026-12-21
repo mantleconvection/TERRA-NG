@@ -15,6 +15,21 @@ namespace terra::io {
 
 static constexpr int32_t checkpoint_version = 2;
 
+/// A class to manage and provide data buffers on the host for I/O
+///
+/// The HostBufferManager class primarily provides the method obtain_buffer().
+/// Its behaviour depends on the fact, if device views are directly accessible
+/// on the host side or not.
+///
+/// In the former case the method will simply return the device view (Grid4DDataScalar
+/// or Grid4DDataVec) it was called with. In the latter case it will return a host
+/// buffer which can then be used to perform a deep copy from the device to the host.
+///
+/// In order to preserve memory in the latter case the class internally manages a
+/// maximum of three buffers on the host. In the case of Grid4DDataScalar the first
+/// of these buffers is allocated and returned. For Grid4DDataVec all three buffers
+/// are allocated and returned as Grid4DDataVec< InputScalarDataType, 3 >::host_mirror_type.
+/// Buffers are only allocated once, though, and re-used for all invocations of obtain_buffer().
 class HostBufferManager
 {
   public:
@@ -34,22 +49,22 @@ class HostBufferManager
         else if constexpr ( std::is_same_v< InputScalarDataType, double > )
         {
             // check if a buffer was allocated on host
-            if ( !host_buffer_scalar_double_.has_value() )
+            if ( !host_buffers_double_[0].has_value() )
             {
-                host_buffer_scalar_double_ = grid::create_mirror( device_data );
+                host_buffers_double_[0] = grid::create_mirror( device_data );
             }
 
-            return host_buffer_scalar_double_.value();
+            return host_buffers_double_[0].value();
         }
         else
         {
             // check if a buffer was allocated on host
-            if ( !host_buffer_scalar_float_.has_value() )
+            if ( !host_buffers_float_[0].has_value() )
             {
-                host_buffer_scalar_float_ = grid::create_mirror( device_data );
+                host_buffers_float_[0] = grid::create_mirror( device_data );
             }
 
-            return host_buffer_scalar_float_.value();
+            return host_buffers_float_[0].value();
         }
     }
 
@@ -71,7 +86,19 @@ class HostBufferManager
             // check if a buffer was allocated on host
             if ( !host_buffer_vec_double_.has_value() )
             {
-                host_buffer_vec_double_ = grid::create_mirror( device_data );
+                for ( int d = 0; d < 3; ++d )
+                {
+                    if ( !host_buffers_double_[d].has_value() )
+                    {
+                        host_buffers_double_[d] = grid::create_mirror( device_data.comp_[d] );
+                    }
+                }
+                grid::Grid4DDataVec< double, 3 >::host_mirror_type aux;
+                aux.comp_[0] = host_buffers_double_[0].value();
+                aux.comp_[1] = host_buffers_double_[1].value();
+                aux.comp_[2] = host_buffers_double_[2].value();
+
+                host_buffer_vec_double_ = aux;
             }
 
             return host_buffer_vec_double_.value();
@@ -81,7 +108,19 @@ class HostBufferManager
             // check if a buffer was allocated on host
             if ( !host_buffer_vec_float_.has_value() )
             {
-                host_buffer_vec_float_ = grid::create_mirror( device_data );
+                for ( int d = 0; d < 3; ++d )
+                {
+                    if ( !host_buffers_float_[d].has_value() )
+                    {
+                        host_buffers_float_[d] = grid::create_mirror( device_data.comp_[d] );
+                    }
+                }
+                grid::Grid4DDataVec< float, 3 >::host_mirror_type aux;
+                aux.comp_[0] = host_buffers_float_[0].value();
+                aux.comp_[1] = host_buffers_float_[1].value();
+                aux.comp_[2] = host_buffers_float_[2].value();
+
+                host_buffer_vec_float_ = aux;
             }
 
             return host_buffer_vec_float_.value();
@@ -89,9 +128,10 @@ class HostBufferManager
     }
 
   private:
-    // just a single mirror for buffering during write
-    std::optional< grid::Grid4DDataScalar< double >::host_mirror_type > host_buffer_scalar_double_;
-    std::optional< grid::Grid4DDataScalar< float >::host_mirror_type >  host_buffer_scalar_float_;
+    // just a single mirror for buffering during write (three components, if we have vector fields)
+    std::array< std::optional< grid::Grid4DDataScalar< double >::host_mirror_type >, 3 > host_buffers_double_;
+    std::array< std::optional< grid::Grid4DDataScalar< float >::host_mirror_type >, 3 >  host_buffers_float_;
+
     std::optional< grid::Grid4DDataVec< double, 3 >::host_mirror_type > host_buffer_vec_double_;
     std::optional< grid::Grid4DDataVec< float, 3 >::host_mirror_type >  host_buffer_vec_float_;
 };
@@ -950,8 +990,8 @@ class XDMFOutput
                 MPI_COMM_WORLD, attribute_file_path.c_str(), MPI_MODE_CREATE | MPI_MODE_RDWR, MPI_INFO_NULL, &fh );
 
             // Define the file view: each process writes its local data sequentially
-            MPI_Offset disp = static_cast< int64_t >( VecDim ) * number_of_nodes_offset_ *
-                              static_cast< int64_t >( output_type );
+            MPI_Offset disp =
+                static_cast< int64_t >( VecDim ) * number_of_nodes_offset_ * static_cast< int64_t >( output_type );
             MPI_File_set_view( fh, disp, MPI_CHAR, MPI_CHAR, "native", MPI_INFO_NULL );
 
             std::string attr_str = attribute_stream.str();
