@@ -1,0 +1,25 @@
+# Spherical harmonic verification test
+# For each degree from degree-min to degree-max, this test checks
+# all orders from -l to +l. It compares TERRA-NG's values at mesh
+# nodes with a reference calculated using the C++ standard library's
+# std::sph_legendre function
+
+# NOTE: Please keep in mind this rule of thumb when selecting a maximum degree
+# for a given lateral level:
+#     7680 / 2^(lateral-level) <= 22600 / (degree-max + 1)
+
+## Spherical-harmonic comparison at mesh nodes
+# Lateral mesh refinement level.
+lateral-level=5
+
+# Radial mesh refinement level.
+radial-level=4
+
+# First degree to test, inclusive.
+degree-min=0
+
+# Last degree to test, inclusive.
+degree-max=10
+
+# Absolute threshold for BOTH RMS and maximum error.
+error-threshold=1e-11
