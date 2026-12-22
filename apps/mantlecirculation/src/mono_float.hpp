@@ -1,0 +1,348 @@
+#pragma once
+
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "fe/wedge/operators/shell/divergence_kerngen.hpp"
+#include "fe/wedge/operators/shell/epsilon_divdiv_kerngen.hpp"
+#include "fe/wedge/operators/shell/gradient_kerngen.hpp"
+#include "fe/wedge/operators/shell/kmass.hpp"
+#include "fe/wedge/operators/shell/prolongation_constant.hpp"
+#include "fe/wedge/operators/shell/restriction_constant.hpp"
+#include "kernels/common/grid_operations.hpp"
+#include "linalg/solvers/chebyshev.hpp"
+#include "linalg/vector_w1.hpp"
+#include "monolithic_stokes_multigrid.hpp"
+
+namespace terra::mantlecirculation {
+
+/// the monolithic Stokes multigrid cycle in single precision.
+///
+/// The whole hierarchy (viscous / gradient / divergence operators, Chebyshev smoothers, transfers, pressure masses,
+/// coarsest-level sweeps, level vectors) is stored and worked in float. The viscous operators keep the stored node
+/// coordinates in double (EpsilonDivDivKerngen< float, 3, double >, as LowPrecVCycle) so the Jacobian stays accurate;
+/// gradient and divergence read float copies of the coordinates and free-slip normals. The double outer FGMRES
+/// residual and operator are untouched: the double preconditioner input is converted down, the float cycle runs, the
+/// correction is converted up. The velocity deflation (if any) is applied by the caller in double afterwards.
+template < typename F >
+class MonoLowPrec
+{
+  public:
+    using ViscousF  = fe::wedge::operators::shell::EpsilonDivDivKerngen< F, 3, double >;
+    using GradF     = fe::wedge::operators::shell::GradientKerngen< F >;
+    using DivF      = fe::wedge::operators::shell::DivergenceKerngen< F >;
+    using SmootherF = linalg::solvers::Chebyshev< ViscousF >;
+    using ProlF     = fe::wedge::operators::shell::ProlongationVecConstant< F >;
+    using RestrF    = fe::wedge::operators::shell::RestrictionVecConstant< F >;
+    using PMassF    = fe::wedge::operators::shell::KMass< F >;
+    using MonoF     = MonolithicStokesMultigrid< F, ViscousF, GradF, DivF, SmootherF, ProlF, RestrF, PMassF >;
+    using Settings  = MonoSettings;
+    using SVecD     = linalg::VectorW1IsoW2W1< double >;
+    using SVecF     = linalg::VectorW1IsoW2W1< F >;
+    using VVecF     = linalg::VectorW1Vec< F >;
+    using PVecF     = linalg::VectorW1Scalar< F >;
+
+    struct Config
+    {
+        bool   fsfs                   = false;
+        int    precond_no_penalty     = 0;
+        double penalty_epsilon        = 0;
+        double penalty_epsilon_coarse = 0;
+    };
+
+    MonoLowPrec(
+        const std::vector< std::shared_ptr< grid::shell::DistributedDomain > >&        domains,
+        const std::vector< grid::Grid3DDataVec< double, 3 > >&                         coords_shell,
+        const std::vector< grid::Grid2DDataScalar< double > >&                         coords_radii,
+        const std::vector< grid::Grid4DDataScalar< grid::NodeOwnershipFlag > >&        ownership_mask,
+        const std::vector< grid::Grid4DDataScalar< grid::shell::ShellBoundaryFlag > >& boundary_mask,
+        grid::shell::BoundaryConditions&                                               bcs,
+        const std::vector< linalg::VectorW1Scalar< double > >&                         eta,
+        const std::optional< std::pair< grid::Grid3DDataVec< double, 3 >, grid::Grid3DDataVec< double, 3 > > >&
+                        freeslip_normals,
+        const int       velocity_level,
+        const Config&   cfg,
+        const Settings& settings )
+    : num_levels_( static_cast< int >( domains.size() ) )
+    , velocity_level_( velocity_level )
+    , cfg_( cfg )
+    {
+        util::logroot << "Mono: monolithic multigrid cycle in a separate " << sizeof( F )
+                      << "-byte hierarchy (double outer FGMRES)" << std::endl;
+        const int fine = velocity_level_;
+        if ( fine != num_levels_ - 1 )
+            Kokkos::abort( "MonoLowPrec: the velocity level must be the finest level" );
+
+        for ( int l = 0; l < num_levels_; ++l )
+        {
+            coords_shell_f_.emplace_back(
+                "mono_f_coords_" + std::to_string( l ),
+                coords_shell[l].extent( 0 ),
+                coords_shell[l].extent( 1 ),
+                coords_shell[l].extent( 2 ) );
+            kernels::common::copy_convert( coords_shell[l], coords_shell_f_.back() );
+            coords_radii_f_.emplace_back(
+                "mono_f_radii_" + std::to_string( l ), coords_radii[l].extent( 0 ), coords_radii[l].extent( 1 ) );
+            kernels::common::copy_convert( coords_radii[l], coords_radii_f_.back() );
+            eta_f_.emplace_back( "mono_f_eta_" + std::to_string( l ), *domains[l], ownership_mask[l] );
+            inv_diag_f_.emplace_back( "mono_f_invdiag_" + std::to_string( l ), *domains[l], ownership_mask[l] );
+            tmp_f_.emplace_back( "mono_f_tmp_" + std::to_string( l ), *domains[l], ownership_mask[l] );
+            tmp2_f_.emplace_back( "mono_f_tmp2_" + std::to_string( l ), *domains[l], ownership_mask[l] );
+            eta_eff_.emplace_back( "mono_f_etaeff_" + std::to_string( l ), *domains[l], ownership_mask[l] );
+        }
+
+        ones_d_ = linalg::VectorW1Scalar< double >( "mono_f_ones", *domains[fine], ownership_mask[fine] );
+        linalg::assign( ones_d_, 1.0 );
+        convert_eta_( eta );
+
+        // Coarse viscous operators (levels 0 .. fine - 1), double coordinates.
+        A_c_f_.reserve( num_levels_ - 1 );
+        for ( int l = 0; l < num_levels_ - 1; ++l )
+        {
+            A_c_f_.emplace_back(
+                *domains[l], coords_shell[l], coords_radii[l], boundary_mask[l], eta_f_[l].grid_data(), bcs, false );
+            if ( cfg.fsfs )
+            {
+                A_c_f_.back().set_penalty_epsilon(
+                    F( ( l == 0 ? cfg.penalty_epsilon_coarse : cfg.penalty_epsilon ) / s_ ) );
+                if ( cfg.precond_no_penalty >= 2 || ( cfg.precond_no_penalty == 1 && l > 0 ) )
+                    A_c_f_.back().disable_penalty();
+            }
+            P_f_.emplace_back( linalg::OperatorApplyMode::Add );
+            R_f_.emplace_back( *domains[l] );
+        }
+        {
+            const bool zero_cmb =
+                grid::shell::get_boundary_condition_flag( bcs, grid::shell::ShellBoundaryFlag::CMB ) ==
+                grid::shell::BoundaryConditionFlag::DIRICHLET;
+            const bool zero_surface =
+                grid::shell::get_boundary_condition_flag( bcs, grid::shell::ShellBoundaryFlag::SURFACE ) ==
+                grid::shell::BoundaryConditionFlag::DIRICHLET;
+            for ( auto& r : R_f_ )
+                r.set_dirichlet_boundary_zeroing( zero_cmb, zero_surface );
+        }
+
+        // Finest level: viscous (the preconditioner operator: penalty only without
+        // gradient and divergence.
+        A_f_.emplace(
+            *domains[fine],
+            coords_shell[fine],
+            coords_radii[fine],
+            boundary_mask[fine],
+            eta_f_[fine].grid_data(),
+            bcs,
+            false );
+        A_f_->disable_penalty(); // as A_prec_ (a fresh operator would run the penalty path)
+        G_f_.emplace(
+            *domains[fine],
+            *domains[fine - 1],
+            coords_shell_f_[fine],
+            coords_radii_f_[fine],
+            boundary_mask[fine],
+            bcs );
+        B_f_.emplace(
+            *domains[fine],
+            *domains[fine - 1],
+            coords_shell_f_[fine],
+            coords_radii_f_[fine],
+            boundary_mask[fine],
+            bcs );
+        if ( freeslip_normals )
+        {
+            const auto& [nc, ns] = *freeslip_normals;
+            A_f_->set_freeslip_normals( nc, ns );
+            normals_cmb_f_ =
+                grid::Grid3DDataVec< F, 3 >( "mono_f_ncmb", nc.extent( 0 ), nc.extent( 1 ), nc.extent( 2 ) );
+            normals_surface_f_ =
+                grid::Grid3DDataVec< F, 3 >( "mono_f_nsurf", ns.extent( 0 ), ns.extent( 1 ), ns.extent( 2 ) );
+            kernels::common::copy_convert( nc, normals_cmb_f_ );
+            kernels::common::copy_convert( ns, normals_surface_f_ );
+            G_f_->set_freeslip_normals( normals_cmb_f_, normals_surface_f_ );
+            B_f_->set_freeslip_normals( normals_cmb_f_, normals_surface_f_ );
+        }
+
+        compute_inverse_diagonals_();
+
+        const typename MonoF::Hierarchy h{
+            domains,
+            coords_shell_f_,
+            coords_radii_f_,
+            ownership_mask,
+            boundary_mask,
+            bcs,
+            eta_f_,
+            inv_diag_f_,
+            tmp_f_,
+            tmp2_f_,
+            A_c_f_,
+            P_f_,
+            R_f_,
+            *A_f_,
+            *G_f_,
+            *B_f_,
+            velocity_level_ };
+        mono_ = std::make_unique< MonoF >( h, settings, nullptr );
+
+        xf_ = SVecF( "mono_f_x", *domains[fine], *domains[fine - 1], ownership_mask[fine], ownership_mask[fine - 1] );
+        bf_ = SVecF( "mono_f_b", *domains[fine], *domains[fine - 1], ownership_mask[fine], ownership_mask[fine - 1] );
+    }
+
+    /// coarse operators that carry baked (GCA) matrices in this double hierarchy get them copied (scaled by
+    /// 1 / s) in every refresh_viscosity.
+    template < typename DoubleViscousVec >
+    void set_baked_source( DoubleViscousVec* A_c, const bool galerkin_pmass = false )
+    {
+        galerkin_pmass_ = galerkin_pmass;
+        copy_baked_     = [this, A_c]() {
+            for ( int l = 0; l < num_levels_ - 1 && l < static_cast< int >( A_c->size() ); ++l )
+                if ( ( *A_c )[l].has_baked() )
+                {
+                    A_c_f_[l].copy_baked_from( ( *A_c )[l], 1.0 / s_ );
+                    util::logroot << "Mono (" << sizeof( F ) << "-byte): GCA matrices on level index " << l
+                                  << std::endl;
+                }
+                else
+                    A_c_f_[l].clear_baked(); // level switched out of GCA
+        };
+    }
+
+    void set_robust( const bool r ) { mono_->set_robust( r ); }
+    /// see MonolithicStokesMultigrid::set_cx_kw
+    void set_cx_kw( const double a ) { mono_->set_cx_kw( a ); }
+    /// see MonolithicStokesMultigrid::set_cx_local
+    void set_cx_local( const int vl, const VVecF& chi, const int sweeps, const double omega, const int l1 )
+    { mono_->set_cx_local( vl, chi, sweeps, omega, l1 ); }
+    void set_theta_levels_active( const bool on ) { mono_->set_theta_levels_active( on ); } ///< auto contrast switch
+    void refresh_viscosity( const std::vector< linalg::VectorW1Scalar< double > >& eta )
+    {
+        convert_eta_( eta );
+        convert_q0_();
+        copy_baked_();
+        set_penalties_();
+        compute_inverse_diagonals_();
+
+        mono_->refresh_viscosity();
+    }
+
+    /// x ~ K^-1 b: convert down, float cycle, convert up (no deflation here).
+    void apply( SVecD& x, const SVecD& b )
+    {
+        // Scaled system: K = diag( s I, I ) K_s diag( I, s I )^-1 with K_s built on eta / s, so
+        // K^-1 b = diag( I, s I ) K_s^-1 ( b_u / s, b_p ); in addition the right-hand side is normalised by c.
+        // Keeps every intermediate of the float cycle (Chebyshev, pressure mass, dots) far from float overflow.
+        const double nu = linalg::norm_2( b.block_1() ) / s_;
+        const double np = linalg::norm_2( b.block_2() );
+        const double c  = std::sqrt( nu * nu + np * np );
+        if ( !( c > 0 ) )
+        {
+            linalg::assign( x.block_1(), 0.0 );
+            linalg::assign( x.block_2(), 0.0 );
+            return;
+        }
+        static const bool fused = [] {
+            const char* e = nullptr;
+            return !e || std::atoi( e ) != 0;
+        }();
+        for ( int d = 0; d < 3; ++d )
+            convert_scale_( b.block_1().grid_data().comp_[d], bf_.block_1().grid_data().comp_[d], 1.0 / ( s_ * c ) );
+        convert_scale_( b.block_2().grid_data(), bf_.block_2().grid_data(), 1.0 / c );
+        mono_->apply( xf_, bf_ );
+        for ( int d = 0; d < 3; ++d )
+            convert_scale_( xf_.block_1().grid_data().comp_[d], x.block_1().grid_data().comp_[d], c );
+        convert_scale_( xf_.block_2().grid_data(), x.block_2().grid_data(), s_ * c );
+        kernels::common::vec_fence();
+        return;
+    }
+
+    /// dst = DT( src * a ), elementwise on a 4D view (one kernel instead of convert + scale).
+    template < typename SV, typename DV >
+    static void convert_scale_( const SV& src, const DV& dst, const double a )
+    {
+        using DT = typename DV::non_const_value_type;
+        Kokkos::parallel_for(
+            "mono_lp_convert_scale",
+            Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+                { 0, 0, 0, 0 }, { src.extent( 0 ), src.extent( 1 ), src.extent( 2 ), src.extent( 3 ) } ),
+            KOKKOS_LAMBDA( int i0, int i1, int i2, int i3 ) {
+                dst( i0, i1, i2, i3 ) = DT( double( src( i0, i1, i2, i3 ) ) * a );
+            } );
+    }
+
+  private:
+    template < typename V >
+    static void lincomb_( V& y, const double a )
+    { linalg::lincomb( y, { static_cast< linalg::ScalarOf< V > >( a ) }, { y } ); }
+
+    /// eta_f = eta / s with s the RMS viscosity of the finest level (computed in double).
+    void convert_eta_( const std::vector< linalg::VectorW1Scalar< double > >& eta )
+    {
+        const int fine = velocity_level_;
+        s_             = std::sqrt( linalg::dot( eta[fine], eta[fine] ) / linalg::dot( ones_d_, ones_d_ ) );
+
+        for ( int l = 0; l < num_levels_; ++l )
+        {
+            kernels::common::copy_convert( eta[l].grid_data(), eta_f_[l].grid_data() );
+            lincomb_( eta_f_[l], 1.0 / s_ );
+        }
+        util::logroot << "Mono (" << sizeof( F ) << "-byte): viscosity scale s = " << s_ << std::endl;
+    }
+
+    void convert_q0_() { return; }
+
+    void set_penalties_()
+    {
+        if ( !cfg_.fsfs )
+            return;
+        for ( int l = 0; l < num_levels_ - 1; ++l )
+            A_c_f_[l].set_penalty_epsilon( F( ( l == 0 ? cfg_.penalty_epsilon_coarse : cfg_.penalty_epsilon ) / s_ ) );
+    }
+
+    void compute_inverse_diagonals_()
+    {
+        for ( int l = 0; l < num_levels_; ++l )
+        {
+            auto& A = ( l == num_levels_ - 1 ) ? *A_f_ : A_c_f_[l];
+            linalg::assign( tmp2_f_[l], F( 1 ) );
+            A.set_diagonal( true );
+            linalg::apply( A, tmp2_f_[l], inv_diag_f_[l] );
+            A.set_diagonal( false );
+            linalg::invert_entries( inv_diag_f_[l] );
+        }
+    }
+
+    std::function< void() >                                copy_baked_;
+    bool                                                   galerkin_pmass_ = false;
+    std::vector< PVecF >                                   eta_eff_;
+    std::vector< int >                                     eta_eff_on_;
+    const std::vector< grid::Grid4DDataScalar< double > >* q0_src_   = nullptr;
+    int                                                    q0_max_l_ = -1;
+    std::vector< grid::Grid4DDataScalar< F > >             q0_f_;
+
+    int                              num_levels_;
+    int                              velocity_level_;
+    Config                           cfg_;
+    double                           s_ = 1.0;
+    linalg::VectorW1Scalar< double > ones_d_;
+
+    std::vector< grid::Grid3DDataVec< F, 3 > > coords_shell_f_;
+    std::vector< grid::Grid2DDataScalar< F > > coords_radii_f_;
+    grid::Grid3DDataVec< F, 3 >                normals_cmb_f_, normals_surface_f_;
+    std::vector< PVecF >                       eta_f_;
+    std::vector< VVecF >                       inv_diag_f_, tmp_f_, tmp2_f_;
+    std::vector< ViscousF >                    A_c_f_;
+    std::vector< ProlF >                       P_f_;
+    std::vector< RestrF >                      R_f_;
+    std::optional< ViscousF >                  A_f_;
+    std::optional< GradF >                     G_f_;
+    std::optional< DivF >                      B_f_;
+    std::unique_ptr< MonoF >                   mono_;
+    SVecF                                      xf_, bf_;
+};
+
+using MonoFloat = MonoLowPrec< float >;
+
+} // namespace terra::mantlecirculation

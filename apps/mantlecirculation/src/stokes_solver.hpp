@@ -1,22 +1,33 @@
+#include <set>
 #pragma once
-
 #include <Kokkos_Core.hpp>
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
+#include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 #include "build_radii.hpp"
+#include "coarse_visc_q0.hpp"
+#include "communication/shell/communication.hpp"
 #include "communication/shell/redistribute.hpp"
 #include "fe/solver_utils.hpp"
 #include "fe/strong_algebraic_dirichlet_enforcement.hpp"
 #include "fe/strong_algebraic_freeslip_enforcement.hpp"
 #include "fe/wedge/linearforms/shell/inv_rho_drho_dt.hpp"
 #include "fe/wedge/linearforms/shell/inv_rho_grad_rho_dot_u.hpp"
+#include "fe/wedge/operators/shell/div_k_grad.hpp"
 #include "fe/wedge/operators/shell/epsilon_divdiv_stokes.hpp"
 #include "fe/wedge/operators/shell/kmass.hpp"
 #include "fe/wedge/operators/shell/prolongation_constant.hpp"
@@ -44,11 +55,16 @@
 #include "linalg/vector_w1.hpp"
 #include "linalg/vector_w1_iso_w2_w1.hpp"
 #include "low_prec_vcycle.hpp"
+#include "mono_float.hpp"
+#include "monolithic_stokes_multigrid.hpp"
 #include "mpi/level_comms.hpp"
 #include "mpi/mpi.hpp"
 #include "parameters.hpp"
 #include "pda_utils.hpp"
+#include "rigid_rotations.hpp"
 #include "shell/spherical_harmonics.hpp"
+#include "stokes_block_preconditioner.hpp"
+#include "stokes_coarse_space.hpp"
 #include "util/logging.hpp"
 #include "util/table.hpp"
 #include "util/timer.hpp"
@@ -139,6 +155,21 @@ class MGAgglomeration
     std::vector< int >      cum_factors_;
 };
 
+/// Jacobi preconditioner that can be switched off (then the identity).
+template < linalg::OperatorLike OperatorT >
+class OptionalJacobi
+{
+  public:
+    using OperatorType       = OperatorT;
+    using SolutionVectorType = linalg::SrcOf< OperatorType >;
+    using RHSVectorType      = linalg::DstOf< OperatorType >;
+    OptionalJacobi()         = default;
+
+  private:
+    std::optional< SolutionVectorType > inverse_diagonal_;
+    bool                                on_ = false;
+};
+
 /// All Stokes-system state: viscosity hierarchy, GCA elements, fine-/coarse-
 /// level operators, multigrid V-cycle (with optional comm-aware
 /// agglomeration), Schur preconditioner, and the outer FGMRES.  Owns the
@@ -163,7 +194,17 @@ class StokesContext
     using Redistribute     = communication::shell::Redistribute< VelGridData >;
     using PrecVisc =
         linalg::solvers::Multigrid< Viscous, Prolongation, Restriction, Smoother, CoarseGridSolver, Redistribute >;
-    using PrecSchur = linalg::solvers::DiagonalSolver< PressureMass >;
+    using PrecSchur = SchurChebyshevPreconditioner< PressureMass >;
+    using WBfbt = WeightedBFBT< Viscous, Gradient, typename Stokes::Block21Type, linalg::VectorW1Scalar< ScalarType > >;
+    using Mono  = MonolithicStokesMultigrid<
+        ScalarType,
+        Viscous,
+        Gradient,
+        typename Stokes::Block21Type,
+        Smoother,
+        Prolongation,
+        Restriction,
+        PressureMass >;
     // The (1,1) velocity preconditioner is type-erased so its internal precision
     // (the MG V-cycle precision) can be chosen at runtime via --stokes-mg-precision.
     using VelPrecHandle = linalg::solvers::VelocityPrecHandle< Viscous >;
@@ -208,6 +249,9 @@ class StokesContext
         // Element-wise copy of the BCs C-array (reference assignment is forbidden).
         bcs_[0]                    = bcs[0];
         bcs_[1]                    = bcs[1];
+        fe::wedge::operators::shell::g_edd_hg_c = 0.3;
+        util::logroot << "EpsDivDiv hourglass control C = " << 0.3 << " (all EpsDivDiv instances, all levels)"
+                      << std::endl;
         const int   lat_sdr        = ( prm.mesh_parameters.lat_sdr >= 0 ) ? prm.mesh_parameters.lat_sdr :
                                                                             prm.mesh_parameters.refinement_level_subdomains;
         const int   rad_sdr        = ( prm.mesh_parameters.rad_sdr >= 0 ) ? prm.mesh_parameters.rad_sdr :
@@ -218,6 +262,8 @@ class StokesContext
         using linalg::VectorW1Scalar;
         using linalg::VectorW1Vec;
         using util::logroot;
+
+        kernels::common::g_vec_nofence = true ? 1 : 0;
 
         num_dofs_pressure_ =
             kernels::common::count_masked< long >( ownership_mask_[pressure_level_], grid::NodeOwnershipFlag::OWNED );
@@ -404,6 +450,36 @@ class StokesContext
             freeslip_normals_surface_ = coords_shell_[velocity_level_];
         }
 
+        // Free-slip at both boundaries: the rigid rotations are the null space of the viscous block.
+        // They are projected out of the right-hand side, the velocity preconditioner output and the
+        // solution; the operators carry the penalty (full strength on the coarsest level).
+        fsfs_ = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
+                    grid::shell::BoundaryConditionFlag::FREESLIP &&
+                grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
+                    grid::shell::BoundaryConditionFlag::FREESLIP;
+        if ( fsfs_ )
+        {
+            K_->block_11().set_penalty_epsilon( ( 1e-7 ) );
+
+            A_prec_.emplace( K_->block_11() );
+            A_prec_->disable_penalty();
+            logroot << "Preconditioner operators without the fs/fs rotation penalty (mode " << 1 << ")" << std::endl;
+
+            rotations_ = std::make_shared< RigidRotations< ScalarType > >(
+                *domains_[velocity_level_],
+                ownership_mask_[velocity_level_],
+                coords_shell_[velocity_level_],
+                coords_radii_[velocity_level_],
+                boundary_mask_[velocity_level_],
+                freeslip_normals_cmb_,
+                freeslip_normals_surface_ );
+            K_->set_velocity_output_projection(
+                [rot = rotations_]( linalg::VectorW1Vec< ScalarType >& v ) { rot->project( v ); } );
+            logroot << "Free-slip/free-slip: rigid rotations projected out of rhs, preconditioner and solution; "
+                       "penalty eps = "
+                    << ( 1e-7 ) << " (coarsest level " << 1.0 << ")" << std::endl;
+        }
+
         M_ = std::make_unique< ViscousMass >(
             *domains_[velocity_level_], coords_shell_[velocity_level_], coords_radii_[velocity_level_], false );
 
@@ -411,7 +487,8 @@ class StokesContext
         // coarse solver, prec_11_) is only built when --stokes-mg-precision=double.
         // For float, LowPrecVCycle builds its own hierarchy, so this is skipped and
         // its memory is never allocated.
-        const bool build_double_mg = ( prm_.stokes_solver_parameters.mg_precision == MGPrecision::DOUBLE );
+        // the w-BFBT K solves and weights need the double hierarchy, also with a float velocity V-cycle.
+        const bool build_double_mg = ( prm_.stokes_solver_parameters.mg_precision == MGPrecision::DOUBLE ) || 0 > 0;
         if ( build_double_mg )
         {
             // ---------------- Coarse grid operators / transfer ----------------
@@ -427,12 +504,19 @@ class StokesContext
                     eta_[level].grid_data(),
                     bcs_,
                     false );
-                if ( gca == 2 )
+                if ( fsfs_ )
+                    A_c_.back().set_penalty_epsilon( level == 0 ? 1.0 : ( 1e-7 ) );
+                // (levels >= 1) / 2 (all): rotation penalty off in the
+                // preconditioner operators (rotations are projected / deflated there anyway).
+                if ( fsfs_ && ( 1 >= 2 || ( 1 == 1 && level > 0 ) ) )
+                    A_c_.back().disable_penalty();
+                const bool gca_here = gca_on_level_( level );
+                if ( gca == 2 && gca_here )
                 {
                     A_c_.back().set_stored_matrix_mode(
                         linalg::OperatorStoredMatrixMode::Selective, level, GCAElements_.grid_data() );
                 }
-                else if ( gca == 1 )
+                else if ( gca == 1 && gca_here )
                 {
                     A_c_.back().set_stored_matrix_mode(
                         linalg::OperatorStoredMatrixMode::Full, level, GCAElements_.grid_data() );
@@ -443,18 +527,7 @@ class StokesContext
 
             // GCA assembly (top-down)
             if ( gca > 0 )
-            {
-                for ( int level = num_levels_ - 2; level >= 0; level-- )
-                {
-                    logroot << "Assembling GCA on level " << prm_.mesh_parameters.refinement_level_mesh_min + level
-                            << std::endl;
-                    linalg::solvers::TwoGridGCA< ScalarType, Viscous >(
-                        ( level == num_levels_ - 2 ) ? K_neumann_->block_11() : A_c_[level + 1],
-                        A_c_[level],
-                        level,
-                        GCAElements_.grid_data() );
-                }
-            }
+                assemble_gca_();
 
             // ---------------- Inverse diagonals ----------------
             for ( int level = 0; level < num_levels_; level++ )
@@ -498,7 +571,12 @@ class StokesContext
                     smoother_tmps,
                     prm_.stokes_solver_parameters.viscous_pc_num_smoothing_steps_prepost,
                     prm_.stokes_solver_parameters.viscous_pc_num_power_iterations );
+                const auto& spm = prm_.stokes_solver_parameters;
+                smoothers_.back().set_bounds_factors( 0.1, 1.5 );
+                if ( level == num_levels_ - 1 ) {}
             }
+
+            vline_install_();
 
             // Diagnostic: estimate Chebyshev spectrum per level (mirrors the
             // estimate Chebyshev does internally on first solve).
@@ -632,13 +710,14 @@ class StokesContext
                 tmp_mg_e_,
                 tmp_mg_,
                 smoothers_,
-                smoothers_,
+                smoothers_post_v_.empty() ? smoothers_ : smoothers_post_v_,
                 *coarse_grid_solver_,
                 prm_.stokes_solver_parameters.viscous_pc_num_vcycles,
                 1e-6,
                 std::move( redistribute_down ),
                 std::move( tmp_mg_r_fine ),
                 std::move( tmp_mg_e_fine ) );
+
         } // end if ( build_double_mg )
 
         // ---------------- Schur preconditioner ----------------
@@ -646,6 +725,7 @@ class StokesContext
         k_pm_ = VectorW1Scalar< ScalarType >( "k_pm", *domains_[pressure_level_], ownership_mask_[pressure_level_] );
         assign( k_pm_, eta_[pressure_level_] );
         linalg::invert_entries( k_pm_ );
+        apply_schur_mass_mode_weight();
 
         pmass_ = std::make_unique< PressureMass >(
             *domains_[pressure_level_],
@@ -665,7 +745,10 @@ class StokesContext
             linalg::assign( tmp, ScalarType( 1 ) );
             linalg::apply( *pmass_, tmp, lumped_diagonal_pmass_ );
         }
+        schur_mass_from_fine( lumped_diagonal_pmass_ );
+        apply_schur_mass_mode_diagonal();
         inv_lumped_pmass_ = std::make_unique< PrecSchur >( lumped_diagonal_pmass_ );
+        setup_schur_iteration();
 
         // ---------------- Outer block-triangular preconditioner ----------------
         logroot << "Setting up outer block-preconditioner ..." << std::endl;
@@ -683,8 +766,9 @@ class StokesContext
         switch ( prm_.stokes_solver_parameters.mg_precision )
         {
         case MGPrecision::FLOAT:
-            vel_impl = std::make_shared< LowPrecVCycle< float, Viscous > >(
+            lowprec_ = std::make_shared< LowPrecVCycle< float, Viscous > >(
                 domains_, coords_shell_, coords_radii_, boundary_mask_, ownership_mask_, eta_, bcs_, prm_, table_ );
+            vel_impl = lowprec_;
             break;
         case MGPrecision::HALF:
             // The EpsDivDiv operator does not compile/run with half-precision geometry
@@ -701,9 +785,19 @@ class StokesContext
             vel_impl = std::make_shared< linalg::solvers::ForwardingPrecImpl< Viscous, PrecVisc > >( *prec_11_ );
             break;
         }
+
+        aonly_vc_ = vel_impl;
+
+        // the block preconditioner passes x = 0 to the velocity solve (FGMRES zeroes z_j): skip the
+        // first A x of the finest pre-smoother.
+
+        if ( rotations_ )
+            vel_impl = std::make_shared< RotationFreePrecImpl< Viscous, ScalarType > >( vel_impl, rotations_ );
         VelPrecHandle vel_prec( vel_impl );
         prec_stokes_ = std::make_unique< PrecStokes >(
-            K_->block_11(), *pmass_, K_->block_12(), triangular_prec_tmp_, vel_prec, *inv_lumped_pmass_ );
+            A_pc(), *pmass_, K_->block_12(), triangular_prec_tmp_, vel_prec, *inv_lumped_pmass_ );
+
+        setup_monolithic_multigrid();
 
         // ---------------- Outer FGMRES ----------------
         logroot << "Setting up FGMRES ... (Krylov basis precision: " << ( use_float_basis_ ? "single" : "double" )
@@ -743,7 +837,9 @@ class StokesContext
         }
         else
         {
-            const int num_stokes_fgmres_tmps = 2 * prm_.stokes_solver_parameters.krylov_restart + 4;
+            // room for up to N fixed outer augmentation columns
+            const int num_stokes_fgmres_tmps =
+                2 * ( prm_.stokes_solver_parameters.krylov_restart + std::max( 0, int( 0 ) ) ) + 4;
             stokes_tmp_fgmres_.reserve( num_stokes_fgmres_tmps );
             for ( int i = 0; i < num_stokes_fgmres_tmps; i++ )
             {
@@ -785,12 +881,23 @@ class StokesContext
     linalg::VectorW1IsoW2W1< ScalarType >& solution() { return stok_vecs_["u"]; }
 
     linalg::VectorW1Scalar< ScalarType >&  eta_fine() { return eta_[velocity_level_]; }
+    /// (G3): replace the fine viscosity, run the automatic switches and refresh the preconditioner.
+    void g3_set_fine_viscosity( const linalg::VectorW1Scalar< ScalarType >& e )
+    {
+        util::Timer timer_visc_update( "viscosity_update" );
+        linalg::assign( eta_[velocity_level_], e );
+        gn_stress_modify_eta_();
+        refresh_preconditioner_viscosity();
+    }
+    double                                 g3_eta_min() const { return gn_eta_min_; }
+    double                                 g3_eta_max() const { return gn_eta_min_ * gn_contrast_; }
     long                                   num_dofs_pressure() const { return num_dofs_pressure_; }
     const grid::shell::BoundaryConditions& boundary_conditions() const { return bcs_; }
 
     /// Update the fine-level viscosity from the current temperature using the
-    /// configured viscosity law and bring the preconditioner in line with it, see
-    /// refresh_preconditioner_viscosity(). No-op for ViscosityLaw::CONSTANT.
+    /// configured viscosity law. No-op for ViscosityLaw::CONSTANT. With
+    /// (default) the preconditioner is
+    /// brought in line with the new viscosity, see refresh_preconditioner_viscosity().
     void update_viscosity( const linalg::VectorW1Scalar< ScalarType >& T )
     {
         if ( prm_.physics_parameters.viscosity_parameters.law == ViscosityLaw::CONSTANT )
@@ -812,7 +919,737 @@ class StokesContext
                 prm_.physics_parameters.viscosity_parameters.min_viscosity,
                 prm_.physics_parameters.viscosity_parameters.max_viscosity } );
         Kokkos::fence();
+        gn_stress_modify_eta_();
         refresh_preconditioner_viscosity();
+    }
+
+    /// Agent GN (stress tests, opt-in via environment, inert by default):
+    ///   TERRA_GN_ETA_POW=p          eta <- clamp(eta^p) (nondimensional eta, reference 1): stronger contrast
+    ///   TERRA_GN_WEAK=C,w,d[,n]     multiply eta by a weak-zone factor 1 - (1 - 1/C) g h along n (<= 6, default 6)
+    ///                               great circles: g = exp(-(theta/w)^2), theta = angular distance to the circle
+    ///                               in rad, h = 1 above depth d (nondimensional, from the surface), smooth step
+    ///                               to 0 at 1.5 d. Not clamped (weak zones may go below min-viscosity).
+    /// Always logs "GN eta min/max" of the fine-level viscosity after the update.
+    void gn_stress_modify_eta_()
+    {
+        auto         eta  = eta_[velocity_level_].grid_data();
+        const auto   cs   = coords_shell_[velocity_level_];
+        const auto   rad  = coords_radii_[velocity_level_];
+        const auto   pol  = grid::shell::local_domain_md_range_policy_nodes( *domains_[velocity_level_] );
+        const double emin = prm_.physics_parameters.viscosity_parameters.min_viscosity;
+        const double emax = prm_.physics_parameters.viscosity_parameters.max_viscosity;
+        if ( const char* s = std::getenv( "TERRA_GN_ETA_POW" ) )
+        {
+            const double p = std::atof( s );
+            Kokkos::parallel_for(
+                "gn_eta_pow", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                    double e           = Kokkos::pow( double( eta( id, x, y, r ) ), p );
+                    e                  = e < emin ? emin : ( e > emax ? emax : e );
+                    eta( id, x, y, r ) = ScalarType( e );
+                } );
+            Kokkos::fence();
+            util::logroot << "GN: eta <- eta^" << p << " (clamped)" << std::endl;
+        }
+        // TERRA_GN_RADIAL=J[,X[,depth_km[,width_km]]]: multiply eta by J below depth_km
+        // (default 660 km, smooth step of width_km, default 20 km) and by X^(depth / mantle depth) (exponential
+        // depth profile, X = bottom/top factor; 1 = off).
+        if ( const char* s = std::getenv( "TERRA_GN_RADIAL" ) )
+        {
+            double v[4] = { 1.0, 1.0, 660.0, 20.0 };
+            {
+                std::stringstream ss( s );
+                std::string       item;
+                for ( int i = 0; i < 4 && std::getline( ss, item, ',' ); i++ )
+                    v[i] = std::stod( item );
+            }
+            const double J = v[0], X = v[1];
+            const double rmax = prm_.mesh_parameters.radius_max, rmin = prm_.mesh_parameters.radius_min;
+            const double dj = v[2] / 2890.0, wj = v[3] / 2890.0; // nondimensional depth fractions of the mantle
+            const double lx = std::log( X );
+            Kokkos::parallel_for(
+                "gn_radial", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                    const double depth = ( rmax - rad( id, r ) ) / ( rmax - rmin );
+                    double       t     = ( depth - ( dj - 0.5 * wj ) ) / wj;
+                    t                  = t < 0 ? 0 : ( t > 1 ? 1 : t );
+                    const double h     = t * t * ( 3 - 2 * t );
+                    const double f     = ( 1 + ( J - 1 ) * h ) * Kokkos::exp( lx * depth );
+                    eta( id, x, y, r ) = ScalarType( eta( id, x, y, r ) * f );
+                } );
+            Kokkos::fence();
+            util::logroot << "GC: radial structure jump x" << J << " at " << v[2] << " km (width " << v[3]
+                          << " km), exp profile factor " << X << std::endl;
+        }
+        if ( const char* s = std::getenv( "TERRA_GN_WEAK" ) )
+        {
+            double v[4] = { 1e3, 0.006, 0.1, 6 };
+            {
+                std::stringstream ss( s );
+                std::string       item;
+                for ( int i = 0; i < 4 && std::getline( ss, item, ',' ); i++ )
+                    v[i] = std::stod( item );
+            }
+            const double C = v[0], w = v[1], d = v[2];
+            const int    n = std::min( 6, std::max( 1, int( v[3] ) ) );
+            // Six fixed great circles (unit normals), irregular so they cut the diamonds obliquely.
+            const double nr[6][3] = {
+                { 0.0, 0.0, 1.0 },
+                { 0.8, 0.0, 0.6 },
+                { -0.3, 0.9, 0.316 },
+                { 0.5, -0.5, 0.7071 },
+                { 0.6, 0.64, -0.48 },
+                { -0.7, -0.1, 0.7071 } };
+            double nn[18];
+            for ( int k = 0; k < 6; k++ )
+            {
+                const double l = std::sqrt( nr[k][0] * nr[k][0] + nr[k][1] * nr[k][1] + nr[k][2] * nr[k][2] );
+                for ( int j = 0; j < 3; j++ )
+                    nn[3 * k + j] = nr[k][j] / l;
+            }
+            Kokkos::Array< double, 18 > na;
+            for ( int i = 0; i < 18; i++ )
+                na[i] = nn[i];
+            const double rmax = prm_.mesh_parameters.radius_max, rmin = prm_.mesh_parameters.radius_min;
+            Kokkos::parallel_for(
+                "gn_weak_zones", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                    const double px = cs( id, x, y, 0 ), py = cs( id, x, y, 1 ), pz = cs( id, x, y, 2 );
+                    const double pl = Kokkos::sqrt( px * px + py * py + pz * pz );
+                    double       g  = 0;
+                    for ( int k = 0; k < n; k++ )
+                    {
+                        const double c  = ( na[3 * k] * px + na[3 * k + 1] * py + na[3 * k + 2] * pz ) / pl;
+                        const double th = Kokkos::asin( c < 0 ? -c : c );
+                        const double gk = Kokkos::exp( -( th / w ) * ( th / w ) );
+                        g               = gk > g ? gk : g;
+                    }
+                    const double depth = ( rmax - rad( id, r ) ) / ( rmax - rmin );
+                    double       t     = ( 1.5 * d - depth ) / ( 0.5 * d );
+                    t                  = t < 0 ? 0 : ( t > 1 ? 1 : t );
+                    const double h     = t * t * ( 3 - 2 * t );
+                    eta( id, x, y, r ) = ScalarType( eta( id, x, y, r ) * ( 1 - ( 1 - 1 / C ) * g * h ) );
+                } );
+            Kokkos::fence();
+            util::logroot << "GN: weak zones C=" << C << " w=" << w << " rad depth=" << d << " circles=" << n
+                          << std::endl;
+        }
+        // geological structures with sharp, non-mesh-aligned edges.
+        // TERRA_HW_GEO="kind:factor[,kind:factor...]" multiplies eta by factor inside the structure:
+        //   craton  4 irregular caps (angular radius 0.45 (1 + 0.25 cos(3 phi + k)) rad), 0..225 km depth
+        //   llsvp   2 near-antipodal domes on the CMB, height 0.25 x mantle depth sqrt(1 - (theta/theta_c)^2),
+        //           theta_c = 0.5 (1 + 0.2 cos(2 phi)) rad
+        //   slab    3 vertical sheets, 100 km thick, surface to CMB, each along a 1.2 rad long great-circle arc
+        if ( const char* s = std::getenv( "TERRA_HW_GEO" ) )
+        {
+            const double      rmax = prm_.mesh_parameters.radius_max, rmin = prm_.mesh_parameters.radius_min;
+            std::stringstream ss( s );
+            std::string       item;
+            while ( std::getline( ss, item, ',' ) )
+            {
+                const auto        c    = item.find( ':' );
+                const std::string kind = item.substr( 0, c );
+                const double      F    = c == std::string::npos ? 1e3 : std::stod( item.substr( c + 1 ) );
+                int               kk   = kind == "craton" ? 0 : kind == "llsvp" ? 1 : kind == "slab" ? 2 : -1;
+                if ( kk < 0 )
+                    Kokkos::abort( "TERRA_HW_GEO: kind must be craton, llsvp or slab" );
+                // centres / normals (unit), and a tangent reference per structure
+                double cen[4][3] = {
+                    { 0.6, 0.3, 0.74 }, { -0.5, 0.7, 0.5 }, { 0.2, -0.8, 0.3 }, { -0.7, -0.4, -0.55 } };
+                int ns = 4;
+                if ( kk == 1 )
+                {
+                    const double c2[2][3] = { { 1.0, 0.15, 0.1 }, { -0.95, -0.1, -0.2 } };
+                    for ( int i = 0; i < 2; i++ )
+                        for ( int j = 0; j < 3; j++ )
+                            cen[i][j] = c2[i][j];
+                    ns = 2;
+                }
+                if ( kk == 2 )
+                {
+                    const double c3[3][3] = { { 0.3, 0.8, -0.52 }, { 0.9, -0.2, 0.38 }, { -0.4, 0.3, 0.866 } };
+                    for ( int i = 0; i < 3; i++ )
+                        for ( int j = 0; j < 3; j++ )
+                            cen[i][j] = c3[i][j];
+                    ns = 3;
+                }
+                Kokkos::Array< double, 36 > geo; // per structure: centre/normal (3), e1 (3), e2 (3)
+                for ( int i = 0; i < ns; i++ )
+                {
+                    double       n[3] = { cen[i][0], cen[i][1], cen[i][2] };
+                    const double l    = std::sqrt( n[0] * n[0] + n[1] * n[1] + n[2] * n[2] );
+                    for ( int j = 0; j < 3; j++ )
+                        n[j] /= l;
+                    const double ref[3] = { 0.267, 0.534, 0.802 };
+                    double       e1[3]  = {
+                        n[1] * ref[2] - n[2] * ref[1], n[2] * ref[0] - n[0] * ref[2], n[0] * ref[1] - n[1] * ref[0] };
+                    const double l1 = std::sqrt( e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2] );
+                    for ( int j = 0; j < 3; j++ )
+                        e1[j] /= l1;
+                    const double e2[3] = {
+                        n[1] * e1[2] - n[2] * e1[1], n[2] * e1[0] - n[0] * e1[2], n[0] * e1[1] - n[1] * e1[0] };
+                    for ( int j = 0; j < 3; j++ )
+                    {
+                        geo[9 * i + j]     = n[j];
+                        geo[9 * i + 3 + j] = e1[j];
+                        geo[9 * i + 6 + j] = e2[j];
+                    }
+                }
+                const double H = rmax - rmin;
+                Kokkos::parallel_for(
+                    "hw_geo", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                        const double px = cs( id, x, y, 0 ), py = cs( id, x, y, 1 ), pz = cs( id, x, y, 2 );
+                        const double pl    = Kokkos::sqrt( px * px + py * py + pz * pz );
+                        const double u[3]  = { px / pl, py / pl, pz / pl };
+                        const double rr    = rad( id, r );
+                        const double depth = ( rmax - rr ) / H, height = ( rr - rmin ) / H;
+                        bool         in = false;
+                        for ( int i = 0; i < ns && !in; i++ )
+                        {
+                            const double cn = u[0] * geo[9 * i] + u[1] * geo[9 * i + 1] + u[2] * geo[9 * i + 2];
+                            const double a1 = u[0] * geo[9 * i + 3] + u[1] * geo[9 * i + 4] + u[2] * geo[9 * i + 5];
+                            const double a2 = u[0] * geo[9 * i + 6] + u[1] * geo[9 * i + 7] + u[2] * geo[9 * i + 8];
+                            if ( kk == 2 )
+                            {
+                                // sheet: plane normal n; arc centred on e1 with half length 0.6 rad
+                                const double dist  = rr * Kokkos::abs( cn );
+                                const double along = Kokkos::atan2( a2, a1 );
+                                in                 = dist < 0.5 * ( 100.0 / 2890.0 ) * H && Kokkos::abs( along ) < 0.6;
+                                continue;
+                            }
+                            const double th  = Kokkos::acos( cn > 1 ? 1.0 : ( cn < -1 ? -1.0 : cn ) );
+                            const double phi = Kokkos::atan2( a2, a1 );
+                            if ( kk == 0 )
+                            {
+                                const double tc = 0.45 * ( 1 + 0.25 * Kokkos::cos( 3 * phi + i ) );
+                                in              = th < tc && depth < 225.0 / 2890.0;
+                            }
+                            else
+                            {
+                                const double tc = 0.5 * ( 1 + 0.2 * Kokkos::cos( 2 * phi + i ) );
+                                const double q  = 1 - ( th / tc ) * ( th / tc );
+                                in              = q > 0 && height < 0.25 * Kokkos::sqrt( q );
+                            }
+                        }
+                        if ( in )
+                            eta( id, x, y, r ) = ScalarType( eta( id, x, y, r ) * F );
+                    } );
+                Kokkos::fence();
+                util::logroot << "HW geo: " << kind << " x" << F << std::endl;
+            }
+        }
+        // random viscosity fields on top of the snapshot viscosity (multiplicative):
+        //   TERRA_G4_LOGN=sigma,alpha,kmax[,seed[,modes[,cap]]]  eta *= 10^(sigma F), F a unit-variance Gaussian random field:
+        //       sum of M random plane waves cos(k.x + phi) in 3D (x = Cartesian position, outer radius 1), |k| log-uniform in
+        //       [2, kmax], amplitude |k|^-alpha (alpha 2 smooth .. 0 rough); sigma F clamped to +-cap decades (default 2 sigma).
+        //   TERRA_G4_VORONOI=n,jump[,seed]  eta *= 10^(u_c log10(jump)), u_c uniform in [-1/2, 1/2] per Voronoi cell of n random
+        //       seeds in the shell (direction uniform on the sphere, radius uniform): sharp, non-mesh-aligned blocks, jumps
+        //       between neighbouring blocks up to `jump`.
+        if ( const char* s = std::getenv( "TERRA_G4_LOGN" ) )
+        {
+            double v[6] = { 1.0, 1.0, 50.0, 1.0, 400.0, -1.0 };
+            {
+                std::stringstream ss( s );
+                std::string       item;
+                for ( int i = 0; i < 6 && std::getline( ss, item, ',' ); i++ )
+                    v[i] = std::stod( item );
+            }
+            const double                             sigma = v[0], alpha = v[1], kmax = std::max( 2.5, v[2] );
+            const int                                M   = std::max( 1, int( v[4] ) );
+            const double                             cap = v[5] > 0 ? v[5] : 2.0 * sigma;
+            std::mt19937_64                          rng( static_cast< unsigned long long >( v[3] ) * 7919ULL + 17ULL );
+            std::uniform_real_distribution< double > U( 0.0, 1.0 );
+            Kokkos::View< double* >                  wk( "g4_wk", 5 * M ); // kx, ky, kz, phase, amplitude
+            auto                                     h   = Kokkos::create_mirror_view( wk );
+            double                                   var = 0;
+            for ( int m = 0; m < M; ++m )
+            {
+                const double kk = 2.0 * std::exp( U( rng ) * std::log( kmax / 2.0 ) );
+                const double cz = 2.0 * U( rng ) - 1.0, ph = 2.0 * M_PI * U( rng );
+                const double sz = std::sqrt( std::max( 0.0, 1.0 - cz * cz ) );
+                h( 5 * m )      = kk * sz * std::cos( ph );
+                h( 5 * m + 1 )  = kk * sz * std::sin( ph );
+                h( 5 * m + 2 )  = kk * cz;
+                h( 5 * m + 3 )  = 2.0 * M_PI * U( rng );
+                h( 5 * m + 4 )  = std::pow( kk, -alpha );
+                var += 0.5 * h( 5 * m + 4 ) * h( 5 * m + 4 );
+            }
+            const double nrm = 1.0 / std::sqrt( var );
+            for ( int m = 0; m < M; ++m )
+                h( 5 * m + 4 ) *= nrm;
+            Kokkos::deep_copy( wk, h );
+            Kokkos::parallel_for(
+                "g4_logn", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                    const double px = cs( id, x, y, 0 ), py = cs( id, x, y, 1 ), pz = cs( id, x, y, 2 );
+                    const double sc = rad( id, r ) / Kokkos::sqrt( px * px + py * py + pz * pz );
+                    double       f  = 0;
+                    for ( int m = 0; m < M; ++m )
+                        f += wk( 5 * m + 4 ) *
+                             Kokkos::cos(
+                                 sc * ( wk( 5 * m ) * px + wk( 5 * m + 1 ) * py + wk( 5 * m + 2 ) * pz ) +
+                                 wk( 5 * m + 3 ) );
+                    double d           = sigma * f;
+                    d                  = d < -cap ? -cap : ( d > cap ? cap : d );
+                    eta( id, x, y, r ) = ScalarType( eta( id, x, y, r ) * Kokkos::pow( 10.0, d ) );
+                } );
+            Kokkos::fence();
+            util::logroot << "G4: log-normal field sigma " << sigma << " decades, alpha " << alpha << ", |k| in [2, "
+                          << kmax << "], " << M << " modes, seed " << v[3] << ", clamp +-" << cap << " decades"
+                          << std::endl;
+        }
+        if ( const char* s = std::getenv( "TERRA_G4_VORONOI" ) )
+        {
+            double v[3] = { 500.0, 1e4, 1.0 };
+            {
+                std::stringstream ss( s );
+                std::string       item;
+                for ( int i = 0; i < 3 && std::getline( ss, item, ',' ); i++ )
+                    v[i] = std::stod( item );
+            }
+            const int       n    = std::max( 2, int( v[0] ) );
+            const double    lj   = std::log10( std::max( 1.0, v[1] ) );
+            const double    rmax = prm_.mesh_parameters.radius_max, rmin = prm_.mesh_parameters.radius_min;
+            std::mt19937_64 rng( static_cast< unsigned long long >( v[2] ) * 104729ULL + 5ULL );
+            std::uniform_real_distribution< double > U( 0.0, 1.0 );
+            Kokkos::View< double* >                  sd( "g4_vor", 4 * n );
+            auto                                     h = Kokkos::create_mirror_view( sd );
+            for ( int i = 0; i < n; ++i )
+            {
+                const double cz = 2.0 * U( rng ) - 1.0, ph = 2.0 * M_PI * U( rng );
+                const double sz = std::sqrt( std::max( 0.0, 1.0 - cz * cz ) );
+                const double rr = rmin + ( rmax - rmin ) * U( rng );
+                h( 4 * i )      = rr * sz * std::cos( ph );
+                h( 4 * i + 1 )  = rr * sz * std::sin( ph );
+                h( 4 * i + 2 )  = rr * cz;
+                h( 4 * i + 3 )  = ( U( rng ) - 0.5 ) * lj;
+            }
+            Kokkos::deep_copy( sd, h );
+            Kokkos::parallel_for(
+                "g4_voronoi", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                    const double px = cs( id, x, y, 0 ), py = cs( id, x, y, 1 ), pz = cs( id, x, y, 2 );
+                    const double sc = rad( id, r ) / Kokkos::sqrt( px * px + py * py + pz * pz );
+                    const double X = sc * px, Y = sc * py, Z = sc * pz;
+                    double       best = 1e300, d10 = 0;
+                    for ( int i = 0; i < n; ++i )
+                    {
+                        const double dx = X - sd( 4 * i ), dy = Y - sd( 4 * i + 1 ), dz = Z - sd( 4 * i + 2 );
+                        const double dd = dx * dx + dy * dy + dz * dz;
+                        if ( dd < best )
+                        {
+                            best = dd;
+                            d10  = sd( 4 * i + 3 );
+                        }
+                    }
+                    eta( id, x, y, r ) = ScalarType( eta( id, x, y, r ) * Kokkos::pow( 10.0, d10 ) );
+                } );
+            Kokkos::fence();
+            util::logroot << "G4: Voronoi blocks n " << n << ", jumps up to " << v[1] << ", seed " << v[2] << std::endl;
+        }
+        // G4: clamp to the configured [min, max] viscosity like the viscosity law itself (TERRA_G4_CLAMP=0: no clamp)
+        if ( ( std::getenv( "TERRA_G4_LOGN" ) || std::getenv( "TERRA_G4_VORONOI" ) ) &&
+             !( std::getenv( "TERRA_G4_CLAMP" ) && std::atoi( std::getenv( "TERRA_G4_CLAMP" ) ) == 0 ) )
+        {
+            Kokkos::parallel_for(
+                "g4_clamp", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                    const double e     = eta( id, x, y, r );
+                    eta( id, x, y, r ) = ScalarType( e < emin ? emin : ( e > emax ? emax : e ) );
+                } );
+            Kokkos::fence();
+            util::logroot << "G4: clamped to [" << emin << ", " << emax << "]" << std::endl;
+        }
+        // max radial ratio of the layer-mean (geometric) fine viscosity between adjacent radial
+        // layers, excluding the top 300 km and the bottom 200 km (lid / CMB boundary layer); owned nodes only.
+        {
+            const auto              ownm = ownership_mask_[velocity_level_];
+            const double            rmx = prm_.mesh_parameters.radius_max, rmn = prm_.mesh_parameters.radius_min;
+            constexpr int           NB = 4096;
+            Kokkos::View< double* > ls( "gc_lr_s", NB + 1 ), lc( "gc_lr_c", NB + 1 );
+            Kokkos::parallel_for(
+                "gc_layer_ratio", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                    if ( !util::has_flag( ownm( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
+                        return;
+                    const double depth = ( rmx - rad( id, r ) ) / ( rmx - rmn );
+                    const int    b     = int( depth * NB + 0.5 );
+                    Kokkos::atomic_add( &ls( b ), Kokkos::log( double( eta( id, x, y, r ) ) ) );
+                    Kokkos::atomic_add( &lc( b ), 1.0 );
+                } );
+            Kokkos::fence();
+            auto                  hs = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), ls );
+            auto                  hc = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), lc );
+            std::vector< double > buf( 2 * ( NB + 1 ) );
+            for ( int i = 0; i <= NB; ++i )
+            {
+                buf[i]          = hs( i );
+                buf[NB + 1 + i] = hc( i );
+            }
+            MPI_Allreduce( MPI_IN_PLACE, buf.data(), 2 * ( NB + 1 ), MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+            const double d0 = 300.0 / 2890.0, d1 = 1.0 - 200.0 / 2890.0;
+            double       prev = 0, best = 1, at = -1;
+            bool         have = false;
+            for ( int i = 0; i <= NB; ++i )
+            {
+                if ( buf[NB + 1 + i] <= 0 )
+                    continue;
+                const double dep = double( i ) / NB, lm = buf[i] / buf[NB + 1 + i];
+                if ( dep < d0 || dep > d1 )
+                {
+                    have = false;
+                    continue;
+                }
+                if ( have )
+                {
+                    const double q = std::exp( std::abs( lm - prev ) );
+                    if ( q > best )
+                    {
+                        best = q;
+                        at   = dep;
+                    }
+                }
+                prev = lm;
+                have = true;
+            }
+            gn_lrr_ = best;
+            util::logroot << "GC layer-mean radial ratio (depth 300 km .. CMB-200 km): max " << best << " at depth "
+                          << at << " (" << at * 2890.0 << " km)" << std::endl;
+            // stiff-inclusion measure: fraction of owned fine nodes whose viscosity exceeds
+            // 10 / 100 / 1000 / s2_stiff_ratio x the geometric mean of their radial layer (all depths), and the max ratio.
+            {
+                Kokkos::View< double* > lmd( "cx_lm", NB + 1 ), cnt( "cx_cnt", 6 );
+                cx_lmd_  = lmd;
+                auto hlm = Kokkos::create_mirror_view( lmd );
+                for ( int i = 0; i <= NB; ++i )
+                    hlm( i ) = buf[NB + 1 + i] > 0 ? buf[i] / buf[NB + 1 + i] : 0.0;
+                Kokkos::deep_copy( lmd, hlm );
+                const double lr  = Kokkos::log( 100.0 );
+                const double l10 = Kokkos::log( 10.0 ), l100 = Kokkos::log( 100.0 ), l1000 = Kokkos::log( 1000.0 );
+                Kokkos::parallel_for(
+                    "cx_stiff", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                        if ( !util::has_flag( ownm( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
+                            return;
+                        const double depth = ( rmx - rad( id, r ) ) / ( rmx - rmn );
+                        const int    b     = int( depth * NB + 0.5 );
+                        const double d     = Kokkos::log( double( eta( id, x, y, r ) ) ) - lmd( b );
+                        Kokkos::atomic_add( &cnt( 0 ), 1.0 );
+                        if ( d > l10 )
+                            Kokkos::atomic_add( &cnt( 1 ), 1.0 );
+                        if ( d > l100 )
+                            Kokkos::atomic_add( &cnt( 2 ), 1.0 );
+                        if ( d > l1000 )
+                            Kokkos::atomic_add( &cnt( 3 ), 1.0 );
+                        if ( d > lr )
+                            Kokkos::atomic_add( &cnt( 4 ), 1.0 );
+                        Kokkos::atomic_max( &cnt( 5 ), d );
+                    } );
+                Kokkos::fence();
+                auto   hc2   = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), cnt );
+                double cb[5] = { hc2( 0 ), hc2( 1 ), hc2( 2 ), hc2( 3 ), hc2( 4 ) };
+                double cm    = hc2( 5 );
+                MPI_Allreduce( MPI_IN_PLACE, cb, 5, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+                MPI_Allreduce( MPI_IN_PLACE, &cm, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
+                cx_stiff_frac_ = cb[4] / std::max( cb[0], 1.0 );
+                cx_f10_        = cb[1] / std::max( cb[0], 1.0 );
+                cx_maxratio_   = std::exp( cm );
+                util::logroot << "CX stiff fraction (eta > k x layer geo-mean): k=10 " << cb[1] / cb[0] << " k=100 "
+                              << cb[2] / cb[0] << " k=1000 " << cb[3] / cb[0] << " k=" << 100.0 << " " << cx_stiff_frac_
+                              << ", max ratio " << std::exp( cm ) << ", fsfs " << fsfs_ << std::endl;
+                // surface-to-volume ratio of the stiff set: stiff nodes with a non-stiff
+                // neighbour (x/y/r +-1 inside the subdomain) / stiff nodes. Compact inclusions small, random patches large.
+                {
+                    Kokkos::View< double* > sc( "cx_sc", 2 );
+                    const int nx = int( eta.extent( 1 ) ), ny = int( eta.extent( 2 ) ), nr = int( eta.extent( 3 ) );
+                    Kokkos::parallel_for(
+                        "cx_surf", pol, KOKKOS_LAMBDA( int id, int x, int y, int r ) {
+                            if ( !util::has_flag( ownm( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
+                                return;
+                            auto st = [&]( int xx, int yy, int rr ) {
+                                const double dep = ( rmx - rad( id, rr ) ) / ( rmx - rmn );
+                                int          b   = int( dep * NB + 0.5 );
+                                b                = b < 0 ? 0 : ( b > NB ? NB : b );
+                                return Kokkos::log( double( eta( id, xx, yy, rr ) ) ) - lmd( b ) > lr;
+                            };
+                            if ( !st( x, y, r ) )
+                                return;
+                            Kokkos::atomic_add( &sc( 0 ), 1.0 );
+                            const int ox[6] = { 1, -1, 0, 0, 0, 0 }, oy[6] = { 0, 0, 1, -1, 0, 0 },
+                                      orr[6] = { 0, 0, 0, 0, 1, -1 };
+                            bool      bd     = false;
+                            for ( int k = 0; k < 6; ++k )
+                            {
+                                const int xx = x + ox[k], yy = y + oy[k], rr = r + orr[k];
+                                if ( xx < 0 || yy < 0 || rr < 0 || xx >= nx || yy >= ny || rr >= nr )
+                                    continue;
+                                if ( !st( xx, yy, rr ) )
+                                    bd = true;
+                            }
+                            if ( bd )
+                                Kokkos::atomic_add( &sc( 1 ), 1.0 );
+                        } );
+                    Kokkos::fence();
+                    auto   hs    = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace(), sc );
+                    double sb[2] = { hs( 0 ), hs( 1 ) };
+                    MPI_Allreduce( MPI_IN_PLACE, sb, 2, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+                    cx_surf_ = sb[0] > 0 ? sb[1] / sb[0] : 1.0;
+                    util::logroot << "CX stiff surface ratio (stiff nodes with a non-stiff neighbour / stiff nodes): "
+                                  << cx_surf_ << " (" << sb[1] << " / " << sb[0] << ")" << std::endl;
+                }
+            }
+        }
+        const auto own = ownership_mask_[velocity_level_];
+        double     mn = 1e300, mx = 0;
+        Kokkos::parallel_reduce(
+            "gn_eta_min",
+            pol,
+            KOKKOS_LAMBDA( int id, int x, int y, int r, double& m ) {
+                if ( !util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
+                    return;
+                const double e = eta( id, x, y, r );
+                m              = e < m ? e : m;
+            },
+            Kokkos::Min< double >( mn ) );
+        Kokkos::parallel_reduce(
+            "gn_eta_max",
+            pol,
+            KOKKOS_LAMBDA( int id, int x, int y, int r, double& m ) {
+                if ( !util::has_flag( own( id, x, y, r ), grid::NodeOwnershipFlag::OWNED ) )
+                    return;
+                const double e = eta( id, x, y, r );
+                m              = e > m ? e : m;
+            },
+            Kokkos::Max< double >( mx ) );
+        MPI_Allreduce( MPI_IN_PLACE, &mn, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD );
+        MPI_Allreduce( MPI_IN_PLACE, &mx, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
+        util::logroot << "GN eta min/max " << mn << " " << mx << " contrast " << mx / mn << std::endl;
+        gn_contrast_ = mx / mn;
+        gn_eta_min_  = mn;
+        // max ratio of the fine nodal viscosity between grid neighbours (x, y, r inside each subdomain)
+        {
+            double    nlat = 1.0, nrad = 1.0;
+            const int nx = eta.extent( 1 ), ny = eta.extent( 2 ), nr = eta.extent( 3 );
+            Kokkos::parallel_reduce(
+                "hc_eta_nbr_lat",
+                pol,
+                KOKKOS_LAMBDA( int id, int x, int y, int r, double& m ) {
+                    const double e   = eta( id, x, y, r );
+                    auto         upd = [&]( const double o ) {
+                        const double q = e > o ? e / o : o / e;
+                        m              = q > m ? q : m;
+                    };
+                    if ( x + 1 < nx )
+                        upd( eta( id, x + 1, y, r ) );
+                    if ( y + 1 < ny )
+                        upd( eta( id, x, y + 1, r ) );
+                    if ( x + 1 < nx && y + 1 < ny )
+                        upd( eta( id, x + 1, y + 1, r ) );
+                },
+                Kokkos::Max< double >( nlat ) );
+            Kokkos::parallel_reduce(
+                "hc_eta_nbr_rad",
+                pol,
+                KOKKOS_LAMBDA( int id, int x, int y, int r, double& m ) {
+                    if ( r + 1 >= nr )
+                        return;
+                    const double e = eta( id, x, y, r ), o = eta( id, x, y, r + 1 );
+                    const double q = e > o ? e / o : o / e;
+                    m              = q > m ? q : m;
+                },
+                Kokkos::Max< double >( nrad ) );
+            MPI_Allreduce( MPI_IN_PLACE, &nlat, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
+            MPI_Allreduce( MPI_IN_PLACE, &nrad, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
+            const int    nm = 0; // 1 lateral, 2 global contrast (GN, GEN), else max(lat, rad)
+            const double nb = nm == 1 ? nlat : nm == 2 ? gn_contrast_ : std::max( nlat, nrad );
+            gn_nbr_         = nb;
+            gn_nlat_        = nlat;
+            // gate A: free slip AND lateral viscosity contrast (max over subdomains and
+            // radial layers of max/min eta within the layer) > 1e4 -> kd bound floor 1.05 on all levels, else the configured floor
+            {
+                double latc = 1.0;
+                Kokkos::parallel_reduce(
+                    "s2_lat_contrast",
+                    Kokkos::MDRangePolicy< Kokkos::Rank< 2 > >(
+                        { 0, 0 }, { static_cast< int >( eta.extent( 0 ) ), nr } ),
+                    KOKKOS_LAMBDA( int id, int r, double& m ) {
+                        double lo = 1e300, hi = 0;
+                        for ( int x = 0; x < nx; ++x )
+                            for ( int y = 0; y < ny; ++y )
+                            {
+                                const double e = eta( id, x, y, r );
+                                lo             = e < lo ? e : lo;
+                                hi             = e > hi ? e : hi;
+                            }
+                        const double q = lo > 0 ? hi / lo : 1.0;
+                        m              = q > m ? q : m;
+                    },
+                    Kokkos::Max< double >( latc ) );
+                MPI_Allreduce( MPI_IN_PLACE, &latc, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
+                static const char* e_th = nullptr; // threshold sweep only (default 1e4)
+                const double       thA  = 1e4;
+                const bool         gA   = fsfs_ && latc > thA;
+                s2_floor_override       = gA ? 1.05 : -1.0; // all cycle instances (float cycle is not mono_)
+                util::logroot << "S2 gate A: free slip " << fsfs_ << ", lateral contrast " << latc << " -> kd floor "
+                              << ( gA ? "1.05 (all levels)" : "configured" ) << std::endl;
+            }
+            // free slip with lateral neighbour ratio < x -> approximate kd probing (interior probes
+            // only, kd_fast 1): saves ~1.4 s setup at L8; exact probing kept for sharp lateral contrasts (B, thin-shell A: 37 -> 50 its)
+            const double hs_t = 10.0;
+            {
+                // lateral neighbour ratio < x -> approximate diamond-seam kd entries
+            }
+            {
+                // deep K levels only where the measured
+                // global viscosity contrast <= cmax, lateral neighbour ratio <= lmax and (fsonly) free slip; else plain cycle
+                static const char* e_kg = "3e5,1e300,1";
+                {
+                    double v[3] = { 1e300, 1e300, 0 };
+                    {
+                        const char* q = e_kg;
+                        for ( int i = 0; i < 3 && q && *q; ++i )
+                        {
+                            char* end = nullptr;
+                            v[i]      = std::strtod( q, &end );
+                            q         = ( end && *end == ',' ) ? end + 1 : nullptr;
+                        }
+                    }
+                    const bool on = gn_contrast_ <= v[0] && nlat <= v[1] && ( v[2] <= 0 || fsfs_ );
+                    s2_kdeep_gate = on ? -1 : 1;
+                    util::logroot << "S2 kdeep gate: free slip " << fsfs_ << ", contrast " << gn_contrast_
+                                  << ", lateral ratio " << nlat << " -> deep K levels " << ( on ? "ON" : "off" )
+                                  << std::endl;
+                }
+            }
+            {
+                // scale of the coarse correction added on the
+                // finest level by BC class (fs = free slip on both shells, mixed = one shell free slip (plates), dir = no free
+                // slip; free slip with measured global viscosity contrast < cmin_fs gets 1. fine-1 / deeper
+                // levels, only where the fine scale is active. Default off (1).
+                static const char* e_cf = "0.7,1,1,0,1e300,1e300,10";
+                {
+                    double v[7] = { 1, 1, 1, 0, 1e300, 1e300, 0 };
+                    {
+                        const char* q = e_cf;
+                        for ( int i = 0; i < 7 && q && *q; ++i )
+                        {
+                            char* end = nullptr;
+                            v[i]      = std::strtod( q, &end );
+                            q         = ( end && *end == ',' ) ? end + 1 : nullptr;
+                        }
+                    }
+                    const bool fs_c =
+                        grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
+                        grid::shell::BoundaryConditionFlag::FREESLIP;
+                    const bool fs_s =
+                        grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
+                        grid::shell::BoundaryConditionFlag::FREESLIP;
+                    const int cls = ( fs_c && fs_s ) ? 0 : ( fs_c || fs_s ) ? 1 : 2;
+                    double    d   = v[cls];
+
+                    // free slip: only where lateral neighbour ratio >= lmin_fs (default 0 = no condition)
+                    if ( cls == 0 && nlat < v[6] )
+                        d = 1.0;
+                    // mixed (plates): only where contrast < cmax_mixed or lateral neighbour ratio >= lmin_mixed
+
+                    s2_cgc_fine   = d;
+                    s2_cgc_lower1 = s2_cgc_lowerk = 1.0;
+
+                    util::logroot << "S2 cgc fine gate: BC class " << cls << " (0 fs, 1 mixed, 2 dir), contrast "
+                                  << gn_contrast_ << ", lateral ratio " << nlat << " -> fine cgc scale " << d
+                                  << ", fine-1 " << s2_cgc_lower1 << ", deeper " << s2_cgc_lowerk << std::endl;
+                }
+            }
+            {
+                // lateral neighbour ratio < lmax -> n finest-level pre-smoothing sweeps
+                static const char* e_fp = "10,1";
+                {
+                    char*        end = nullptr;
+                    const double lm  = std::strtod( e_fp, &end );
+                    char*        e2  = nullptr;
+                    const int    n = ( end && *end == ',' ) ? static_cast< int >( std::strtol( end + 1, &e2, 10 ) ) : 1;
+                    // optional third value: global viscosity contrast bound (radially layered fields need both sweeps)
+                    const double cm      = ( e2 && *e2 == ',' ) ? std::strtod( e2 + 1, nullptr ) : 1e300;
+                    const bool   on      = nlat < lm && gn_contrast_ <= cm;
+                    s2_fine_pre_override = on ? n : -1;
+                    util::logroot << "S2 fine-pre gate: lateral ratio " << nlat << " (< " << lm << "), contrast "
+                                  << gn_contrast_ << " (<= " << cm << ") -> fine pre sweeps "
+                                  << ( on ? std::to_string( n ) : std::string( "configured" ) ) << std::endl;
+                }
+            }
+            {
+                // geometry gates. Thin shell = radius ratio > 0.65, thick = < 0.45 (gate-B band).
+                // print the cell aspect ratio lateral/radial at the inner/outer boundary (level independent: both
+                // axes halve per level). fine coarse-correction scale on free slip / plates (0 = keep).
+                // finest-level pre / post sweeps (-1 = keep). Default off.
+                const double rmin = prm_.mesh_parameters.radius_min, rmax = prm_.mesh_parameters.radius_max;
+                const double rr  = rmin / rmax;
+                const int    gcl = rr > 0.65 ? 0 : ( rr < 0.45 ? 1 : -1 );
+                auto         two = []( const char* e, double& a, double& b ) {
+                    if ( !( e && *e ) )
+                        return false;
+                    char* end = nullptr;
+                    a         = std::strtod( e, &end );
+                    b         = ( end && *end == ',' ) ? std::strtod( end + 1, nullptr ) : a;
+                    return true;
+                };
+                {
+                    const int    Ll  = prm_.mesh_parameters.refinement_level_mesh_max;
+                    const int    Lr  = Ll + prm_.mesh_parameters.radial_extra_levels;
+                    const double hr  = ( rmax - rmin ) / double( 1 << Lr );
+                    const double hl1 = 1.1071487 / double( 1 << Ll ); // icosahedron edge arc / 2^L (unit radius)
+                    util::logroot << "S2 GEO: radius ratio " << rr << ", lateral level " << Ll << ", radial intervals "
+                                  << ( 1 << Lr ) << ", aspect lateral/radial inner " << rmin * hl1 / hr << " outer "
+                                  << rmax * hl1 / hr << " (range x" << rmax / rmin << "), class "
+                                  << ( gcl == 0 ? "thin" :
+                                       gcl == 1 ? "thick" :
+                                                  "earth" )
+                                  << std::endl;
+                }
+                s2_geo_fpre = s2_geo_fpost = -1;
+                double a = 0, b = 0;
+                if ( gcl >= 0 )
+                {
+                    const bool fs_c =
+                        grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
+                        grid::shell::BoundaryConditionFlag::FREESLIP;
+                    const bool fs_s =
+                        grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
+                        grid::shell::BoundaryConditionFlag::FREESLIP;
+                    // free slip on both shells; one free-slip shell (plates)
+                    if ( two( ( fs_c && fs_s ) ? nullptr : "0.55,0", a, b ) && ( fs_c || fs_s ) &&
+                         ( gcl == 0 ? a : b ) > 0 )
+                        s2_cgc_fine = gcl == 0 ? a : b;
+
+                    util::logroot << "S2 geo gate: class " << ( gcl == 0 ? "thin" : "thick" ) << " -> fine cgc "
+                                  << s2_cgc_fine << ", fine pre " << s2_geo_fpre << ", fine post " << s2_geo_fpost
+                                  << std::endl;
+                }
+            }
+            static const char* e_kab = "1"; // lateral-ratio rule for every BC set
+            // the all-BC extension only where the radial neighbour ratio < x
+            static const char* e_kr       = nullptr;
+            const bool         kab_rad_ok = !( e_kr && *e_kr ) || nrad < std::atof( e_kr );
+            if ( e_kab && !fsfs_ )
+                util::logroot << "S2 kdlat all-BC: radial ratio " << nrad
+                              << ( kab_rad_ok ? " -> rule applies" : " -> exact probing" ) << std::endl;
+
+            hs_kd_fast_override = nlat < hs_t ? 1 : -1;
+            util::logroot << "HS kd probing: lateral ratio " << nlat << ( hs_kd_fast_override == 1 ? " < " : " >= " )
+                          << hs_t << " -> " << ( hs_kd_fast_override == 1 ? "interior-only (kd_fast 1)" : "configured" )
+                          << std::endl;
+
+            // gate B narrowed: radius ratio outside [0.45, 0.65] AND lateral
+            // viscosity neighbour ratio > 2 -> fine line smoother; else plain Jacobi-Chebyshev
+            {
+                const double rr  = prm_.mesh_parameters.radius_min / prm_.mesh_parameters.radius_max;
+                const double thB = 2.0;
+                // line smoother only while lateral ratio <= x (default: no bound)
+                static const char* e_bx = "10";
+                const double       thX  = ( e_bx && *e_bx ) ? std::atof( e_bx ) : 1e300;
+                const bool         gB   = ( rr < 0.45 || rr > 0.65 ) && nlat > thB && nlat <= thX;
+                s2_line_gate            = gB ? 1 : 0;
+                util::logroot << "S2 gate B (narrowed): radius ratio " << rr << ", lateral neighbour ratio " << nlat
+                              << " (> " << thB << ") -> fine line smoother " << ( gB ? "ON" : "off" ) << std::endl;
+            }
+            util::logroot << "HC eta max neighbour ratio " << std::max( nlat, nrad ) << " (lateral " << nlat
+                          << ", radial " << nrad << "), criterion " << nb << std::endl;
+
+            // third tier: extreme contrast -> Galerkin levels up to fine - offset (free slip / other BCs)
+        }
+        {}
     }
 
     /// Bring every viscosity-dependent part of the preconditioner in line with the current
@@ -820,15 +1657,90 @@ class StokesContext
     /// eigenvalue bounds of the Chebyshev smoothers and the Schur (inverse-viscosity pressure
     /// mass) preconditioner keep the radial viscosity profile of the constructor, however strongly
     /// the viscosity varies laterally.
+    /// GCA only on mesh levels <= (absolute numbering).
+    bool gca_on_level_( const int level ) const
+    {
+        const int gmax = gca_max_eff_ > -1000 ? gca_max_eff_ : prm_.stokes_solver_parameters.gca_max_level;
+        const int L    = level + prm_.mesh_parameters.refinement_level_mesh_min;
+        return L <= gmax && L >= 0;
+    }
+
+    /// GCA assembly top-down; bake the boundary-treated hex matrices for the fast stored-matrix kernel
+    /// Full storage only.
+    void assemble_gca_()
+    {
+        util::Timer timer( "gca_assembly" );
+        for ( int level = num_levels_ - 2; level >= 0; level-- )
+        {
+            if ( !gca_on_level_( level ) )
+                continue;
+            util::logroot << "Assembling GCA on level " << prm_.mesh_parameters.refinement_level_mesh_min + level
+                          << std::endl;
+            linalg::solvers::g_gc_gca_rfix = 1;
+            linalg::solvers::TwoGridGCA< ScalarType, Viscous >(
+                ( level == num_levels_ - 2 ) ? K_neumann_->block_11() : A_c_[level + 1],
+                A_c_[level],
+                level,
+                GCAElements_.grid_data(),
+                0 > 0,
+                linalg::solvers::InterpolationMode::Constant,
+                ( level == num_levels_ - 2 ) ? &K_->block_11() : &A_c_[level + 1] );
+            A_c_[level].bake_stored_matrices();
+        }
+        Kokkos::fence();
+    }
+
     void refresh_preconditioner_viscosity()
     {
         util::Timer timer( "preconditioner_viscosity_refresh" );
         // 1. Coarse-level viscosity: full-weighting arithmetic mean over the 27 fine neighbours
-        //    (inside the subdomain), level by level.
+        // (inside the subdomain), level by level. = geometric (weighted mean
+        //    of log eta), 2 = harmonic (weighted mean of 1/eta).
+        const auto& spv     = prm_.stokes_solver_parameters;
+        const bool  geo_on  = 0.0 > 0 && gn_contrast_ > 0.0;
+        bool        cx_gate = ( 5e-3 ) > 0 && fsfs_ && cx_stiff_frac_ > ( 5e-3 );
+        // the stiff gate also fires for fmin < stiff fraction <= s2_stiff_gate when the
+        // max viscosity ratio (eta / layer geo-mean) < rmax (moderate-contrast thin stiff structures, e.g. slabs)
+        if ( const char* gl = "5e-4,3000"; gl && !cx_gate && ( 5e-3 ) > 0 && fsfs_ )
+        {
+            double fmin = 0, rmax = 0;
+            if ( std::sscanf( gl, "%lf,%lf", &fmin, &rmax ) == 2 && cx_stiff_frac_ > fmin && cx_maxratio_ < rmax )
+            {
+                cx_gate = true;
+                util::logroot << "S20 low gate: stiff fraction " << cx_stiff_frac_ << " > " << fmin << ", max ratio "
+                              << cx_maxratio_ << " < " << rmax << " -> stiff gate on" << std::endl;
+            }
+        }
+        const int mean_kind = cx_gate ? ( nullptr ? std::atoi( nullptr ) : 0 ) : ( geo_on ? 1 : 1 );
+        util::logroot << "CX gate: free slip " << fsfs_ << ", stiff fraction " << cx_stiff_frac_
+                      << ( cx_gate ? " > " : " <= " ) << ( 5e-3 ) << " -> coarse viscosity mean " << mean_kind
+                      << std::endl;
+        const double rh_ratio = 0.0;
+
+        const int    geo_max_level = 1000;
+        const double geo_w         = 1.0;
+        const double geo_cap       = 0.0;
+
+        std::vector< int > cvm_lv;
+        if ( const char* e_cl = nullptr )
+        {
+            std::string       sl( e_cl );
+            std::stringstream ss( sl );
+            std::string       tok;
+            while ( std::getline( ss, tok, ',' ) )
+                cvm_lv.push_back( std::atoi( tok.c_str() ) );
+        }
         for ( int level = num_levels_ - 2; level >= 0; level-- )
         {
             if ( domains_[level]->comm() == MPI_COMM_NULL )
                 continue;
+            const int mk_rule = ( mean_kind == 1 && level > geo_max_level ) ? 0 : mean_kind;
+            const int mk_lev =
+                ( level < static_cast< int >( cvm_lv.size() ) && cvm_lv[level] >= 0 ) ? cvm_lv[level] : mk_rule;
+
+            const int    npass  = ( mk_lev == 1 && ( geo_w < 1.0 || geo_cap > 0 ) ) ? 2 : 1;
+            const double gcap   = geo_cap;
+            const double gw     = geo_w;
             auto fine   = eta_[level + 1].grid_data();
             auto coarse = eta_[level].grid_data();
             if ( fine.extent( 0 ) != coarse.extent( 0 ) || fine.extent( 1 ) != 2 * ( coarse.extent( 1 ) - 1 ) + 1 ||
@@ -848,37 +1760,70 @@ class StokesContext
                       static_cast< long >( coarse.extent( 3 ) ) } ),
                 KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
                     const long nx = fine.extent( 1 ), ny = fine.extent( 2 ), nr = fine.extent( 3 );
-                    double     sum = 0, wsum = 0;
-                    for ( long dx = -1; dx <= 1; dx++ )
-                        for ( long dy = -1; dy <= 1; dy++ )
-                            for ( long dr = -1; dr <= 1; dr++ )
+                    double     pval[2] = { 0, 0 };
+                    for ( int pass = 0; pass < npass; ++pass )
+                    {
+                        const int mean_kind = pass == 0 ? mk_lev : 0;
+                        // lateral mean (mean_kind) per radial fine layer dr, then the radial combination:
+                        // same kind, or harmonic if the layer means differ by more than rh_ratio (radial jump: the
+                        // series/harmonic mean keeps the stiff side from smearing into the weak one).
+                        double lm[3] = { 0, 0, 0 }, lw[3] = { 0, 0, 0 };
+                        for ( long dx = -1; dx <= 1; dx++ )
+                            for ( long dy = -1; dy <= 1; dy++ )
+                                for ( long dr = -1; dr <= 1; dr++ )
+                                {
+                                    const long fx = 2 * x + dx, fy = 2 * y + dy, fr = 2 * r + dr;
+                                    if ( fx < 0 || fy < 0 || fr < 0 || fx >= nx || fy >= ny || fr >= nr )
+                                        continue;
+                                    const double w = ( dx == 0 ? 1.0 : 0.5 ) * ( dy == 0 ? 1.0 : 0.5 );
+                                    const double e = fine( s, fx, fy, fr );
+                                    lm[dr + 1] += w * ( mean_kind == 1 ? Kokkos::log( e ) :
+                                                        mean_kind == 2 ? 1.0 / e :
+                                                                         e );
+                                    lw[dr + 1] += w;
+                                }
+                        double lmin = 1e300, lmax = 0, lv[3];
+                        for ( int k = 0; k < 3; k++ )
+                            if ( lw[k] > 0 )
                             {
-                                const long fx = 2 * x + dx, fy = 2 * y + dy, fr = 2 * r + dr;
-                                if ( fx < 0 || fy < 0 || fr < 0 || fx >= nx || fy >= ny || fr >= nr )
-                                    continue;
-                                const double w =
-                                    ( dx == 0 ? 1.0 : 0.5 ) * ( dy == 0 ? 1.0 : 0.5 ) * ( dr == 0 ? 1.0 : 0.5 );
-                                sum += w * fine( s, fx, fy, fr );
+                                const double m = lm[k] / lw[k];
+                                lv[k]          = mean_kind == 1 ? Kokkos::exp( m ) : mean_kind == 2 ? 1.0 / m : m;
+                                lmin           = lv[k] < lmin ? lv[k] : lmin;
+                                lmax           = lv[k] > lmax ? lv[k] : lmax;
+                            }
+                        const bool harm = rh_ratio > 0 && lmax > rh_ratio * lmin;
+                        double     sum = 0, wsum = 0;
+                        for ( int k = 0; k < 3; k++ )
+                            if ( lw[k] > 0 )
+                            {
+                                const double w = ( k == 1 ? 1.0 : 0.5 ) * lw[k];
+                                sum += w * ( harm ? 1.0 / lv[k] :
+                                                    ( mean_kind == 1 ? Kokkos::log( lv[k] ) :
+                                                      mean_kind == 2 ? 1.0 / lv[k] :
+                                                                       lv[k] ) );
                                 wsum += w;
                             }
-                    coarse( s, x, y, r ) = sum / wsum;
+                        const double mval = sum / wsum;
+                        pval[pass]        = harm ? 1.0 / mval :
+                                                   ( mean_kind == 1 ? Kokkos::exp( mval ) :
+                                                     mean_kind == 2 ? 1.0 / mval :
+                                                                      mval );
+                    }
+                    double cv = npass == 2 ?
+                                    Kokkos::exp( gw * Kokkos::log( pval[0] ) + ( 1.0 - gw ) * Kokkos::log( pval[1] ) ) :
+                                    pval[0];
+                    if ( npass == 2 && gcap > 0 && cv < pval[1] / gcap )
+                        cv = pval[1] / gcap;
+                    coarse( s, x, y, r ) = cv;
                 } );
         }
         Kokkos::fence();
+        // 1b. cell-local (Q0) coarse viscosity for the coarse viscous operators.
+
+        // 2. Galerkin coarse operators, if used .
+        assemble_gca_();
         if ( prec_11_ )
         {
-            // 2. Galerkin coarse operators, if used.
-            if ( prm_.stokes_solver_parameters.gca > 0 )
-            {
-                for ( int level = num_levels_ - 2; level >= 0; level-- )
-                {
-                    linalg::solvers::TwoGridGCA< ScalarType, Viscous >(
-                        ( level == num_levels_ - 2 ) ? K_neumann_->block_11() : A_c_[level + 1],
-                        A_c_[level],
-                        level,
-                        GCAElements_.grid_data() );
-                }
-            }
             // 3. Jacobi diagonals of the smoothers (the smoothers share these views).
             for ( int level = 0; level < num_levels_; level++ )
             {
@@ -893,20 +1838,148 @@ class StokesContext
                 A_lvl.set_diagonal( false );
                 linalg::invert_entries( inverse_diagonals_[level] );
             }
+            // per level coarse viscosity and velocity diagonal range.
+            if ( 0 > 0 )
+                for ( int level = 0; level < num_levels_; level++ )
+                {
+                    if ( domains_[level]->comm() == MPI_COMM_NULL )
+                        continue;
+                    logroot << "S2_LVDIAG level " << level << " eta [" << double( linalg::min_entry( eta_[level] ) )
+                            << ", " << double( linalg::max_entry( eta_[level] ) ) << "] nonfinite "
+                            << linalg::has_nan_or_inf( eta_[level] ) << " invdiag nonfinite "
+                            << linalg::has_nan_or_inf( inverse_diagonals_[level] ) << std::endl;
+                }
             // 4. Chebyshev eigenvalue bounds are re-estimated in the next solve.
             prec_11_->refresh_smoother_eigenvalue_estimates();
         }
-        // 5. Schur preconditioner: lumped inverse-viscosity pressure mass (the DiagonalSolver
-        //    holds a reference to lumped_diagonal_pmass_ and expects its inverse there).
+        // 5. Schur preconditioner: lumped inverse-viscosity pressure mass (the preconditioner
+        //    holds the inverse in lumped_diagonal_pmass_).
         assign( k_pm_, eta_[pressure_level_] );
         linalg::invert_entries( k_pm_ );
+        apply_schur_mass_mode_weight();
         {
             linalg::VectorW1Scalar< ScalarType > tmp(
                 "lumped_pmass_tmp", *domains_[pressure_level_], ownership_mask_[pressure_level_] );
             linalg::assign( tmp, ScalarType( 1 ) );
             linalg::apply( *pmass_, tmp, lumped_diagonal_pmass_ );
+            schur_mass_from_fine( lumped_diagonal_pmass_ );
+            apply_schur_mass_mode_diagonal();
             linalg::invert_entries( lumped_diagonal_pmass_ );
         }
+        inv_lumped_pmass_->reset_laplacian_weight();
+        inv_lumped_pmass_->reset_chebyshev_estimate();
+        //    Weighted BFBT: weights, diagonal K preconditioners and K V-cycles from the new viscosity.
+        rebuild_bfbt_scaling();
+        // 6. The velocity deflation space is rebuilt in the next preconditioner call.
+
+        ++viscosity_epoch_;
+        // 7. Monolithic multigrid: its 1/eta pressure masses and smoother bounds.
+
+        mono_lp_refresh_( eta_ );
+
+        cx2_setup_( cx_gate );
+    }
+
+    /// Change the stopping criteria of the outer FGMRES for subsequent solve() calls.
+    void set_krylov_stopping_criteria(
+        const ScalarType relative_tolerance,
+        const ScalarType absolute_tolerance,
+        const int        max_iterations )
+    { stokes_fgmres_double_->set_stopping_criteria( relative_tolerance, absolute_tolerance, max_iterations ); }
+
+    /// One row of the outer FGMRES residual history.
+    struct ResidualEntry
+    {
+        int    iteration;
+        double relative_residual;
+        double absolute_residual;
+    };
+
+    /// Residual history of the most recent solve() (iteration 0 = initial residual).
+    const std::vector< ResidualEntry >& last_residual_history() const { return last_residual_history_; }
+
+    /// Set the lagged velocity that enters the compressible (TALA) mass-equation right-hand side of the
+    /// next solve_tala_or_incompressible() call (by default that is the current content of solution()).
+    void set_lagged_velocity( const linalg::VectorW1Vec< ScalarType, 3 >& u_lagged )
+    {
+        linalg::assign( stok_vecs_["u_prev"].block_1(), u_lagged );
+        lagged_velocity_set_ = true;
+    }
+
+    /// Euclidean norm of the right-hand side assembled by the most recent solve().
+    ScalarType rhs_norm() { return linalg::norm_2( stok_vecs_["f"] ); }
+
+    /// Euclidean norm of f - K u, with f from the most recent solve() and u the current content of solution().
+    ScalarType residual_norm()
+    {
+        linalg::apply( *K_, stok_vecs_["u"], triangular_prec_tmp_ );
+        linalg::lincomb( triangular_prec_tmp_, { 1.0, -1.0 }, { stok_vecs_["f"], triangular_prec_tmp_ } );
+        return linalg::norm_2( triangular_prec_tmp_ );
+    }
+
+    /// Search-infrastructure report (outside any timed region): plain and diagonally weighted relative residual of the
+    /// current solution, double precision on the outer vectors, one residual evaluation. Weighted norm:
+    /// sqrt(r_u^T D_A^-1 r_u + r_p^T M_{1/eta}^-1 r_p), relative to the same norm of f.
+    void print_weighted_residual()
+    {
+        const double nf = rhs_norm();
+        const double nr = residual_norm(); // triangular_prec_tmp_ = f - K u
+        auto&        r  = triangular_prec_tmp_;
+        const int    vl = velocity_level_, pl = pressure_level_;
+        auto         vm = []( const auto& g ) {
+            auto h = grid::create_mirror( g );
+            grid::deep_copy( h, g );
+            return h;
+        };
+        auto   hru  = vm( r.block_1().grid_data() );
+        auto   hfu  = vm( stok_vecs_["f"].block_1().grid_data() );
+        auto   hdu  = vm( inverse_diagonals_[vl].grid_data() );
+        auto   hrp  = vm( r.block_2().grid_data() );
+        auto   hfp  = vm( stok_vecs_["f"].block_2().grid_data() );
+        auto   hmp  = vm( lumped_diagonal_pmass_.grid_data() );
+        auto   hov  = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, ownership_mask_[vl] );
+        auto   hop  = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, ownership_mask_[pl] );
+        double b[4] = { 0, 0, 0, 0 }; // r_u, f_u, r_p, f_p (weighted squares)
+        for ( size_t s = 0; s < hru.extent( 0 ); ++s )
+            for ( size_t x = 0; x < hru.extent( 1 ); ++x )
+                for ( size_t y = 0; y < hru.extent( 2 ); ++y )
+                    for ( size_t k = 0; k < hru.extent( 3 ); ++k )
+                    {
+                        if ( !util::has_flag( hov( s, x, y, k ), grid::NodeOwnershipFlag::OWNED ) )
+                            continue;
+                        for ( int i = 0; i < 3; ++i )
+                        {
+                            const double d = std::abs( double( hdu( s, x, y, k, i ) ) );
+                            b[0] += double( hru( s, x, y, k, i ) ) * double( hru( s, x, y, k, i ) ) * d;
+                            b[1] += double( hfu( s, x, y, k, i ) ) * double( hfu( s, x, y, k, i ) ) * d;
+                        }
+                    }
+        for ( size_t s = 0; s < hrp.extent( 0 ); ++s )
+            for ( size_t x = 0; x < hrp.extent( 1 ); ++x )
+                for ( size_t y = 0; y < hrp.extent( 2 ); ++y )
+                    for ( size_t k = 0; k < hrp.extent( 3 ); ++k )
+                    {
+                        if ( !util::has_flag( hop( s, x, y, k ), grid::NodeOwnershipFlag::OWNED ) )
+                            continue;
+                        const double m = std::abs( double( hmp( s, x, y, k ) ) );
+                        b[2] += double( hrp( s, x, y, k ) ) * double( hrp( s, x, y, k ) ) * m;
+                        b[3] += double( hfp( s, x, y, k ) ) * double( hfp( s, x, y, k ) ) * m;
+                    }
+        MPI_Allreduce( MPI_IN_PLACE, b, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+        logroot << "[wres] rel_plain=" << nr / nf << " rel_w=" << std::sqrt( ( b[0] + b[2] ) / ( b[1] + b[3] ) )
+                << " rel_w_u=" << std::sqrt( b[0] / b[1] ) << " rel_w_p=" << std::sqrt( b[2] / b[3] ) << std::endl;
+    }
+
+    /// (analytic assess problem): solve K u = (M f, 0) for a given nodal body force f with
+    /// homogeneous velocity boundary conditions (no-slip: u = 0, free-slip: u.n = 0). Incompressible.
+    void solve_with_body_force( const linalg::VectorW1Vec< ScalarType, 3 >& force, bool log_convergence )
+    {
+        util::Timer timer_stokes( "stokes" );
+        linalg::apply( *M_, force, stok_vecs_["f"].block_1() );
+        linalg::assign( stok_vecs_["f"].block_2(), ScalarType( 0 ) );
+        assemble_dirichlet_BCs( std::nullopt );
+        project_out_pressure_average( stok_vecs_["f"].block_2() );
+        solve_common( log_convergence );
     }
 
     /// Solve  K · u = f(T_for_buoyancy, rho, alpha) using the ALA/TALA buoyancy formulation:
@@ -930,7 +2003,10 @@ class StokesContext
 
             // Assign u from the last timestep / picard iteration to u_prev.
             // Only needed for compressible (frozen-velocity) case...
-            linalg::assign( stok_vecs_["u_prev"], stok_vecs_["u"] );
+            // (unless set_lagged_velocity() provided it for this solve).
+            if ( !lagged_velocity_set_ )
+                linalg::assign( stok_vecs_["u_prev"], stok_vecs_["u"] );
+            lagged_velocity_set_ = false;
         }
         else
             util::logroot << "Setting up Stokes rhs (incompressible) ..." << std::endl;
@@ -970,6 +2046,7 @@ class StokesContext
             linalg::apply( mass_rhs, stok_vecs_["f"].block_2() );
         }
 
+        inv_lumped_pmass_->calibrate_laplacian_weight( stok_vecs_["f"].block_2() );
         assemble_dirichlet_BCs( u_dirichlet );
 
         // Project out pressure average
@@ -1042,6 +2119,7 @@ class StokesContext
 
         linalg::apply( mass_rhs_2, stok_vecs_["f"].block_2() );
 
+        inv_lumped_pmass_->calibrate_laplacian_weight( stok_vecs_["f"].block_2() );
         assemble_dirichlet_BCs( u_dirichlet );
 
         // Project out pressure average
@@ -1050,17 +2128,95 @@ class StokesContext
         solve_common( log_convergence );
     }
 
+#include "deflation_proof.inc"
+
   private:
     /// Shared tail of both solve() variants (tala/incompressible and pda):
     /// FMGRES solve, pressure normalization, u_prev update.
     void solve_common( bool log_convergence )
     {
+        bfbt_selftest();
+        schur_ritz_diag();
         util::logroot << "Solving Stokes ..." << std::endl;
+
+        if ( rotations_ )
+        {
+            const double f_rot = rotations_->project( stok_vecs_["f"].block_1() );
+            const double u_rot = rotations_->project( stok_vecs_["u"].block_1() );
+            util::logroot << "Rigid rotations removed: rhs " << f_rot << ", initial guess " << u_rot << std::endl;
+        }
+
+        // fallback. Start with the configured (monolithic) preconditioner; when the
+        // FGMRES residual estimate drops by less than over the last iterations (from iteration
+        // on), or is still above at iteration (early rule, 0 = off), restart FGMRES from
+        // the current iterate with the block-triangular preconditioner (velocity V-cycle + pressure mass Schur).
+        {
+            const int    W    = int( 30 );
+            const double F    = 2;
+            const int    MN   = int( 50 );
+            const int    E    = int( 0 );
+            const double ER   = 0.1;
+            auto         hist = std::make_shared< std::vector< double > >();
+            stokes_fgmres_double_->set_switch(
+                [=]( int it, double rel ) {
+                    hist->resize( it + 1, -1.0 );
+                    ( *hist )[it] = rel;
+
+                    if ( it >= MN && it >= W && ( *hist )[it - W] > 0 && ( *hist )[it - W] / rel < F )
+                    {
+                        util::logroot << "[fb] window rule: reduction " << ( *hist )[it - W] / rel << " < " << F
+                                      << " over " << W << " its at it " << it << " (rel " << rel << ")" << std::endl;
+                        return true;
+                    }
+                    return false;
+                },
+                [this]() {
+                    prec_stokes_->set_replacement_schedule( 1, 0 ); // k % 1 < 0 never: block preconditioner always
+                    util::logroot << "[fb] switched to the block-triangular preconditioner, FGMRES restarted"
+                                  << std::endl;
+                } );
+            util::logroot << "[fb] fallback armed: W " << W << " F " << F << " min " << MN << " early " << E << "/"
+                          << ER << std::endl;
+        }
 
         if ( use_float_basis_ )
             ::terra::linalg::solvers::solve( *stokes_fgmres_float_, *K_, stok_vecs_["u"], stok_vecs_["f"] );
         else
             ::terra::linalg::solvers::solve( *stokes_fgmres_double_, *K_, stok_vecs_["u"], stok_vecs_["f"] );
+        {
+            stokes_fgmres_double_->set_switch( nullptr, nullptr );
+            prec_stokes_->set_replacement_schedule( 0, 1 );
+        }
+
+        // Zero net rotation of the solution (fs/fs).
+        if ( rotations_ )
+        {
+            const double nu0 = "2" ? double( linalg::norm_2( stok_vecs_["u"].block_1() ) ) : 0.0;
+            const double ur  = rotations_->project( stok_vecs_["u"].block_1() );
+            util::logroot << "[x7-rot] net rotation removed after the solve: " << ur << " (|u| " << nu0 << ")"
+                          << std::endl;
+        }
+
+        // Keep the residual history, the table is cleared below.
+        last_residual_history_.clear();
+        const auto fgmres_rows = table_->query_rows_equals( "tag", "stokes_fgmres" );
+        for ( const auto& row : fgmres_rows.rows() )
+        {
+            const auto num = []( const util::Table::Value& v ) -> double {
+                if ( std::holds_alternative< double >( v ) )
+                    return std::get< double >( v );
+
+                return std::get< int >( v );
+            };
+            last_residual_history_.push_back(
+                { static_cast< int >( num( row.at( "iteration" ) ) ),
+                  num( row.at( "relative_residual" ) ),
+                  num( row.at( "absolute_residual" ) ) } );
+        }
+        std::sort(
+            last_residual_history_.begin(),
+            last_residual_history_.end(),
+            []( const ResidualEntry& a, const ResidualEntry& b ) { return a.iteration < b.iteration; } );
 
         if ( log_convergence )
         {
@@ -1124,6 +2280,406 @@ class StokesContext
         }
     }
 
+    /// Schur preconditioner with the Chebyshev iteration and/or the pressure Laplacian term
+    void setup_schur_iteration()
+    {
+        using linalg::VectorW1Scalar;
+        using linalg::VectorW1Vec;
+        const auto pvec = [&]( const std::string& name, const int level ) {
+            return VectorW1Scalar< ScalarType >( name, *domains_[level], ownership_mask_[level] );
+        };
+    }
+
+    /// Rotation x radial-hat deflation space of the velocity
+    /// rebuilt after every viscosity refresh.
+    std::unique_ptr< VelocityDeflation< Viscous > > make_velocity_deflation()
+    {
+        const auto&           sp = prm_.stokes_solver_parameters;
+        std::vector< double > nodes;
+        {
+            std::stringstream ss( sp.velocity_deflation_nodes );
+            std::string       item;
+            while ( std::getline( ss, item, ',' ) )
+                nodes.push_back( std::stod( item ) );
+        }
+        if ( nodes.empty() || nodes.size() > 16 )
+            Kokkos::abort( "--stokes-velocity-deflation-nodes: 1 to 16 nodes" );
+        const auto radii = coords_radii_[velocity_level_];
+        double     rmin = 0, rmax = 0;
+        Kokkos::parallel_reduce(
+            "deflation_rmin",
+            Kokkos::MDRangePolicy< Kokkos::Rank< 2 > >( { 0, 0 }, { radii.extent( 0 ), radii.extent( 1 ) } ),
+            KOKKOS_LAMBDA( int a, int b, double& m ) { m = radii( a, b ) < m ? radii( a, b ) : m; },
+            Kokkos::Min< double >( rmin ) );
+        Kokkos::parallel_reduce(
+            "deflation_rmax",
+            Kokkos::MDRangePolicy< Kokkos::Rank< 2 > >( { 0, 0 }, { radii.extent( 0 ), radii.extent( 1 ) } ),
+            KOKKOS_LAMBDA( int a, int b, double& m ) { m = radii( a, b ) > m ? radii( a, b ) : m; },
+            Kokkos::Max< double >( rmax ) );
+        MPI_Allreduce( MPI_IN_PLACE, &rmin, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD );
+        MPI_Allreduce( MPI_IN_PLACE, &rmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD );
+        const auto cs  = coords_shell_[velocity_level_];
+        const auto rot = ( rotations_ && false ) ? rotations_ : nullptr;
+        const int  nh  = 3 * static_cast< int >( nodes.size() );
+        const int  nr  = rot ? 3 : 0;
+        const int  nl  = false ? 34 : 0;
+        const int  nx  = 0; // diagnostics: extra fields (Ritz vectors, see deflation_proof.inc)
+        util::logroot << "Velocity deflation: 3 rotations x " << nodes.size() << " radial functions"
+                      << ( rot ? " + 3 global rigid rotations" : "" )
+                      << ( nl ? " + 34 low-degree fields (degree 1-2 poloidal, degree 2 toroidal)" : "" ) << std::endl;
+        auto defl = std::make_unique< VelocityDeflation< Viscous > >(
+            nh + nr + nl,
+            [nodes, cs, radii, rmin, rmax, rot, nh, nr]( int idx, linalg::VectorW1Vec< ScalarType >& z ) {
+                rotation_deflation_field< ScalarType >( idx, nodes, cs, radii, rmin, rmax, z );
+            },
+            [this]() { return viscosity_epoch_; },
+            [this]( const std::string& name ) {
+                return linalg::VectorW1Vec< ScalarType >(
+                    name, *domains_[velocity_level_], ownership_mask_[velocity_level_] );
+            } );
+        defl->set_cheap( sp.deflation_skip_residual, sp.deflation_float_z );
+        return defl;
+    }
+
+    /// the outer preconditioner becomes one monolithic multigrid cycle.
+    void setup_monolithic_multigrid()
+    {
+        const auto& sp = prm_.stokes_solver_parameters;
+        if ( sp.mg_precision != MGPrecision::DOUBLE || A_c_.size() + 1 != static_cast< size_t >( num_levels_ ) ||
+             !domains_upper_.empty() )
+            Kokkos::abort( "--stokes-monolithic-multigrid needs --stokes-mg-precision double and no MG agglomeration" );
+        typename Mono::Settings settings;
+        settings.coarse_sweeps            = 4;
+        settings.kcycle_steps             = 3;
+        settings.pressure_chebyshev_steps = 1;
+        settings.pressure_lambda_max      = 0.5;
+        settings.pressure_chebyshev_ratio = 10.0;
+
+        {
+            const auto parse = []( const std::string& str, std::vector< double >& out ) {
+                std::stringstream ss( str );
+                std::string       item;
+                while ( std::getline( ss, item, ',' ) )
+                    out.push_back( std::stod( item ) );
+            };
+            parse( std::string( "" ), settings.smoother_lmin_levels );
+            parse( std::string( "" ), settings.smoother_lmax_levels );
+            settings.plam_est           = 0.0;
+            settings.plam_est_its       = 10;
+            settings.plam_est_min_level = 1;
+            settings.plam_est_floor     = 0;
+            settings.auto_contrast      = 0.0;
+            settings.robust_pstep_ahat  = ( -1 );
+            settings.robust_fine_pre    = ( -1 );
+            settings.robust_fine_post   = ( -1 );
+            settings.robust_fine_steps  = ( -1 );
+            settings.robust_low_pre     = ( -1 );
+            settings.robust_low_post    = ( -1 );
+            settings.pmass_mean         = 0;
+            settings.line_mode          = 0;
+            settings.line_levels        = 1;
+            // gate B: radius ratio r_min/r_max outside [0.45, 0.65] (stretched cells of
+            // thick/thin shells) -> radial-line velocity smoother on the finest level (line-mode 1, levels 1); Earth ratio unchanged
+            {
+                const double rr = prm_.mesh_parameters.radius_min / prm_.mesh_parameters.radius_max;
+                const bool   gB = rr < 0.45 || rr > 0.65;
+                if ( gB )
+                {
+                    settings.line_mode      = 1;
+                    static const char* e_bl = nullptr; // (r6) line levels under gate B, default 1
+                    settings.line_levels    = 1;
+                    // line levels per shell class (overrides
+                }
+                util::logroot << "S2 gate B: radius ratio " << rr << ( gB ? " outside" : " inside" )
+                              << " [0.45, 0.65] -> fine line smoother " << ( gB ? "ON" : "off" ) << std::endl;
+            }
+            settings.line_seg          = 0;
+            settings.pstep_ahat        = sp.mono_pstep_ahat;
+            settings.hg_mode           = 0;
+            settings.hg_dirs           = 1;
+            settings.hg_min_level      = 1;
+            settings.hg_steps          = 1;
+            settings.hg_envlevel       = 0;
+            settings.hg_pstep          = 0;
+            settings.hg_damp           = 1.0;
+            settings.defl_pre          = 0;
+            settings.pstep_ahat_levels = 1;
+            settings.pstep_ahat_scale  = sp.mono_pstep_ahat_scale;
+            settings.pre_mode          = 0;
+            settings.post_mode         = 0;
+            settings.fine_pre_sweeps   = sp.mono_fine_pre_sweeps;
+            settings.fine_post_sweeps  = sp.mono_fine_post_sweeps;
+        }
+        settings.smoother_order            = ( -1 ) > 0 ? ( -1 ) : sp.viscous_pc_chebyshev_order;
+        settings.smoother_steps            = ( -1 ) > 0 ? ( -1 ) : sp.viscous_pc_num_smoothing_steps_prepost;
+        settings.smoother_power_iterations = sp.viscous_pc_num_power_iterations;
+        settings.smoother_lmin             = 0.1;
+        settings.smoother_lmax             = 1.5;
+        settings.exact_its                 = 0;
+        settings.exact_min_level           = 1000;
+        settings.exact_max_level           = 1000;
+        settings.ls_min_level              = 1000;
+        settings.ls_max_level              = ( -1 );
+        settings.ls_mode                   = 2;
+        settings.ls_scale                  = 1.0;
+        settings.exact_rtol                = ( 1e-3 );
+        settings.exact_omega               = 0.7;
+        settings.adaptive                  = 0;
+        settings.adaptive_min_level        = 1000;
+        settings.adaptive_damping          = 0.7;
+        settings.log_calls                 = 0;
+        settings.bs_min_level              = 1000;
+        settings.bs_c                      = 1.0;
+        settings.bs_power                  = 30;
+        settings.sweeps                    = 1;
+        settings.diag                      = 0;
+        settings.kmg                       = 0;
+        settings.kmg_min_level             = 2;
+        settings.kmg_fixed                 = 0;
+        settings.kmg_omega                 = 1.0;
+        settings.kmg_wscale                = 1.0;
+        settings.kmg_order                 = 2;
+        settings.kmg_steps                 = 1;
+        settings.kmg_ratio                 = 10.0;
+        settings.kmg_margin                = 1.2;
+        settings.kmg_coarse_its            = 50;
+        settings.kmg_coarse_rtol           = ( 1e-3 );
+        settings.kmg_cpow                  = 0.0;
+        settings.cb_max_level              = 0;
+        settings.cb_min_level              = 1;
+        settings.cb_cpow                   = 128.0;
+        settings.cb_factor                 = 1.5;
+        settings.cb_ratio                  = 10.0;
+        settings.cb_power                  = 10;
+        settings.cb_coarse_its             = 30;
+        settings.cb_coarse_rtol            = ( 1e-2 );
+        settings.cb_kcycles                = 1;
+        settings.cb_fit                    = 0;
+        settings.cb_damping                = 0.7;
+        settings.kd_min_level              = 1;
+        settings.coarsest_level            = 1;
+        settings.low_pre_sweeps            = 2;
+        settings.low_post_sweeps           = 2;
+        settings.low_max_level             = 4;
+        settings.kd_max_level              = 1000;
+        settings.kd_theta                  = 0.5;
+        {
+            std::stringstream ss( std::string( "1" ) );
+            std::string       item;
+            while ( std::getline( ss, item, ',' ) )
+                settings.kd_theta_levels.push_back( std::stod( item ) );
+        }
+        {
+            // levels relative to the fine velocity level, so a config holds at every level
+            const int fine        = velocity_level_;
+            settings.kd_min_level = fine - 1;
+            settings.kd_max_level = 1000 >= 1000 ? 1000 : fine - 1000;
+            {
+                std::vector< double > abs( std::max( fine, 0 ), -1.0 ); // [vl - 1]
+                for ( int i = 0; i < static_cast< int >( settings.kd_theta_levels.size() ); ++i )
+                    abs[fine - i - 1] = settings.kd_theta_levels[i];
+                settings.kd_theta_levels = abs;
+            }
+            util::logroot << "HC kd-relative: fine vl " << fine << ", kd on vl " << settings.kd_min_level << " .. "
+                          << settings.kd_max_level << ", theta-levels";
+            for ( double t : settings.kd_theta_levels )
+                util::logroot << " " << t;
+            util::logroot << std::endl;
+        }
+        settings.kd_fast               = 3;
+        settings.kd_layers             = 0;
+        settings.kd_lambda             = -1.0;
+        settings.kd_lambda_floor       = 1;
+        settings.kd_lambda_floor_s     = 1.2;
+        settings.coarse_smoother_order = 2;
+        settings.fused_residual        = 1;
+        settings.coarse_smoother_steps = 1;
+        settings.fine_smoother_order   = ( -1 );
+        settings.fine_smoother_steps   = ( -1 );
+        const typename Mono::Hierarchy h{
+            domains_,
+            coords_shell_,
+            coords_radii_,
+            ownership_mask_,
+            boundary_mask_,
+            bcs_,
+            eta_,
+            inverse_diagonals_,
+            tmp_mg_,
+            tmp_mg_2_,
+            A_c_,
+            P_,
+            R_,
+            A_pc(),
+            K_->block_12(),
+            K_->block_21(),
+            velocity_level_ };
+        // single-precision cycle, deflation and rotation projection in double around it.
+        if ( 0 > 0 || 0 > 0 || 0 > 0 )
+            Kokkos::abort( "--stokes-mono-float supports the plain mono preconditioner only" );
+        const bool any_freeslip =
+            grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
+                grid::shell::BoundaryConditionFlag::FREESLIP ||
+            grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
+                grid::shell::BoundaryConditionFlag::FREESLIP;
+        std::optional< std::pair< grid::Grid3DDataVec< ScalarType, 3 >, grid::Grid3DDataVec< ScalarType, 3 > > > nrm;
+        if ( any_freeslip && prm_.devel_parameters.consistent_freeslip_normals )
+            nrm.emplace( freeslip_normals_cmb_, freeslip_normals_surface_ );
+        typename MonoLowPrec< float >::Config cfg;
+        cfg.fsfs                   = fsfs_;
+        cfg.precond_no_penalty     = 1;
+        cfg.penalty_epsilon        = ( 1e-7 );
+        cfg.penalty_epsilon_coarse = 1.0;
+        {
+            auto m = std::make_shared< MonoLowPrec< float > >(
+                domains_,
+                coords_shell_,
+                coords_radii_,
+                ownership_mask_,
+                boundary_mask_,
+                bcs_,
+                eta_,
+                nrm,
+                velocity_level_,
+                cfg,
+                settings );
+            mono_lp_cx_ = [m]( int vl, const linalg::VectorW1Vec< float >& c, int s, double o, int l1 ) {
+                m->set_cx_local( vl, c, s, o, l1 );
+            };
+            mono_lp_kw_ = [m]( double a ) { m->set_cx_kw( a ); };
+
+            m->set_baked_source( &A_c_, 0 > 0 );
+            mono_lp_apply_   = [m]( auto& x, const auto& b ) { m->apply( x, b ); };
+            mono_lp_refresh_ = [m]( const auto& e ) { m->refresh_viscosity( e ); };
+            mono_lp_robust_  = [m]( const bool r ) { m->set_robust( r ); };
+            mono_lp_theta_   = [m]( const bool on ) { m->set_theta_levels_active( on ); };
+        }
+
+        if ( !sp.velocity_deflation_nodes.empty() )
+        {
+            mono_f_defl_ = make_velocity_deflation();
+            mono_f_r_    = linalg::VectorW1Vec< ScalarType >(
+                "mono_f_rdef", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
+            mono_f_t_ = linalg::VectorW1Vec< ScalarType >(
+                "mono_f_tdef", *domains_[velocity_level_], ownership_mask_[velocity_level_] );
+            // -> deflation coefficients without the double residual (W = A Z, B Z).
+            const char* rfe = nullptr;
+            mono_f_rf_      = rfe && std::atoi( rfe ) > 0;
+            mono_f_rf_mode_ = 0;
+        }
+        prec_stokes_->set_replacement(
+            [this]( linalg::VectorW1IsoW2W1< ScalarType >& x, const linalg::VectorW1IsoW2W1< ScalarType >& b ) {
+                util::Timer timer( "mono_mg" );
+                // coarse step BEFORE the cycle (x0 = Z E^-1 Z^T b, cycle on b - KZ y0, no post step);
+                // =2: before and after (symmetric multiplicative). Default 0: after only .
+                static const int s15pos = nullptr ? std::atoi( nullptr ) : 0;
+
+                const bool      pre15 = s15pos > 0 && m5_state_ >= 0 && x.multi_gs_available();
+                Eigen::VectorXd y15;
+                mono_lp_apply_( x, b );
+
+                if ( mono_f_defl_ )
+                {
+                    linalg::apply( A_pc(), x.block_1(), mono_f_r_ );
+                    linalg::lincomb( mono_f_r_, { 1.0, -1.0 }, { b.block_1(), mono_f_r_ } );
+                    linalg::apply( K_->block_12(), x.block_2(), mono_f_t_ );
+                    linalg::lincomb( mono_f_r_, { 1.0, -1.0 }, { mono_f_r_, mono_f_t_ } );
+                    mono_f_defl_->correct( A_pc(), x.block_1(), mono_f_r_ );
+                }
+                if ( m5_state_ >= 0 && ( !pre15 || s15pos == 2 ) )
+                    m5_correct_( x, b );
+                if ( rotations_ )
+                    rotations_->project( x.block_1() );
+            } );
+        return;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Weighted BFBT Schur approximation *, ported from the w-BFBT study tree.
+    // ---------------------------------------------------------------------------------------------
+
+    /// The BFBT operator K = B W^-1 G on one (pressure level, velocity level) pair.
+    class BfbtKOperator
+    {
+      public:
+        using SrcVectorType = linalg::VectorW1Scalar< ScalarType >;
+        using DstVectorType = linalg::VectorW1Scalar< ScalarType >;
+
+      private:
+        Gradient                          G_;
+        typename Stokes::Block21Type      B_;
+        linalg::VectorW1Vec< ScalarType > inverse_weight_, tmp_;
+    };
+
+    /// V-cycle on the BFBT operators themselves: K_l = B_l W_l^-1 G_l rediscretised on every level pair
+    /// (pressure level l, velocity level l + 1), Chebyshev(2)-Jacobi smoothing with the true operator.
+    struct BfbtKMG
+    {
+        using Prol   = fe::wedge::operators::shell::ProlongationConstant< ScalarType >;
+        using Restr  = fe::wedge::operators::shell::RestrictionConstant< ScalarType >;
+        using Smooth = linalg::solvers::Chebyshev< BfbtKOperator >;
+        using Coarse = linalg::solvers::PCG< BfbtKOperator, OptionalJacobi< BfbtKOperator > >;
+        using MG     = linalg::solvers::Multigrid< BfbtKOperator, Prol, Restr, Smooth, Coarse >;
+        std::unique_ptr< BfbtKOperator > A_fine;
+        std::unique_ptr< MG >            mg;
+    };
+
+    /// (Re)build the BFBT weights C^-1 (left) and D^-1 (right), the diagonal K preconditioners and the K
+    /// V-cycles from the current viscosity (no-op without BFBT and for the diag(A) scaling, which shares the
+    /// smoother diagonal).
+    ///   scaling 1: lumped velocity mass;  2: (lumped mass)_i * sqrt(eta_i);  3: (lumped mass)_i * eta_i;
+    ///   scaling 4: M~_u(sqrt(eta))_ii = int sqrt(eta)_h phi_i (Rudi et al.).
+    /// Boundary amplification a (paper Section 5): weight a*w in the element layer touching the boundary;
+    /// lumped, a boundary node gets the factor a and a node of the next layer (a + 1)/2.
+    void rebuild_bfbt_scaling() { return; }
+
+    /// N: apply the true Schur complement S = B A^-1 G (A solved with N V-cycles)
+    /// to smooth pressure modes q, then the base Schur preconditioners (1/eta mass, and BFBT if on): an exact
+    /// preconditioner returns q. With BFBT also the discrete-gradient check |D^-1 G q - grad q| for q = z
+    /// (sensitive to the fine/coarse wedge pairing of the gradient).
+    void bfbt_selftest() { return; }
+
+    /// lumped diagonal = R (lumped M_p(1/eta_fine) on the velocity level).
+    void schur_mass_from_fine( linalg::VectorW1Scalar< ScalarType >& lumped ) { return; }
+
+    /// N (see parameters.hpp).
+    void schur_ritz_diag() { return; }
+
+    /// 2: constant weight mean(1/eta) instead of 1/eta in the pressure mass.
+    void apply_schur_mass_mode_weight() { return; }
+
+    /// replace the lumped mass diagonal by its mean (scaled identity).
+    void apply_schur_mass_mode_diagonal() { return; }
+
+    std::shared_ptr< typename VelPrecHandle::Impl > aonly_vc_;
+
+    // ---- (all default off) ------------------------------------------------------------------
+    // m (1 radial-line block-tridiagonal 3x3 solve per interior lateral node, 2 nodal 3x3 block Jacobi) as the
+    // preconditioner of the velocity V-cycle Chebyshev smoothers (prec_11_) on the finest levels;
+    // 0 pre+post, 1 pre only, 2 post only (the other side keeps D^-1). Lateral subdomain-edge nodes and
+    // radial subdomain interfaces keep D^-1 (copy of MonolithicStokesMultigrid::line_build/line_apply).
+    // g n): g coarse corrections on the finest n levels (W-cycle for g = 2).
+    // bits (velocity bed only): 1 materialised rigid cluster vectors, 2 lid toroidal vectors
+    // balanced two-level preconditioner
+    // P = (I - QA) M (I - AQ) + Q, Q = Z (Z^T A Z)^+ Z^T, in the AONLY PCG.
+    struct VLine
+    {
+        int                                                lvl = 0, mode = 1;
+        bool                                               ok = false;
+        Kokkos::View< double***** >                        F;
+        Kokkos::View< int* >                               sd;
+        std::optional< linalg::VectorW1Vec< ScalarType > > zero, mones;
+    };
+    std::vector< std::shared_ptr< VLine > > vline_;
+    std::vector< Smoother >                 smoothers_post_v_;
+
+    void vline_install_() { return; }
+
+    // ---- deflation for the AONLY bed
+    std::vector< linalg::VectorW1Vec< ScalarType > >   dz_;
+    Eigen::MatrixXd                                    dEinv_;
+    std::optional< linalg::VectorW1Vec< ScalarType > > dz_t1_, dz_t2_, dz_t3_;
+
     // Inputs stored BY VALUE so this context owns its dependencies and isn't
     // tied to the lifetime/identity of the mc.cpp locals.  Vectors-of-views
     // are cheap to copy (Kokkos::View handles are refcounted), and the BC
@@ -1169,6 +2725,7 @@ class StokesContext
     std::unique_ptr< Stokes >           K_neumann_diag_;
     std::unique_ptr< ViscousMass >      M_;
     std::vector< Viscous >              A_c_;
+    std::vector< grid::Grid4DDataScalar< double > > q0_visc_; ///< Q0 coarse viscosity per level
     std::vector< Prolongation >         P_;
     std::vector< Restriction >          R_;
     std::vector< Smoother >             smoothers_;
@@ -1179,20 +2736,836 @@ class StokesContext
     std::vector< grid::Grid4DDataScalar< grid::NodeOwnershipFlag > > mask_upper_;
 
     std::unique_ptr< PrecVisc > prec_11_;
+    std::unique_ptr< Mono >     mono_;
+    double                      gn_contrast_   = 0;
+    double                      cx_stiff_frac_ = 0;
+    double                      cx_surf_       = 1;
+    double                      cx_f10_        = 1;
+    double                      cx_maxratio_   = 0; // max eta / layer geo-mean
+    bool                        cx_ritz_set_   = false;
+    Kokkos::View< double* >     cx_lmd_; ///< layer geo-mean log viscosity per depth bin (4097 bins)
+    // block-local rigid coarse space of the stiff blocks (see blk_setup_)
+    std::vector< linalg::VectorW1Vec< ScalarType > >       blk_Z_;
+    Eigen::MatrixXd                                        blk_Einv_, blk_Ginv_;
+    bool                                                   blk_on_ = false, blk_wrap_set_ = false;
+    int                                                    blk_mode_ = 1, blk_vonly_ = 0;
+    std::optional< linalg::VectorW1IsoW2W1< ScalarType > > blk_t1_, blk_t2_;
+    std::optional< linalg::VectorW1Vec< ScalarType > >     blk_tq_;
+    std::optional< linalg::VectorW1IsoW2W1< ScalarType > > cx_ws_, cx_wsi_; ///< FGMRES row scaling and its inverse
+    std::function< void( int, const linalg::VectorW1Vec< float >&, int, double, int ) > mono_lp_cx_; ///< (float mono)
+    std::function< void( double ) > mono_lp_kw_; ///< K-cycle weights (float mono)
+
+    static Eigen::MatrixXd blk_pinv_( const Eigen::MatrixXd& M, const double rtol, int& rank )
+    {
+        Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( 0.5 * ( M + M.transpose() ) );
+        const auto&                                      ev   = es.eigenvalues();
+        const double                                     emax = ev.size() ? ev.cwiseAbs().maxCoeff() : 0.0;
+        Eigen::VectorXd                                  d( ev.size() );
+        rank = 0;
+        for ( int i = 0; i < ev.size(); ++i )
+        {
+            d( i ) = std::abs( ev( i ) ) > rtol * emax ? 1.0 / ev( i ) : 0.0;
+            rank += d( i ) != 0.0;
+        }
+        return es.eigenvectors() * d.asDiagonal() * es.eigenvectors().transpose();
+    }
+
+    // ---- x7 global rigid coarse space of the stiff blocks, compact storage ----
+    bool            blk_c_    = false;
+    bool            blk_rotp_ = false;
+    bool            blk_ext_  = false;
+    int             blk_cnm_  = 0;                            // number of modes (blk_nm_ x selected blocks)
+    int             blk_nm_   = 6;                            // modes per block (6 rigid, 12 with
+    Eigen::MatrixXd blk_Einv_r_, blk_Ginv_r_, blk_pinv_full_; // rigid-only pseudo-inverses (capture diagnostics)
+    Kokkos::View< int* [4] >        blk_cn_;                  // entry -> (s,x,y,r), sorted by block
+    Kokkos::View< double* [12][3] > blk_cz_;                  // entry -> mode vectors (first blk_nm_ used)
+    Kokkos::View< int* >            blk_cb_;                  // entry -> selected block
+    Kokkos::View< double* >         blk_cw_;                  // entry -> 1 owned / 0 copy (dot weight)
+    Kokkos::View< int* >            blk_coff_;                // segment offsets (one segment per local block)
+    Kokkos::View< int* >            blk_cseg_;                // segment -> block
+
+    Eigen::VectorXd blk_cdots_( const linalg::VectorW1Vec< ScalarType >& v )
+    {
+        Eigen::VectorXd out  = Eigen::VectorXd::Zero( blk_cnm_ );
+        const int       nseg = int( blk_cseg_.extent( 0 ) );
+        if ( nseg > 0 )
+        {
+            Kokkos::View< double* > o( "blk_co", blk_cnm_ );
+            const auto              vd  = v.grid_data();
+            const auto              cn  = blk_cn_;
+            const auto              cz  = blk_cz_;
+            const auto              cw  = blk_cw_;
+            const auto              off = blk_coff_;
+            const auto              seg = blk_cseg_;
+            const int               nm  = blk_nm_;
+            using TP                    = Kokkos::TeamPolicy<>;
+            Kokkos::parallel_for(
+                "blk_cdots", TP( nseg, Kokkos::AUTO ), KOKKOS_LAMBDA( const TP::member_type& t ) {
+                    const int g = t.league_rank();
+                    for ( int m = 0; m < nm; ++m )
+                    {
+                        double sum = 0;
+                        Kokkos::parallel_reduce(
+                            Kokkos::TeamThreadRange( t, off( g ), off( g + 1 ) ),
+                            [&]( const int e, double& acc ) {
+                                const int s = cn( e, 0 ), x = cn( e, 1 ), y = cn( e, 2 ), r = cn( e, 3 );
+                                double    a = 0;
+                                for ( int d = 0; d < 3; ++d )
+                                    a += cz( e, m, d ) * double( vd( s, x, y, r, d ) );
+                                acc += cw( e ) * a;
+                            },
+                            sum );
+                        Kokkos::single(
+                            Kokkos::PerTeam( t ), [&]() { Kokkos::atomic_add( &o( nm * seg( g ) + m ), sum ); } );
+                    }
+                } );
+            Kokkos::fence();
+            auto h = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, o );
+            for ( int i = 0; i < blk_cnm_; ++i )
+                out( i ) = h( i );
+        }
+        MPI_Allreduce( MPI_IN_PLACE, out.data(), blk_cnm_, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+        return out;
+    }
+
+    void blk_caxpy_( linalg::VectorW1Vec< ScalarType >& v, const Eigen::VectorXd& c )
+    {
+        const int ne = int( blk_cn_.extent( 0 ) );
+        if ( ne == 0 )
+            return;
+        Kokkos::View< double* > cd( "blk_cc", blk_cnm_ );
+        {
+            auto h = Kokkos::create_mirror_view( cd );
+            for ( int i = 0; i < blk_cnm_; ++i )
+                h( i ) = c( i );
+            Kokkos::deep_copy( cd, h );
+        }
+        auto       vd = v.grid_data();
+        const auto cn = blk_cn_;
+        const auto cz = blk_cz_;
+        const auto cb = blk_cb_;
+        const int  nm = blk_nm_;
+        Kokkos::parallel_for(
+            "blk_caxpy", Kokkos::RangePolicy<>( 0, ne ), KOKKOS_LAMBDA( const int e ) {
+                const int s = cn( e, 0 ), x = cn( e, 1 ), y = cn( e, 2 ), r = cn( e, 3 ), b = cb( e );
+                for ( int d = 0; d < 3; ++d )
+                {
+                    double a = 0;
+                    for ( int m = 0; m < nm; ++m )
+                        a += cd( nm * b + m ) * cz( e, m, d );
+                    vd( s, x, y, r, d ) += ScalarType( a );
+                }
+            } );
+        Kokkos::fence();
+    }
+
+    /// 2 (under the stiff gate): blocks = GLOBAL connected components of the stiff fine velocity nodes
+    /// (26-neighbour label propagation with MIN exchange across subdomains), >= owned nodes, the
+    /// largest. Support = block + rings (default 1; ring node -> label of the nearest block). Basis per
+    /// block: 3 rotations about the Earth's centre + 3 about the block centroid, as an exact field of the node
+    /// position (consistent on shared nodes), normal component removed on free-slip boundaries, zero on Dirichlet
+    /// nodes, orthonormalised per block (global Gram, eigen-drop < 1e-8). No extension. E = Z^T A Z (one K apply per
+    /// vector, compact dots: setup linear in the vector count). Logs |B z|/|A z| (l2) per vector (max/median).
+    void blk2_setup_()
+    {
+        util::Timer  timer( "x7_blk2_setup" );
+        const double t0 = MPI_Wtime();
+        blk_on_         = false;
+        blk_c_          = false;
+        blk_Z_.clear();
+        const int vl    = velocity_level_;
+        const int minsz = int( 200 );
+        const int cap   = int( 32 );
+        const int rings = int( 1 );
+        blk_mode_       = int( 1 );
+        blk_vonly_      = int( 0 );
+        blk_rotp_       = 1 > 0;
+        int rank = 0, nranks = 1;
+        MPI_Comm_rank( MPI_COMM_WORLD, &rank );
+        MPI_Comm_size( MPI_COMM_WORLD, &nranks );
+        const auto eta = eta_[vl].grid_data();
+        const auto rad = coords_radii_[vl];
+        const auto lmd = cx_lmd_;
+        const int  NB  = int( cx_lmd_.extent( 0 ) ) - 1;
+        // labelling ratio of the stiff core (default s2_stiff_ratio)
+        const double lr  = std::log( 100.0 );
+        const double rmx = prm_.mesh_parameters.radius_max, rmn = prm_.mesh_parameters.radius_min;
+        const long   S = eta.extent( 0 ), NX = eta.extent( 1 ), NY = eta.extent( 2 ), NR = eta.extent( 3 );
+        const double BIG    = 1e300;
+        const double bend_t = 0.0; // thinness threshold sqrt(l2/l3) for bending modes
+        blk_nm_             = bend_t > 0 ? 12 : 6;
+        grid::Grid4DDataScalar< double > L( "blk2_l", S, NX, NY, NR ), L2( "blk2_l2", S, NX, NY, NR );
+        grid::Grid4DDataScalar< int >    C( "blk2_c", S, NX, NY, NR ); // 1 core, 0 else
+        auto         pol   = Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >( { 0, 0, 0, 0 }, { S, NX, NY, NR } );
+        const double gbase = double( rank ) * 1099511627776.0; // 2^40
+        Kokkos::parallel_for(
+            "blk2_l0", pol, KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
+                const double depth = ( rmx - rad( s, r ) ) / ( rmx - rmn );
+                int          b     = int( depth * NB + 0.5 );
+                b                  = b < 0 ? 0 : ( b > NB ? NB : b );
+                const bool core    = Kokkos::log( double( eta( s, x, y, r ) ) ) - lmd( b ) > lr;
+                C( s, x, y, r )    = core ? 1 : 0;
+                L( s, x, y, r )    = core ? gbase + double( ( ( s * NX + x ) * NY + y ) * NR + r ) : BIG;
+            } );
+        Kokkos::fence();
+        communication::shell::send_recv( *domains_[vl], L, communication::CommunicationReduction::MIN );
+        int       nprop = 0;
+        const int conn  = int( 26 ); // 26 (default) or 6 = face neighbours only
+        // h > 0: cut the stiff components into pieces by a Cartesian box grid of edge h x shell thickness
+        // (a percolating stiff network is not rigid; its pieces are): labels propagate only inside one box.
+        const double bxh  = 0.0 * ( rmx - rmn );
+        const auto   bcs  = coords_shell_[vl];
+        auto         bkey = KOKKOS_LAMBDA( const long s, const long x, const long y, const long r )->long
+        {
+            if ( bxh <= 0 )
+                return 0;
+            const double R = rad( s, r );
+            long         k = 0;
+            for ( int d = 0; d < 3; ++d )
+                k = k * 4096 + long( Kokkos::floor( R * bcs( s, x, y, d ) / bxh ) ) + 2048;
+            return k;
+        };
+        const int nloc = std::max( 1, int( 16 ) ); // x10: local sweeps per exchange
+        for ( ; nprop < 5000; ++nprop )
+        {
+            int changed = 0;
+            for ( int q = 1; q < nloc; ++q ) // x10: extra local-only sweeps (no exchange, no allreduce)
+            {
+                int lch = 0;
+                Kokkos::parallel_reduce(
+                    "blk2_propl",
+                    pol,
+                    KOKKOS_LAMBDA( const long s, const long x, const long y, const long r, int& ch ) {
+                        double     l   = L( s, x, y, r );
+                        const long kme = bkey( s, x, y, r );
+                        if ( C( s, x, y, r ) )
+                            for ( int dx = -1; dx <= 1; ++dx )
+                                for ( int dy = -1; dy <= 1; ++dy )
+                                    for ( int dr = -1; dr <= 1; ++dr )
+                                    {
+                                        const long a = x + dx, bb = y + dy, c = r + dr;
+                                        if ( conn == 6 && ( dx != 0 ) + ( dy != 0 ) + ( dr != 0 ) > 1 )
+                                            continue;
+                                        if ( a < 0 || bb < 0 || c < 0 || a >= NX || bb >= NY || c >= NR ||
+                                             !C( s, a, bb, c ) )
+                                            continue;
+                                        if ( bxh > 0 && bkey( s, a, bb, c ) != kme )
+                                            continue;
+                                        l = Kokkos::min( l, L( s, a, bb, c ) );
+                                    }
+                        if ( l < L( s, x, y, r ) )
+                        {
+                            ++ch;
+                            L( s, x, y, r ) = l;
+                        }
+                    },
+                    lch );
+                if ( lch == 0 )
+                    break;
+            }
+            Kokkos::parallel_reduce(
+                "blk2_prop",
+                pol,
+                KOKKOS_LAMBDA( const long s, const long x, const long y, const long r, int& ch ) {
+                    double     l   = L( s, x, y, r );
+                    const long kme = bkey( s, x, y, r );
+                    if ( C( s, x, y, r ) )
+                        for ( int dx = -1; dx <= 1; ++dx )
+                            for ( int dy = -1; dy <= 1; ++dy )
+                                for ( int dr = -1; dr <= 1; ++dr )
+                                {
+                                    const long a = x + dx, bb = y + dy, c = r + dr;
+                                    if ( conn == 6 && ( dx != 0 ) + ( dy != 0 ) + ( dr != 0 ) > 1 )
+                                        continue;
+                                    if ( a < 0 || bb < 0 || c < 0 || a >= NX || bb >= NY || c >= NR ||
+                                         !C( s, a, bb, c ) )
+                                        continue;
+                                    if ( bxh > 0 && bkey( s, a, bb, c ) != kme )
+                                        continue;
+                                    l = Kokkos::min( l, L( s, a, bb, c ) );
+                                }
+                    if ( l < L( s, x, y, r ) )
+                    {
+                        ++ch;
+                        L( s, x, y, r ) = l; // in place (monotone min: benign races, faster propagation)
+                    }
+                },
+                changed );
+            communication::shell::send_recv( *domains_[vl], L, communication::CommunicationReduction::MIN );
+            MPI_Allreduce( MPI_IN_PLACE, &changed, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD );
+            if ( changed == 0 )
+                break;
+        }
+        // rings: a non-core node takes the minimum label of its labelled neighbours (one ring per pass)
+        for ( int k = 0; k < rings; ++k )
+        {
+            Kokkos::parallel_for(
+                "blk2_ring", pol, KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
+                    double l = L( s, x, y, r );
+                    if ( l >= BIG )
+                        for ( int dx = -1; dx <= 1; ++dx )
+                            for ( int dy = -1; dy <= 1; ++dy )
+                                for ( int dr = -1; dr <= 1; ++dr )
+                                {
+                                    const long a = x + dx, bb = y + dy, c = r + dr;
+                                    if ( a < 0 || bb < 0 || c < 0 || a >= NX || bb >= NY || c >= NR )
+                                        continue;
+                                    l = Kokkos::min( l, L( s, a, bb, c ) );
+                                }
+                    L2( s, x, y, r ) = l;
+                } );
+            Kokkos::fence();
+            Kokkos::deep_copy( L, L2 );
+            communication::shell::send_recv( *domains_[vl], L, communication::CommunicationReduction::MIN );
+        }
+        const double t_lab = MPI_Wtime() - t0;
+        // host: per-label owned core counts and position sums
+        auto hL    = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, L );
+        auto hC    = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, C );
+        auto hO    = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, ownership_mask_[vl] );
+        auto hcs   = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_shell_[vl] );
+        auto hrv   = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, coords_radii_[vl] );
+        auto hbm   = Kokkos::create_mirror_view_and_copy( Kokkos::HostSpace{}, boundary_mask_[vl] );
+        auto owned = [&]( long s, long x, long y, long r ) { return ( uint8_t( hO( s, x, y, r ) ) & 1 ) != 0; };
+        auto pos   = [&]( long s, long x, long y, long r, double* X ) {
+            for ( int d = 0; d < 3; ++d )
+                X[d] = double( hcs( s, x, y, d ) ) * double( hrv( s, r ) );
+        };
+        constexpr int                                NQ = 10; // count, sum X (3), sum X_i X_j (6)
+        std::map< double, std::array< double, NQ > > loc;
+        for ( long s = 0; s < S; ++s )
+            for ( long x = 0; x < NX; ++x )
+                for ( long y = 0; y < NY; ++y )
+                    for ( long r = 0; r < NR; ++r )
+                        if ( hC( s, x, y, r ) && owned( s, x, y, r ) )
+                        {
+                            auto&  a = loc[hL( s, x, y, r )];
+                            double X[3];
+                            pos( s, x, y, r, X );
+                            a[0] += 1;
+                            for ( int d = 0; d < 3; ++d )
+                                a[1 + d] += X[d];
+                            a[4] += X[0] * X[0];
+                            a[5] += X[1] * X[1];
+                            a[6] += X[2] * X[2];
+                            a[7] += X[0] * X[1];
+                            a[8] += X[0] * X[2];
+                            a[9] += X[1] * X[2];
+                        }
+        std::vector< double > sendv;
+        for ( auto& [l, a] : loc )
+        {
+            sendv.push_back( l );
+            for ( int j = 0; j < NQ; ++j )
+                sendv.push_back( a[j] );
+        }
+        int                nsend = int( sendv.size() );
+        std::vector< int > cnt( nranks ), displ( nranks, 0 );
+        MPI_Allgather( &nsend, 1, MPI_INT, cnt.data(), 1, MPI_INT, MPI_COMM_WORLD );
+        for ( int i = 1; i < nranks; ++i )
+            displ[i] = displ[i - 1] + cnt[i - 1];
+        std::vector< double > allv( std::max( 1, displ.back() + cnt.back() ) );
+        MPI_Allgatherv(
+            sendv.data(), nsend, MPI_DOUBLE, allv.data(), cnt.data(), displ.data(), MPI_DOUBLE, MPI_COMM_WORLD );
+        std::map< double, std::array< double, NQ > > glob;
+        const int                                    ntotv = displ.back() + cnt.back();
+        for ( int i = 0; i + NQ < ntotv; i += NQ + 1 )
+        {
+            auto& a = glob[allv[i]];
+            for ( int j = 0; j < NQ; ++j )
+                a[j] += allv[i + 1 + j];
+        }
+        std::vector< std::pair< double, double > > bysize; // (count, label)
+        for ( auto& [l, a] : glob )
+            if ( a[0] >= minsz )
+                bysize.push_back( { a[0], l } );
+        std::stable_sort( bysize.begin(), bysize.end(), []( auto& a, auto& b ) { return a.first > b.first; } );
+        const bool ext = blk_ext_; // entered by (outside the CX gate): elongated blocks only
+
+        const int                              nsel = std::min( cap, int( bysize.size() ) );
+        std::map< double, int >                sel;
+        std::vector< std::array< double, 3 > > cen( nsel );
+        std::vector< Eigen::Matrix3d >         pax( nsel ); // principal axes (cols: n, d, s ascending)
+        std::vector< Eigen::Vector3d >         psd( nsel ); // principal std devs
+        std::vector< int >                     bend( nsel, 0 );
+        std::ostringstream                     sizes, pcs;
+        for ( int i = 0; i < nsel; ++i )
+        {
+            sel[bysize[i].second] = i;
+            const auto& a         = glob[bysize[i].second];
+            for ( int d = 0; d < 3; ++d )
+                cen[i][d] = a[1 + d] / a[0];
+            sizes << " " << long( bysize[i].first );
+            Eigen::Matrix3d Cv;
+            const double    c0 = cen[i][0], c1 = cen[i][1], c2 = cen[i][2];
+            Cv << a[4] / a[0] - c0 * c0, a[7] / a[0] - c0 * c1, a[8] / a[0] - c0 * c2, 0, a[5] / a[0] - c1 * c1,
+                a[9] / a[0] - c1 * c2, 0, 0, a[6] / a[0] - c2 * c2;
+            Cv = Cv.selfadjointView< Eigen::Upper >();
+            Eigen::SelfAdjointEigenSolver< Eigen::Matrix3d > ev( Cv );
+            pax[i] = ev.eigenvectors();
+            for ( int k = 0; k < 3; ++k )
+                psd[i]( k ) = std::sqrt( std::max( ev.eigenvalues()( k ), 1e-300 ) );
+            const double thin = psd[i]( 1 ) / psd[i]( 0 );
+            bend[i]           = bend_t > 0 && thin >= bend_t;
+        }
+
+        const bool surf_fs =
+            grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::SURFACE ) ==
+            grid::shell::BoundaryConditionFlag::FREESLIP;
+        const bool cmb_fs = grid::shell::get_boundary_condition_flag( bcs_, grid::shell::ShellBoundaryFlag::CMB ) ==
+                            grid::shell::BoundaryConditionFlag::FREESLIP;
+        // entries, grouped by block
+        std::vector< std::vector< std::array< int, 4 > > > ent( nsel );
+        for ( long s = 0; s < S; ++s )
+            for ( long x = 0; x < NX; ++x )
+                for ( long y = 0; y < NY; ++y )
+                    for ( long r = 0; r < NR; ++r )
+                    {
+                        const double l = hL( s, x, y, r );
+                        if ( l >= BIG )
+                            continue;
+                        const auto it = sel.find( l );
+                        if ( it == sel.end() )
+                            continue;
+                        const bool onS = util::has_flag( hbm( s, x, y, r ), grid::shell::ShellBoundaryFlag::SURFACE );
+                        const bool onC = util::has_flag( hbm( s, x, y, r ), grid::shell::ShellBoundaryFlag::CMB );
+                        // Dirichlet
+                        ent[it->second].push_back( { int( s ), int( x ), int( y ), int( r ) } );
+                    }
+        const int chunk = 4096; // segments of at most chunk entries (team parallelism for large blocks)
+        int       ne = 0, nseg = 0;
+        for ( auto& e : ent )
+        {
+            ne += int( e.size() );
+            nseg += ( int( e.size() ) + chunk - 1 ) / chunk;
+        }
+        blk_cn_                    = Kokkos::View< int* [4] >( "blk_cn", ne );
+        blk_cz_                    = Kokkos::View< double* [12][3] >( "blk_cz", ne );
+        const int NM               = blk_nm_;
+        blk_cb_                    = Kokkos::View< int* >( "blk_cb", ne );
+        blk_cw_                    = Kokkos::View< double* >( "blk_cw", ne );
+        blk_coff_                  = Kokkos::View< int* >( "blk_coff", nseg + 1 );
+        blk_cseg_                  = Kokkos::View< int* >( "blk_cseg", nseg );
+        auto                  hn   = Kokkos::create_mirror_view( blk_cn_ );
+        auto                  hz   = Kokkos::create_mirror_view( blk_cz_ );
+        auto                  hb   = Kokkos::create_mirror_view( blk_cb_ );
+        auto                  hw   = Kokkos::create_mirror_view( blk_cw_ );
+        auto                  hoff = Kokkos::create_mirror_view( blk_coff_ );
+        auto                  hseg = Kokkos::create_mirror_view( blk_cseg_ );
+        std::vector< double > gram( size_t( NM * NM ) * nsel, 0.0 );
+        int                   e = 0, g = 0;
+        hoff( 0 ) = 0;
+        for ( int i = 0; i < nsel; ++i )
+        {
+            if ( ent[i].empty() )
+                continue;
+            for ( const auto& q : ent[i] )
+            {
+                const long s = q[0], x = q[1], y = q[2], r = q[3];
+                double     X[3], n[3];
+                pos( s, x, y, r, X );
+                const double nx = std::sqrt( X[0] * X[0] + X[1] * X[1] + X[2] * X[2] );
+                for ( int d = 0; d < 3; ++d )
+                    n[d] = X[d] / nx;
+                const bool proj = util::has_flag( hbm( s, x, y, r ), grid::shell::ShellBoundaryFlag::SURFACE ) ||
+                                  util::has_flag( hbm( s, x, y, r ), grid::shell::ShellBoundaryFlag::CMB );
+                double     ps = 0, pd = 0; // normalised principal coordinates (long s, depth d)
+                for ( int d = 0; d < 3; ++d )
+                {
+                    ps += ( X[d] - cen[i][d] ) * pax[i]( d, 2 );
+                    pd += ( X[d] - cen[i][d] ) * pax[i]( d, 1 );
+                }
+                ps /= psd[i]( 2 );
+                pd /= psd[i]( 1 );
+                for ( int m = 0; m < NM; ++m )
+                {
+                    double w[3] = { 0, 0, 0 };
+                    {
+                        double Y[3];
+                        for ( int d = 0; d < 3; ++d )
+                            Y[d] = m < 3 ? X[d] : X[d] - cen[i][d];
+                        const int a = m % 3, a1 = ( a + 1 ) % 3, a2 = ( a + 2 ) % 3;
+                        w[a2] = Y[a1];
+                        w[a1] = -Y[a2];
+                    }
+
+                    if ( proj )
+                    {
+                        const double wn = w[0] * n[0] + w[1] * n[1] + w[2] * n[2];
+                        for ( int d = 0; d < 3; ++d )
+                            w[d] -= wn * n[d];
+                    }
+                    for ( int d = 0; d < 3; ++d )
+                        hz( e, m, d ) = w[d];
+                }
+                for ( int d = 0; d < 4; ++d )
+                    hn( e, d ) = q[d];
+                hb( e ) = i;
+                hw( e ) = owned( s, x, y, r ) ? 1.0 : 0.0;
+                if ( e > hoff( g ) && ( e - hoff( g ) ) % chunk == 0 )
+                {
+                    hseg( g )     = i;
+                    hoff( g + 1 ) = e;
+                    ++g;
+                }
+                if ( hw( e ) > 0 )
+                    for ( int m = 0; m < NM; ++m )
+                        for ( int k = 0; k < NM; ++k )
+                            for ( int d = 0; d < 3; ++d )
+                                gram[NM * NM * i + NM * m + k] += hz( e, m, d ) * hz( e, k, d );
+                ++e;
+            }
+            hseg( g )     = i;
+            hoff( g + 1 ) = e;
+            ++g;
+        }
+        MPI_Allreduce( MPI_IN_PLACE, gram.data(), int( gram.size() ), MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+        // per-block orthonormalisation: Z_b <- Z_b V diag(1/sqrt(lam)) (dropped directions = zero columns)
+        std::vector< Eigen::MatrixXd > T( nsel );
+        int                            nkept = 0;
+        for ( int i = 0; i < nsel; ++i )
+        {
+            T[i] = Eigen::MatrixXd::Zero( NM, NM );
+            for ( int g0 = 0; g0 < NM; g0 += 6 ) // rigid group and bending group orthonormalised separately
+            {
+                Eigen::MatrixXd Gm( 6, 6 );
+                for ( int m = 0; m < 6; ++m )
+                    for ( int k = 0; k < 6; ++k )
+                        Gm( m, k ) = gram[NM * NM * i + NM * ( g0 + m ) + g0 + k];
+
+                Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( Gm );
+                const double                                     lm = es.eigenvalues().maxCoeff();
+                for ( int k = 0; k < 6; ++k )
+                    if ( es.eigenvalues()( k ) > 1e-8 * lm )
+                    {
+                        T[i].block( g0, g0 + k, 6, 1 ) =
+                            es.eigenvectors().col( k ) / std::sqrt( es.eigenvalues()( k ) );
+                        ++nkept;
+                    }
+            }
+        }
+        for ( int q = 0; q < ne; ++q )
+        {
+            const int b = hb( q );
+            double    zz[12][3];
+            for ( int k = 0; k < NM; ++k )
+                for ( int d = 0; d < 3; ++d )
+                {
+                    double a = 0;
+                    for ( int m = 0; m < NM; ++m )
+                        a += hz( q, m, d ) * T[b]( m, k );
+                    zz[k][d] = a;
+                }
+            for ( int k = 0; k < NM; ++k )
+                for ( int d = 0; d < 3; ++d )
+                    hz( q, k, d ) = zz[k][d];
+        }
+        Kokkos::deep_copy( blk_cn_, hn );
+        Kokkos::deep_copy( blk_cz_, hz );
+        Kokkos::deep_copy( blk_cb_, hb );
+        Kokkos::deep_copy( blk_cw_, hw );
+        Kokkos::deep_copy( blk_coff_, hoff );
+        Kokkos::deep_copy( blk_cseg_, hseg );
+        blk_cnm_           = NM * nsel;
+        blk_c_             = true;
+        const double t_ent = MPI_Wtime() - t0;
+        {
+            auto mk = [this]( const char* name ) {
+                return linalg::VectorW1IsoW2W1< ScalarType >(
+                    name,
+                    *domains_[velocity_level_],
+                    *domains_[pressure_level_],
+                    ownership_mask_[velocity_level_],
+                    ownership_mask_[pressure_level_] );
+            };
+            blk_t1_.emplace( mk( "blk_t1" ) );
+            blk_t2_.emplace( mk( "blk_t2" ) );
+            blk_tq_.emplace( linalg::VectorW1Vec< ScalarType >( "blk_tq", *domains_[vl], ownership_mask_[vl] ) );
+        }
+        auto&                 t1 = *blk_t1_;
+        auto&                 t2 = *blk_t2_;
+        const int             n  = blk_cnm_;
+        Eigen::MatrixXd       E = Eigen::MatrixXd::Zero( n, n ), G = Eigen::MatrixXd::Zero( n, n );
+        std::vector< double > bra;
+        for ( int i = 0; i < n; ++i )
+        {
+            if ( T[i / NM].col( i % NM ).norm() == 0 )
+                continue;
+            Eigen::VectorXd c = Eigen::VectorXd::Zero( n );
+            c( i )            = 1;
+            linalg::assign( t1, ScalarType( 0 ) );
+            blk_caxpy_( t1.block_1(), c );
+            linalg::apply( *K_, t1, t2 );
+            E.col( i )      = blk_cdots_( t2.block_1() );
+            G.col( i )      = blk_cdots_( t1.block_1() );
+            const double an = std::sqrt( double( linalg::dot( t2.block_1(), t2.block_1() ) ) );
+            const double bn = std::sqrt( double( linalg::dot( t2.block_2(), t2.block_2() ) ) );
+            bra.push_back( an > 0 ? bn / an : 0 );
+        }
+        const double t_E = MPI_Wtime() - t0;
+        int          rkE = 0, rkG = 0;
+        blk_Einv_ = blk_pinv_( E, 1e-10, rkE );
+        blk_Ginv_ = blk_pinv_( G, 1e-10, rkG );
+
+        std::sort( bra.begin(), bra.end() );
+        cx_set_wrapper_();
+        blk_on_ = blk_wrap_set_;
+        Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > es( 0.5 * ( E + E.transpose() ) );
+        util::logroot << "X7 blocks: " << glob.size() << " global stiff components (label sweeps " << nprop
+                      << "), kept " << nsel << " (owned core sizes" << sizes.str() << "), rings " << rings
+                      << ", entries(rank0) " << ne << ", modes kept " << nkept << "/" << n << ", E rank " << rkE
+                      << " eig " << es.eigenvalues().minCoeff() << " .. " << es.eigenvalues().maxCoeff() << ", G rank "
+                      << rkG << ", |Bz|/|Az| med " << ( bra.empty() ? 0 : bra[bra.size() / 2] ) << " max "
+                      << ( bra.empty() ? 0 : bra.back() ) << ", mode " << blk_mode_ << ", on " << blk_on_ << ", setup "
+                      << MPI_Wtime() - t0 << " s (labels " << t_lab << ", entries " << t_ent << ", E " << t_E
+                      << "), vonly " << blk_vonly_ << std::endl;
+    }
+
+    Eigen::VectorXd blk_dots_( const linalg::VectorW1Vec< ScalarType >& v ) { return blk_cdots_( v ); }
+
+    void blk_axpy_( linalg::VectorW1Vec< ScalarType >& v, const Eigen::VectorXd& c )
+    {
+        blk_caxpy_( v, c );
+        return;
+    }
+
+    /// 1, only under the stiff gate: block-local coarse space. Blocks = connected
+    /// components (26-neighbourhood, per local subdomain, lateral subdomain edges excluded) of the stiff fine velocity
+    /// nodes (eta > s2_stiff_ratio x layer geo-mean), >= nodes, the largest globally. Basis per
+    /// block: the 3 rotations e_a x X on its nodes, extended into the rest by Jacobi-PCG iterations of the
+    /// velocity block with the block nodes held fixed (discrete A-harmonic extension); pressure zero. Correction
+    /// with E = Z^T K Z around the whole preconditioner: 1 pre (x = Zc + M^-1(b - K Z c)), 2 post, 3 both,
+    /// 0 setup + capture print only.
+    void blk_setup_()
+    {
+        blk2_setup_();
+        return;
+    }
+
+    /// block coarse space (blk_*) and patch solves (pat_*) share one preconditioner wrapper:
+    /// x = [patch pre] -> [blk pre] -> inner -> [blk post] -> [patch post].
+    void cx_set_wrapper_()
+    {
+        {
+            prec_stokes_->set_wrapper( [this]( auto& x, const auto& b, const auto& inner ) {
+                auto core = [&]( auto& x, const auto& b ) {
+                    util::Timer timer( "cx6_blk_apply" );
+                    auto&       t1 = *blk_t1_;
+                    auto&       t2 = *blk_t2_;
+                    {
+                        const Eigen::VectorXd c = blk_Einv_ * blk_dots_( b.block_1() );
+                        linalg::assign( t1, ScalarType( 0 ) );
+                        blk_axpy_( t1.block_1(), c );
+                        rotations_->project( t1.block_1() );
+                        linalg::apply( *K_, t1, t2 );
+                        linalg::lincomb( t2, { ScalarType( 1 ), ScalarType( -1 ) }, { b, t2 } );
+
+                        inner( x, t2 );
+                        linalg::lincomb( x, { ScalarType( 1 ), ScalarType( 1 ) }, { x, t1 } );
+                    }
+                };
+                core( x, b );
+                return;
+            } );
+            blk_wrap_set_ = true;
+        }
+    }
+
+    // ---- mode pin-down and stiff-block patch solves ----
+    grid::Grid4DDataScalar< double >                       pat_dist_;
+    bool                                                   pat_dist_set_ = false, pat_on_ = false;
+    int                                                    pat_mode_ = 1, pat_m_ = 10, pat_vonly_ = 0;
+    std::optional< linalg::VectorW1Vec< ScalarType > >     pat_f_, pat_r_, pat_s_, pat_p_, pat_q_, pat_e_;
+    std::optional< linalg::VectorW1IsoW2W1< ScalarType > > pat_t1_, pat_t2_;
+
+    std::vector< linalg::VectorW1IsoW2W1< ScalarType > > m5_z_, m5_kz_;
+    // safe in-cycle coefficients. K(KZ) stored, G = (KZ)^T KZ; per apply g = (KZ)^T r from 2m dots.
+    // M=1 l2 residual-minimising y; 2 Galerkin if it lowers |r|, else LS; 3 Galerkin if it lowers |r|, else skip;
+    // 4 Galerkin direction with step alpha = argmin |r - alpha KZ yG| clamped to [0,1]. log first N.
+    std::vector< linalg::VectorW1IsoW2W1< ScalarType > > s15_kkz_;
+    Eigen::MatrixXd                                      s15_g_, s15_ginv_;
+    int                                                  s15_mode_ = 0, s15_log_ = 0, s15_c_ = 0;
+    // after the first n applications, switch the in-cycle step off for the rest of the run if the
+    // mean |alpha| (l2 line-search step along the Galerkin correction) exceeds a (the step is then l2-consistent).
+    double                                s15_ga_ = 0, s15_asum_ = 0;
+    int                                   s15_gn_   = 0;
+    long                                  s15_nacc_ = 0, s15_nrej_ = 0;
+    linalg::VectorW1IsoW2W1< ScalarType > m5_r_;
+    Eigen::MatrixXd                       m5_einv_;
+    int                                   m5_state_ = 0, m5_res_ = 1;
+
+    void m5_setup_()
+    {
+        Kokkos::fence();
+        const auto t12_0 = std::chrono::steady_clock::now(); // setup wall time (printed with the E line)
+        m5_state_        = -1;
+        return;
+    }
+    // the MDEFL coarse vectors etc., same gates are moved out of the cycle into the
+    // outer FGMRES as fixed augmentation columns. Setup once: Z' = Z C with C = U L^-1/2 from K Z^T K Z = U L U^T
+    // (eigenvalues below * max dropped), so K Z' is orthonormal; at most N columns kept.
+    std::vector< linalg::VectorW1IsoW2W1< ScalarType > > s14_z_, s14_kz_;
+    bool                                                 s14_done_ = false;
+
+    void m5_correct_( linalg::VectorW1IsoW2W1< ScalarType >& x, const linalg::VectorW1IsoW2W1< ScalarType >& b )
+    {
+        m5_setup_();
+        return;
+    }
+
+    void cx2_setup_( const bool gate )
+    {
+        blk_on_  = false;
+        blk_ext_ = false;
+        // fmin (needs 2 and t): outside the CX gate, when the stiff fraction is in
+        // [fmin, ]: blocks with thin = sd_mid/sd_min >= t only (rigid + bending modes), nothing else changes.
+
+        if ( !gate )
+            return;
+        if ( 2 > 0 && cx_stiff_frac_ <= 0.05 ) // compact inclusions only
+            blk_setup_();
+        util::logroot << "X7 blocks: stiff fraction " << cx_stiff_frac_ << " > S2_BLK_FMAX -> off" << std::endl;
+
+        const int sweeps = int( 0 );
+        // surface gate: s > 0: the weighted Krylov settings (WK, KW) only when the stiff surface
+        // ratio < s (compact inclusions); default 0 = no condition.
+        const double smax = 0;
+        // moderate-stiffness gate: m > 0: weighted Krylov only when the fraction of nodes with
+        // eta > 10 x layer geo-mean is < m (embedded inclusions: few moderately stiff nodes; random fields: broad).
+        const double f10max = 0.08;
+        const bool   wk_on  = ( !( smax > 0 ) || cx_surf_ < smax ) && ( !( f10max > 0 ) || cx_f10_ < f10max );
+        util::logroot << "CX3 Krylov gate: surface ratio " << cx_surf_ << " max " << smax << ", f10 " << cx_f10_
+                      << " max " << f10max << " -> weighted Krylov " << wk_on << std::endl;
+
+        util::logroot << "CX2 setup: sweeps " << sweeps << " mono " << bool( mono_ ) << " lp " << bool( mono_lp_cx_ )
+                      << " lmd " << cx_lmd_.extent( 0 ) << std::endl;
+
+        if ( wk_on && 1 > 0 && stokes_fgmres_double_ )
+        {
+            const double a = 0.5, bb = 1;
+
+            cx_ws_.emplace(
+                "cx_ws",
+                *domains_[velocity_level_],
+                *domains_[pressure_level_],
+                ownership_mask_[velocity_level_],
+                ownership_mask_[pressure_level_] );
+            cx_wsi_.emplace(
+                "cx_wsi",
+                *domains_[velocity_level_],
+                *domains_[pressure_level_],
+                ownership_mask_[velocity_level_],
+                ownership_mask_[pressure_level_] );
+
+            auto       wu = cx_ws_->block_1().grid_data();
+            auto       wp = cx_ws_->block_2().grid_data();
+            const auto du = inverse_diagonals_[velocity_level_].grid_data();
+            const auto mp = lumped_diagonal_pmass_.grid_data();
+            Kokkos::parallel_for(
+                "cx_ws_u",
+                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+                    { 0, 0, 0, 0 },
+                    { long( wu.extent( 0 ) ),
+                      long( wu.extent( 1 ) ),
+                      long( wu.extent( 2 ) ),
+                      long( wu.extent( 3 ) ) } ),
+                KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
+                    for ( int k = 0; k < 3; ++k )
+                    {
+                        const double d      = Kokkos::abs( double( du( s, x, y, r, k ) ) );
+                        wu( s, x, y, r, k ) = d > 0 ? Kokkos::pow( d, 0.5 * a ) : 1.0;
+                    }
+                } );
+            Kokkos::parallel_for(
+                "cx_ws_p",
+                Kokkos::MDRangePolicy< Kokkos::Rank< 4 > >(
+                    { 0, 0, 0, 0 },
+                    { long( wp.extent( 0 ) ),
+                      long( wp.extent( 1 ) ),
+                      long( wp.extent( 2 ) ),
+                      long( wp.extent( 3 ) ) } ),
+                KOKKOS_LAMBDA( const long s, const long x, const long y, const long r ) {
+                    const double m   = Kokkos::abs( double( mp( s, x, y, r ) ) );
+                    wp( s, x, y, r ) = m > 0 ? Kokkos::pow( m, 0.5 * bb ) : 1.0;
+                } );
+            Kokkos::fence();
+            linalg::assign( *cx_wsi_, *cx_ws_ );
+            linalg::invert_entries( *cx_wsi_ );
+            stokes_fgmres_double_->set_row_scale( &*cx_ws_, &*cx_wsi_, int( 5 ) );
+
+            util::logroot << "CX weighted Krylov: a " << a << " b " << bb << ", plain check every " << int( 5 )
+                          << std::endl;
+        }
+    }
+    double gn_eta_min_  = 0;
+    double gn_nbr_      = 0;
+    double gn_nlat_     = 0;
+    double gn_lrr_      = 1; ///< max layer-mean radial viscosity ratio
+    bool   hc_cs_on_    = true;
+    int    gca_max_eff_ = -1000;
+    // the separate-precision mono cycle (type-erased)
+    std::function< void( linalg::VectorW1IsoW2W1< ScalarType >&, const linalg::VectorW1IsoW2W1< ScalarType >& ) >
+                                                                                        mono_lp_apply_;
+    std::function< void( const std::vector< linalg::VectorW1Scalar< ScalarType > >& ) > mono_lp_refresh_;
+    std::function< void( bool ) >                                                       mono_lp_robust_;
+    std::function< void( bool ) >                                                       mono_lp_theta_;
+    // (GN, GEN v3) automatic float -> double switch of the separate-precision cycle
+    struct GnLp
+    {
+        decltype( mono_lp_apply_ )   apply;
+        decltype( mono_lp_refresh_ ) refresh;
+        decltype( mono_lp_robust_ )  robust;
+        decltype( mono_lp_theta_ )   theta;
+    };
+    GnLp                    mono_lp_f_, mono_lp_d_;
+    std::function< void() > mono_lp_make_double_;
+    bool                    gn_lp_double_  = false;
+    bool                    gn_lp_f_stale_ = false;
+    bool                    gn_lp_d_stale_ = false;
+    int                     gn_lp_r_       = -1;
+    int                     gn_lp_g_       = -1;
+
+    std::unique_ptr< VelocityDeflation< Viscous > >     mono_f_defl_;
+    bool                                                mono_f_rf_       = false;
+    int                                                 mono_f_rf_mode_  = 0;
+    int                                                 mono_f_bz_epoch_ = -2;
+    double                                              mono_f_bz_sign_  = 1.0;
+    std::vector< linalg::VectorW1Scalar< ScalarType > > mono_f_bz_;
+
+    linalg::VectorW1Vec< ScalarType >                  mono_f_r_, mono_f_t_;
+    std::shared_ptr< LowPrecVCycle< float, Viscous > > lowprec_;
+    std::optional< Viscous >                           A_prec_; ///< fine velocity operator of the preconditioners
+    Viscous&                                           A_pc() { return A_prec_ ? *A_prec_ : K_->block_11(); }
+    std::unique_ptr< PrecVisc >                        prec_11_inner_; ///< cheaper V-cycle of the Schur iteration
+    int                                                viscosity_epoch_ = 0;
+    bool                                               fsfs_            = false;
+    std::shared_ptr< RigidRotations< ScalarType > >    rotations_;
+    using Coarse = StokesCoarseSpace< ScalarType, Stokes, linalg::VectorW1IsoW2W1< ScalarType > >;
+    std::shared_ptr< Coarse > coarse_;
+    bool                      lagged_velocity_set_ = false;
 
     // Schur preconditioner pieces.
     linalg::VectorW1Scalar< ScalarType > k_pm_;
     std::unique_ptr< PressureMass >      pmass_;
     linalg::VectorW1Scalar< ScalarType > lumped_diagonal_pmass_;
     std::unique_ptr< PrecSchur >         inv_lumped_pmass_;
+    std::shared_ptr< WBfbt >             bfbt_;
+    bool                                 bfbt_selftest_done_ = false;
+    bool                                 schur_ritz_done_    = false;
 
     // Outer Stokes preconditioner / solver. Exactly one of the two FGMRES variants
     // is allocated, selected by use_float_basis_ (--stokes-float-krylov-basis).
     linalg::VectorW1IsoW2W1< ScalarType > triangular_prec_tmp_;
     std::unique_ptr< PrecStokes >         prec_stokes_;
+    // Mono hybrids.
+    linalg::VectorW1IsoW2W1< ScalarType > hybrid_tri_tmp_, hy_r_, hy_x_, hy_t_;
+    std::unique_ptr< PrecStokes >         prec_bt_;
+    std::unique_ptr< VelPrecHandle >      vel_prec_hy_;
+    int                                   hy_count_        = 0;
     bool                                  use_float_basis_ = false;
     std::unique_ptr< FGMRESDouble >       stokes_fgmres_double_;
     std::unique_ptr< FGMRESFloat >        stokes_fgmres_float_;
+    std::vector< ResidualEntry >          last_residual_history_;
 };
 
 } // namespace terra::mantlecirculation

@@ -67,6 +67,38 @@ class VectorW1IsoW2W1
         p_.lincomb_impl( c, ps, c0 );
     }
 
+    /// @brief Fused classical Gram-Schmidt support: one multi-dot per block, one MPI_Allreduce.
+    bool multi_gs_available() const { return u_.multi_gs_available() && p_.multi_gs_available(); }
+    void multi_dot( const std::vector< const VectorW1IsoW2W1* >& xs, double* out ) const
+    {
+        const int                        n = static_cast< int >( xs.size() );
+        std::vector< const Block1Type* > us;
+        std::vector< const Block2Type* > ps;
+        for ( auto* x : xs )
+        {
+            us.push_back( &x->block_1() );
+            ps.push_back( &x->block_2() );
+        }
+        std::vector< double > tp( n );
+        u_.multi_dot_local( us, out );
+        p_.multi_dot_local( ps, tp.data() );
+        for ( int i = 0; i < n; ++i )
+            out[i] += tp[i];
+        MPI_Allreduce( MPI_IN_PLACE, out, n, MPI_DOUBLE, MPI_SUM, u_.comm() );
+    }
+    void multi_axpy( const std::vector< double >& c, const std::vector< const VectorW1IsoW2W1* >& xs )
+    {
+        std::vector< const Block1Type* > us;
+        std::vector< const Block2Type* > ps;
+        for ( auto* x : xs )
+        {
+            us.push_back( &x->block_1() );
+            ps.push_back( &x->block_2() );
+        }
+        u_.multi_axpy( c, us );
+        p_.multi_axpy( c, ps );
+    }
+
     /// @brief Dot product implementation for Block2VectorLike concept.
     /// Computes: \f$ \text{block}_1 \cdot x.\text{block}_1 + \text{block}_2 \cdot x.\text{block}_2 \f$
     /// @param x Other block vector.

@@ -8,6 +8,7 @@
 #include "fe/wedge/kernel_helpers.hpp"
 #include "fe/wedge/shell/grid_transfer_linear.hpp"
 #include "grid/shell/spherical_shell.hpp"
+#include "kernels/common/grid_operations.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "linalg/vector_w1.hpp"
@@ -98,7 +99,7 @@ class RestrictionLinear
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 
@@ -332,7 +333,7 @@ class RestrictionVecLinear
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 

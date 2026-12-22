@@ -1,12 +1,16 @@
 
 
 #pragma once
+#include <cstdlib>
+#include <memory>
 
 #include "../../quadrature/quadrature.hpp"
 #include "communication/shell/communication.hpp"
+#include "communication/shell/communication_plan.hpp"
 #include "dense/vec.hpp"
 #include "fe/wedge/integrands.hpp"
 #include "fe/wedge/kernel_helpers.hpp"
+#include "fe/wedge/shell/grid_transfer_constant.hpp"
 #include "fe/wedge/shell/grid_transfer_linear.hpp"
 #include "grid/shell/bit_masks.hpp"
 #include "grid/shell/spherical_shell.hpp"
@@ -16,6 +20,22 @@
 #include "linalg/vector_w1.hpp"
 
 namespace terra::fe::wedge::operators::shell {
+
+/// additive communication of the restricted vector with the batched ShellBoundaryCommPlan (one message per
+/// neighbour rank, fused pack/unpack kernels) instead of the per-subdomain-boundary exchange.
+
+/// The plan keeps a pointer to its domain: hold a private copy of the domain next to it, so copies of the
+/// restriction operator may share the plan.
+template < typename GridDataType >
+struct RestrictionPlanHolder
+{
+    grid::shell::DistributedDomain                              dom;
+    communication::shell::ShellBoundaryCommPlan< GridDataType > plan;
+    explicit RestrictionPlanHolder( const grid::shell::DistributedDomain& d )
+    : dom( d )
+    , plan( dom )
+    {}
+};
 
 template < typename ScalarT >
 class RestrictionConstant
@@ -37,6 +57,8 @@ class RestrictionConstant
     grid::Grid4DDataScalar< ScalarType > dst_;
 
     grid::Grid4DDataScalar< grid::NodeOwnershipFlag > mask_src_;
+
+    std::shared_ptr< RestrictionPlanHolder< grid::Grid4DDataScalar< ScalarType > > > plan_;
 
   public:
     RestrictionConstant(
@@ -86,13 +108,13 @@ class RestrictionConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 
-        communication::shell::pack_send_and_recv_local_subdomain_boundaries(
-            domain_coarse_, dst_, send_buffers_, recv_buffers_ );
-        communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
+        if ( !plan_ )
+            plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataScalar< ScalarType > > >( domain_coarse_ );
+        communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
     }
 
     KOKKOS_INLINE_FUNCTION void
@@ -153,6 +175,8 @@ class RestrictionVecConstant
 
     grid::Grid4DDataScalar< grid::NodeOwnershipFlag > mask_src_;
 
+    std::shared_ptr< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > > plan_;
+
     // Optional Dirichlet boundary handling: when a shell's velocity BC is
     // Dirichlet, the restricted residual must be zeroed on that shell so the
     // v-cycle preserves u = 0 there exactly. Selection is by the coarse-level
@@ -190,6 +214,7 @@ class RestrictionVecConstant
     ///
     /// @param cmb     Zero the CMB shell (velocity BC at the core-mantle boundary is Dirichlet).
     /// @param surface Zero the SURFACE shell (velocity BC at the surface is Dirichlet).
+
     void set_dirichlet_boundary_zeroing( bool cmb, bool surface )
     {
         zero_cmb_     = cmb;
@@ -235,13 +260,14 @@ class RestrictionVecConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
 
         // Additive communication.
 
-        communication::shell::pack_send_and_recv_local_subdomain_boundaries(
-            domain_coarse_, dst_, send_buffers_, recv_buffers_ );
-        communication::shell::unpack_and_reduce_local_subdomain_boundaries( domain_coarse_, dst_, recv_buffers_ );
+        if ( !plan_ )
+            plan_ = std::make_shared< RestrictionPlanHolder< grid::Grid4DDataVec< ScalarType, VecDim > > >(
+                domain_coarse_ );
+        communication::shell::send_recv_with_plan( plan_->plan, dst_, recv_buffers_ );
 
         // Zero the restricted residual on Dirichlet boundary shells, selected by
         // the CMB / SURFACE flag (correct under radial subdomain decomposition,

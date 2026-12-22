@@ -1,9 +1,13 @@
 #pragma once
-
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <map>
 #include <mpi.h>
 #include <type_traits>
 
 #include "solver.hpp"
+#include "util/logging.hpp"
 #include "util/table.hpp"
 #include "util/timer.hpp"
 
@@ -79,7 +83,30 @@ class Multigrid
     std::vector< SmootherType >       smoothers_post_; ///< Post-smoothers for each level.
     CoarseGridSolverType              coarse_grid_solver_; ///< Coarse grid solver.
 
+    bool       zero_initial_guess_    = false; ///< Callers pass x == 0 (see set_zero_initial_guess()).
+    bool       fine_level_zero_guess_ = false; ///< x == 0 on the finest level in the current cycle.
     int        num_cycles_;                   ///< Number of multigrid cycles to perform.
+    std::function< void( SolutionVectorType&, int ) > transfer_proj_;
+    int                                               gamma_ = 1,
+                                                      gamma_levels_ = 0; ///< coarse corrections per level (W-cycle 2) on the finest gamma_levels_ levels
+    struct S2Diag
+    {
+        long   calls = 0, bad = 0, over = 0;
+        int    printed = 0;
+        double rmin = 1e300, rmax = -1e300;
+    };
+    std::map< int, S2Diag > s2_diag_;
+    // w (default 1 = off): every coarse correction on a W level (gamma > 1) is scaled by w.
+    static double s2_wdamp_()
+    {
+        static const double v = nullptr ? std::atof( nullptr ) : 1.0;
+        return v;
+    }
+
+    template < typename OpT >
+    void s2_lvdiag_( OpT& Ac, int l )
+    { return; }
+    bool       transfer_proj_both_ = false;
     ScalarType relative_residual_threshold_;  ///< Relative residual threshold for stopping.
 
     std::shared_ptr< util::Table > statistics_; ///< Statistics table.
@@ -259,6 +286,7 @@ class Multigrid
         {
             {
                 util::Timer t_cyc( "mg_vcycle" );
+                fine_level_zero_guess_ = ( cycle == 1 && zero_initial_guess_ );
                 solve_recursive( A, x, b, max_level );
             }
 
@@ -316,11 +344,24 @@ class Multigrid
         // relax on Ax = b
         {
             util::Timer t_sp( "mg_smoother_pre" + level_suffix );
+            // The coarse-level corrections start from zero, and so does the finest level in the
+            // first cycle when the caller guarantees it: the smoother can skip its first A x.
+            if constexpr ( requires { smoothers_pre_[level].set_zero_initial_guess_once(); } )
+            {
+                const bool finest = ( level == static_cast< int >( P_additive_.size() ) );
+                if ( !finest || fine_level_zero_guess_ )
+                    smoothers_pre_[level].set_zero_initial_guess_once();
+            }
             solve( smoothers_pre_[level], A, x, b );
         }
 
         bool active_at_coarse = true;
-
+        const int s2_ng =
+            ( gamma_ > 1 && level - 1 > 0 && level > static_cast< int >( P_additive_.size() ) - gamma_levels_ ) ?
+                gamma_ :
+                1;
+        for ( int s2_g = 0; s2_g < s2_ng; ++s2_g )
+        {
 #ifdef TERRA_MG_AGGLOM_DEBUG
         auto dbg = [&]( const char* phase ) {
             int r; MPI_Comm_rank( MPI_COMM_WORLD, &r );
@@ -349,6 +390,10 @@ class Multigrid
 
                 assign( tmp_e_[level - 1], 0.0 );
                 solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
+                if ( s2_g == 0 )
+                    s2_lvdiag_( A_c_[level - 1], level - 1 );
+                if ( s2_ng > 1 && s2_wdamp_() != 1.0 )
+                    lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
 
                 {
                     util::Timer t_p( "mg_prolongate_correct" + level_suffix );
@@ -390,6 +435,10 @@ class Multigrid
                     assign( tmp_e_[level - 1], 0.0 );
                     dbg( "entering_coarse_recursion" );
                     solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
+                    if ( s2_g == 0 )
+                        s2_lvdiag_( A_c_[level - 1], level - 1 );
+                    if ( s2_ng > 1 && s2_wdamp_() != 1.0 )
+                        lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
                     dbg( "returned_from_coarse" );
                 }
                 else
@@ -421,17 +470,38 @@ class Multigrid
                 util::Timer t_rr( "mg_residual_and_restrict" + level_suffix );
                 apply( A, x, tmp_[level] );
                 lincomb( tmp_[level], { 1.0, -1.0 }, { b, tmp_[level] } );
+                if ( transfer_proj_ )
+                    transfer_proj_( tmp_[level], level );
                 apply( R_[level - 1], tmp_[level], tmp_r_[level - 1] );
+                if ( transfer_proj_ && transfer_proj_both_ )
+                    transfer_proj_( tmp_r_[level - 1], level - 1 );
             }
 
             assign( tmp_e_[level - 1], 0.0 );
             solve_recursive( A_c_[level - 1], tmp_e_[level - 1], tmp_r_[level - 1], level - 1 );
+            if ( s2_g == 0 )
+                s2_lvdiag_( A_c_[level - 1], level - 1 );
+            if ( s2_ng > 1 && s2_wdamp_() != 1.0 )
+                lincomb( tmp_e_[level - 1], { ScalarType( s2_wdamp_() ) }, { tmp_e_[level - 1] } );
 
             {
                 util::Timer t_p( "mg_prolongate_correct" + level_suffix );
-                apply( P_additive_[level - 1], tmp_e_[level - 1], x );
+                if ( transfer_proj_ )
+                {
+                    // correction Pi_f P Pi_c, restriction = its transpose
+                    if ( transfer_proj_both_ )
+                        transfer_proj_( tmp_e_[level - 1], level - 1 );
+                    assign( tmp_[level], 0.0 );
+                    apply( P_additive_[level - 1], tmp_e_[level - 1], tmp_[level] );
+                    transfer_proj_( tmp_[level], level );
+                    lincomb( x, { 1.0, 1.0 }, { x, tmp_[level] } );
+                }
+                else
+                    apply( P_additive_[level - 1], tmp_e_[level - 1], x );
             }
         }
+
+        } // gamma loop
 
         // relax on A x = b
         {

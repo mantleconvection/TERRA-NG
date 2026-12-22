@@ -1,10 +1,10 @@
 
 
 #pragma once
-
 #include "communication/shell/communication.hpp"
 #include "dense/vec.hpp"
 #include "fe/wedge/shell/grid_transfer_constant.hpp"
+#include "kernels/common/grid_operations.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "linalg/vector_w1.hpp"
@@ -66,7 +66,7 @@ class ProlongationConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
     }
 
     KOKKOS_INLINE_FUNCTION void
@@ -155,7 +155,7 @@ class ProlongationVecConstant
                 } ),
             *this );
 
-        Kokkos::fence();
+        terra::kernels::common::vec_fence();
     }
 
     KOKKOS_INLINE_FUNCTION void

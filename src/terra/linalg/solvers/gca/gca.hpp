@@ -21,6 +21,8 @@ using terra::grid::shell::ShellBoundaryFlag::CMB;
 using terra::grid::shell::ShellBoundaryFlag::SURFACE;
 using terra::util::has_flag;
 namespace terra::linalg::solvers {
+/// fix of the radial coarse-index bug in the element interpolation
+inline bool g_gc_gca_rfix = false;
 
 /// @brief Modes for choosing interpolation weights.
 enum class InterpolationMode
@@ -48,8 +50,10 @@ class TwoGridGCA
 
   private:
     grid::shell::DistributedDomain    domain_fine_;
+    bool                              rfix_ = g_gc_gca_rfix;
     Operator                          fine_op_;
     Operator                          coarse_op_;
+    Operator                          bc_op_;
     grid::Grid3DDataVec< ScalarT, 3 > grid_fine_;
     grid::Grid2DDataScalar< ScalarT > radii_fine_;
     grid::Grid2DDataScalar< ScalarT > radii_coarse_;
@@ -74,11 +78,13 @@ class TwoGridGCA
         Operator                             coarse_op,
         int                                  level_range,
         grid::Grid4DDataScalar< ScalarType > GCAElements,
-        bool                                 treat_boundary     = true,
-        InterpolationMode                    interpolation_mode = InterpolationMode::Constant )
+        bool                                 treat_boundary     = false,
+        InterpolationMode                    interpolation_mode = InterpolationMode::Constant,
+        const Operator*                      bc_op              = nullptr )
     : domain_fine_( fine_op.get_domain() )
     , fine_op_( fine_op )
     , coarse_op_( coarse_op )
+    , bc_op_( bc_op ? *bc_op : fine_op )
     , grid_fine_( fine_op.get_grid() )
     , radii_fine_( fine_op.get_radii() )
     , radii_coarse_( coarse_op.get_radii() )
@@ -213,9 +219,14 @@ class TwoGridGCA
                         }
 
                         // else: need radial direction bot (>=) and top (<=) of current fine DoF
-                        int r_idx_coarse_bot = fine_dof_idx( 3 ) < radii_fine_.extent( 1 ) - 1 ?
-                                                   fine_dof_idx( 3 ) / 2 :
-                                                   fine_dof_idx( 3 ) / 2 - 1;
+                        // (rfix): the bottom coarse shell is the coarse HEX's own r index. The old formula took
+                        // fine_r / 2, which for a lateral-midpoint fine node on the hex's TOP shell (fine r = 2 r_c + 2, not
+                        // the surface) gives r_c + 1: its weights 0.5 / 0 were then written into the hex's BOTTOM local
+                        // DoFs, i.e. those fine nodes were interpolated from the wrong shell (element P inconsistent).
+                        int r_idx_coarse_bot =
+                            rfix_ ? r_coarse_idx :
+                                    ( fine_dof_idx( 3 ) < radii_fine_.extent( 1 ) - 1 ? fine_dof_idx( 3 ) / 2 :
+                                                                                        fine_dof_idx( 3 ) / 2 - 1 );
                         int r_idx_coarse_top = r_idx_coarse_bot + 1;
                         (void) r_idx_coarse_top; // unused
 
@@ -385,6 +396,16 @@ class TwoGridGCA
                     dense::Mat< ScalarT, Operator::LocalMatrixDim, Operator::LocalMatrixDim > A_fine =
                         fine_op_.get_local_matrix(
                             local_subdomain_id, fine_hex_idx( 1 ), fine_hex_idx( 2 ), fine_hex_idx( 3 ), wedge );
+                    // treat_boundary = Galerkin of the boundary-treated fine operator (bc_op_'s BCs)
+                    if constexpr ( requires { bc_op_.gca_apply_local_bc( A_fine, 0, 0, 0, 0, 0 ); } )
+                        if ( treat_boundary_ )
+                            bc_op_.gca_apply_local_bc(
+                                A_fine,
+                                local_subdomain_id,
+                                fine_hex_idx( 1 ),
+                                fine_hex_idx( 2 ),
+                                fine_hex_idx( 3 ),
+                                wedge );
 
                     // core part: assemble local gca matrix by mapping from coarse wedge to current fine wedge,
                     // applying the corresponding local operator and mapping back.
